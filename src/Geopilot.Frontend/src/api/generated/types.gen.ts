@@ -1885,6 +1885,37 @@ export type GetApiV1DeliveryData = {
   path?: never;
   query?: {
     /**
+     * Only deliveries made at or after this time (UTC), and before Geopilot.Api.Contracts.DeliveryQuery.To if set.
+     */
+    From?: string;
+    /**
+     * Only deliveries made before this time (UTC), and at or after Geopilot.Api.Contracts.DeliveryQuery.From if set.
+     */
+    To?: string;
+    /**
+     * Only deliveries for one of these mandates. At most 100.
+     */
+    MandateIds?: Array<number>;
+    /**
+     * Only deliveries made by one of these persons, or by one of the Geopilot.Api.Contracts.DeliveryQuery.MachineClientIds. At most 100.
+     */
+    UserIds?: Array<number>;
+    /**
+     * Only deliveries made by one of these machine clients, or by one of the Geopilot.Api.Contracts.DeliveryQuery.UserIds. At most 100.
+     */
+    MachineClientIds?: Array<number>;
+    /**
+     * Only deliveries with a reaction of one of these kinds that gave up (Geopilot.Api.Models.ReactionState.Error), whose
+     * column in the list therefore shows Geopilot.Api.Models.ReactionState.Error too. Unlike the other states, a reaction stays
+     * on it until an administrator resets it. At most 100.
+     */
+    FailedReactionKinds?: Array<ReactionKind>;
+    /**
+     * Only deliveries whose id, written out, begins with these 1 to 9 digits: `12` matches 12, 120 and 1234, but
+     * not 312.
+     */
+    IdPrefix?: string;
+    /**
      * The page to return, from 0 to 1,000,000, which keeps the offset of the page within a whole number.
      */
     Page?: number;
@@ -1898,7 +1929,7 @@ export type GetApiV1DeliveryData = {
 
 export type GetApiV1DeliveryErrors = {
   /**
-   * The page is out of bounds.
+   * The period ends before it starts, or the page, a filter or the id prefix is out of bounds.
    */
   400: ValidationProblemDetails;
 };
