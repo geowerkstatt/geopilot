@@ -327,6 +327,7 @@ public class ReactionWorker : BackgroundService
                 ? new SupplierInfo { Kind = SupplierKind.User, Name = delivery.UserName, Email = string.IsNullOrEmpty(delivery.UserEmail) ? null : delivery.UserEmail }
                 : new SupplierInfo { Kind = SupplierKind.MachineClient, Name = delivery.ClientName ?? string.Empty, ResponsibleUsers = delivery.ResponsibleUsers },
             Metadata = ToMetadataInfo(delivery.Metadata),
+            StacItemPath = StacConverter.ItemPath(delivery.MandateId, delivery.Id),
         };
         var files = delivery.Files.Select(file => (Name: file.SanitizedFilename, Sha256: Convert.ToHexStringLower(file.FileHash), DownloadPath: StacConverter.AssetPath(file.Id))).ToList();
         return new DeliveryToForward(info, files);

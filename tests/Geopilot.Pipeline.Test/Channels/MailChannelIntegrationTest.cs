@@ -97,6 +97,7 @@ public class MailChannelIntegrationTest
         Comment = "Bitte prüfen & ablegen",
         Mandate = new MandateInfo { Id = 7, Name = new Dictionary<string, string> { ["de"] = "Mandat A" } },
         Supplier = new SupplierInfo { Kind = SupplierKind.User, Name = "Lieferant", Email = "lieferant@example.com" },
+        StacItemPath = "api/stac/collections/coll_7/items/item_42",
     };
 
     // The mail is stored once the server accepted it, but the list of Mailpit may lag behind for a moment.
