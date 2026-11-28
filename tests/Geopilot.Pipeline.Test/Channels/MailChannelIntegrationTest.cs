@@ -131,16 +131,9 @@ public class MailChannelIntegrationTest
     private sealed record MailpitAddress(string Name, string Address);
 
     // The mail names the files of a delivery and never reads them.
-    private sealed class NamedFile(string name) : IDeliveryFile
+    private sealed class NamedFile(string name) : TestDeliveryFile(name)
     {
-        public string Name => name;
-
-        public string Sha256 => string.Empty;
-
-        public Task<long> GetSizeAsync(CancellationToken cancellationToken)
-            => throw new InvalidOperationException("The mail channel reads no size.");
-
-        public Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
+        public override Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
             => throw new InvalidOperationException("The mail channel reads no file.");
     }
 }

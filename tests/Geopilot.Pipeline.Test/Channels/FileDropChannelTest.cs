@@ -293,60 +293,32 @@ public class FileDropChannelTest
 
     private FileDropChannel Channel() => new(baseDirectory, "mandate-a", NullLogger.Instance);
 
-    private sealed class InMemoryFile(string name, string content) : IDeliveryFile
+    private sealed class InMemoryFile(string name, string content) : TestDeliveryFile(name)
     {
-        public string Name => name;
-
-        public string Sha256 => string.Empty;
-
-        public Task<long> GetSizeAsync(CancellationToken cancellationToken)
-            => throw new InvalidOperationException("The file drop reads no size.");
-
-        public Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
+        public override Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
             => Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes(content)));
     }
 
-    private sealed class RecordingFile(string name, string mandateDirectory) : IDeliveryFile
+    private sealed class RecordingFile(string name, string mandateDirectory) : TestDeliveryFile(name)
     {
-        public string Name => name;
-
-        public string Sha256 => string.Empty;
-
         public string TemporaryFolder { get; private set; } = string.Empty;
 
-        public Task<long> GetSizeAsync(CancellationToken cancellationToken)
-            => throw new InvalidOperationException("The file drop reads no size.");
-
-        public Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
+        public override Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
         {
             TemporaryFolder = Path.GetFileName(Directory.GetDirectories(mandateDirectory).Single());
             return Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes("x")));
         }
     }
 
-    private sealed class FailingFile(string name) : IDeliveryFile
+    private sealed class FailingFile(string name) : TestDeliveryFile(name)
     {
-        public string Name => name;
-
-        public string Sha256 => string.Empty;
-
-        public Task<long> GetSizeAsync(CancellationToken cancellationToken)
-            => throw new InvalidOperationException("The file drop reads no size.");
-
-        public Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
-            => throw new IOException($"{name} is gone.");
+        public override Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
+            => throw new IOException($"{Name} is gone.");
     }
 
-    private sealed class CancellingFile(string name, CancellationTokenSource cancellation) : IDeliveryFile
+    private sealed class CancellingFile(string name, CancellationTokenSource cancellation) : TestDeliveryFile(name)
     {
-        public string Name => name;
-
-        public string Sha256 => string.Empty;
-
-        public Task<long> GetSizeAsync(CancellationToken cancellationToken)
-            => throw new InvalidOperationException("The file drop reads no size.");
-
-        public async Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
+        public override async Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
         {
             await cancellation.CancelAsync();
             return new MemoryStream(Encoding.UTF8.GetBytes("never copied"));
