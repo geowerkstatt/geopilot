@@ -62,6 +62,12 @@ internal sealed record DeliveryInfo
     public IReadOnlyList<MetadataInfo> Metadata { get; init; } = [];
 
     /// <summary>
+    /// The path of the delivery in the STAC API, relative to the address of geopilot, such as
+    /// <c>api/stac/collections/coll_7/items/item_42</c>. It answers once the delivery is forwarded (ADR 0015).
+    /// </summary>
+    public required string StacItemPath { get; init; }
+
+    /// <summary>
     /// The <see cref="Key"/> of the delivery from the processing job with the <paramref name="jobId"/>: the SHA-256
     /// hash of the job id as written by default (<c>D</c>), in lowercase hex. A channel passes the key on, so it is
     /// a hash rather than the job id itself.

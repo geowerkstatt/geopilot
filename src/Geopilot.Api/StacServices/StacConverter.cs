@@ -1,4 +1,5 @@
-﻿using Geopilot.Api.Models;
+﻿using Geopilot.Api.Conventions;
+using Geopilot.Api.Models;
 using Geopilot.Pipeline;
 using Itenso.TimePeriod;
 using Microsoft.AspNetCore.StaticFiles;
@@ -67,6 +68,11 @@ public class StacConverter
     /// Returns the item id of the delivery with the given id.
     /// </summary>
     internal static string ItemId(int deliveryId) => "item_" + deliveryId;
+
+    /// <summary>
+    /// Returns the path of the item of a delivery in the STAC API, relative to the address of geopilot.
+    /// </summary>
+    internal static string ItemPath(int mandateId, int deliveryId) => $"{StacRoutingConvention.Template.TrimStart('/')}/collections/{CollectionId(mandateId)}/items/{ItemId(deliveryId)}";
 
     /// <summary>
     /// Converts a <see cref="Mandate"/> to a <see cref="StacCollection"/>.
