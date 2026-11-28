@@ -8,7 +8,8 @@ namespace Geopilot.Pipeline.Channels.Kafka;
 
 /// <summary>
 /// Writes a message about a forwarded delivery into a Kafka topic: everything a channel learns about the delivery
-/// except the files and the addresses of the supplier, and the path of its STAC item (<see cref="DeliveryMessage"/>).
+/// except the content of the files and the addresses of the supplier, the files by name, size, hash and download path,
+/// and the path of its STAC item (<see cref="DeliveryMessage"/>).
 /// The base configuration provides the brokers and the login, the pipeline definition or the mandate the topic. The key
 /// of the message is the id of the delivery: a repeated attempt may write the message once more, and the reader
 /// recognizes it by that id.
@@ -106,11 +107,14 @@ internal sealed class KafkaChannel : IDeliveryChannel
     public async Task<ChannelResult> DeliverAsync(DeliveryInfo delivery, IReadOnlyList<IDeliveryFile> files, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(delivery);
+        ArgumentNullException.ThrowIfNull(files);
 
-        var message = new Message<string, string> { Key = delivery.Id.ToString(CultureInfo.InvariantCulture), Value = BuildMessage(delivery) };
         Error? cause = null;
         try
         {
+            // Built in here: the size of a file comes from the store, and a file that is gone fails the attempt with its reason.
+            var message = new Message<string, string> { Key = delivery.Id.ToString(CultureInfo.InvariantCulture), Value = await BuildMessageAsync(delivery, files, cancellationToken).ConfigureAwait(false) };
+
             // shortcut: one producer per attempt; one shared by all attempts once the throughput asks for it.
             // librdkafka retries a refused login until the message times out, and only the error handler learns why.
             using var producer = new ProducerBuilder<string, string>(BuildProducerConfig())
@@ -125,17 +129,19 @@ internal sealed class KafkaChannel : IDeliveryChannel
             var reason = Volatile.Read(ref cause) is { } last ? $"{ex.Error.Reason} ({last.Reason})" : ex.Error.Reason;
             return ChannelResult.Failure(WriteFailedMessageFormat.Format(topic, bootstrapServers, reason));
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            // librdkafka refuses a configuration it cannot use when the producer is built, such as a CA file without a certificate.
+            // librdkafka refuses a configuration it cannot use when the producer is built, such as a CA file without a
+            // certificate, and the store cannot tell the size of a file it no longer holds or may not read.
             return ChannelResult.Failure(WriteFailedMessageFormat.Format(topic, bootstrapServers, ex.Message));
         }
     }
 
     /// <summary>
-    /// Builds the message about a delivery.
+    /// Builds the message about a delivery and its files.
     /// </summary>
-    internal static string BuildMessage(DeliveryInfo delivery) => DeliveryMessage.From(delivery).ToJson();
+    internal static async Task<string> BuildMessageAsync(DeliveryInfo delivery, IReadOnlyList<IDeliveryFile> files, CancellationToken cancellationToken)
+        => (await DeliveryMessage.FromAsync(delivery, files, cancellationToken).ConfigureAwait(false)).ToJson();
 
     /// <summary>
     /// Builds the configuration of the producer: written once all replicas have the message, never twice by the

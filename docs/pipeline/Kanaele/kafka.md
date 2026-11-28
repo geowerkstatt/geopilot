@@ -1,6 +1,6 @@
 # Kafka
 
-Schreibt pro [Lieferung](../../../GLOSSARY.md#lieferung) eine Nachricht in ein Topic von Apache Kafka, aus dem beliebige Systeme lesen. Die Nachricht trägt alles, was geopilot über die Lieferung weiss, ausser den Dateien, und führt mit einem Link zu ihnen. Setzt ein [Reaktions-Satz](../../../GLOSSARY.md#reaktions-satz) den Kanal als [Weitergabe](../../../GLOSSARY.md#weitergabe) ein (`transfers`), läuft er, sobald die Lieferung abgeschlossen ist, und bestimmt mit, ob sie als weitergegeben gilt. Als [Benachrichtigung](../../../GLOSSARY.md#benachrichtigung) (`notifications`) läuft er erst danach.
+Schreibt pro [Lieferung](../../../GLOSSARY.md#lieferung) eine Nachricht in ein Topic von Apache Kafka, aus dem beliebige Systeme lesen. Die Nachricht trägt alles, was geopilot über die Lieferung weiss, ausser dem Inhalt der Dateien: Sie nennt jede Datei mit Grösse, Hash und Pfad zum Download, und ein [Bezüger](../../../GLOSSARY.md#bezüger) des Mandats holt sie bei geopilot. Setzt ein [Reaktions-Satz](../../../GLOSSARY.md#reaktions-satz) den Kanal als [Weitergabe](../../../GLOSSARY.md#weitergabe) ein (`transfers`), läuft er, sobald die Lieferung abgeschlossen ist, und bestimmt mit, ob sie als weitergegeben gilt. Als [Benachrichtigung](../../../GLOSSARY.md#benachrichtigung) (`notifications`) läuft er erst danach.
 
 Der Kanal ist ein Proof of Concept auf dem Branch `kafka-delivery-channel`. Ins main kommt er, wenn ein Kunde seine Queue mitbringt.
 
@@ -80,6 +80,9 @@ Pro Lieferung schreibt der Kanal eine Nachricht. Ihr Key ist die Id der Lieferun
     { "title": { "de": "Fläche" }, "number": 12.5 },
     { "title": { "de": "Stichtag" }, "date": "2026-11-27" }
   ],
+  "files": [
+    { "name": "Nutzungsplanung.xtf", "size": 48213, "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "downloadPath": "api/v1/delivery/assets/108" }
+  ],
   "stacItemPath": "api/stac/collections/coll_7/items/item_42"
 }
 ```
@@ -95,9 +98,16 @@ Pro Lieferung schreibt der Kanal eine Nachricht. Ihr Key ist die Id der Lieferun
 | `precursorDeliveryId` | Die Id der Lieferung, der diese folgt. Fehlt, wenn der Lieferant keine genannt hat. |
 | `comment` | Der Kommentar des Lieferanten. Fehlt, wenn er keinen geschrieben hat. |
 | `metadata` | Die ausgefüllten Metadaten in der Reihenfolge des Mandats, je mit dem Titel und genau einem Wert: `texts` für einen Text oder eine Textliste, `option` für die gewählte Option, `number` für eine Zahl oder `date` für ein Datum. Leer gelassene Felder fehlen, die Liste kann leer sein. |
+| `files` | Die Dateien der Lieferung, je mit dem Namen (`name`), der Grösse in Bytes (`size`), dem SHA-256-Hash in Hex (`sha256`) und dem Pfad zum Download, relativ zur Adresse von geopilot (`downloadPath`), siehe [Dateien](#dateien). |
 | `stacItemPath` | Der Pfad der Lieferung in der STAC API, relativ zur Adresse von geopilot, siehe [Link](#link). |
 
 Mehrsprachige Texte stehen als Objekt mit einem Eintrag pro Sprache. Ein Wert, der nicht gesetzt ist, fehlt. Neue Felder können dazukommen, ein Leser übergeht, was er nicht kennt.
+
+### Dateien
+
+`downloadPath` führt zum Download einer Datei, angehängt an die Adresse von geopilot, etwa `https://geopilot.example.ch/api/v1/delivery/assets/108`. Laden darf ein [Bezüger](../../../GLOSSARY.md#bezüger), ein Maschinen-Client, den ein Admin am Mandat eingetragen hat. Er meldet sich mit seinem Token an und lädt, sobald die Lieferung abgeschlossen ist, auch wenn andere Weitergaben noch laufen oder gescheitert sind. Ein Admin, und bei einem öffentlichen Mandat jeder, lädt erst, wenn die Lieferung weitergegeben ist, wie beim [STAC-Item](#link). Mit `size` und `sha256` prüft der Leser, ob er die Datei vollständig hat.
+
+Die Bezüger eines Mandats setzt ein Admin im Formular des Mandats, neben den Organisationen. In der API gehören sie wie die Organisationen zum Mandat (`consumers`). Maschinen-Clients gibt es nur mit maschineller Lieferung (`MachineDelivery:Enabled`); ohne sie fehlt das Feld, und Bezüger laden nichts.
 
 ### Link
 
@@ -114,7 +124,7 @@ Mehrsprachige Texte stehen als Objekt mit einem Eintrag pro Sprache. Ein Wert, d
 - Was die Kafka-Bibliothek (librdkafka) während eines Versuchs meldet, steht im Log, etwa eine abgewiesene Anmeldung oder einen Broker, der nicht antwortet. Die Zeilen beginnen nach dem Versuch mit `librdkafka`. Scheitert die Verbindung, wiederholt die Bibliothek ihre Meldung bei jedem neuen Verbindungsaufbau, bis mehrmals pro Sekunde, solange der Versuch läuft. Was sie als Fehler meldet, steht mit der Stufe Warning im Log: Ob der Versuch gescheitert ist, meldet geopilot selbst. Ohne Störung meldet die Bibliothek nichts.
 - Eine Reihenfolge der Nachrichten sichert der Kanal nicht zu. Der Key ist die `deliveryId`: In einem Topic mit mehreren Partitionen verteilen sich die Lieferungen eines Mandats auf alle, und ein wiederholter Versuch schreibt seine Nachricht nach jüngeren. Wann eine Lieferung erstellt wurde, sagt `deliveredAt`.
 - Scheitert ein Versuch, nachdem der Broker die Nachricht schon angenommen hat, schreibt der nächste sie noch einmal. Ein Leser erkennt die Wiederholung an der `deliveryId`.
-- Der Kanal liest keine Datei der Lieferung.
+- Der Kanal liest den Inhalt keiner Datei der Lieferung.
 
 ## Personendaten
 
@@ -157,4 +167,4 @@ Auch die Integrationstests des Kanals (`KafkaChannelIntegrationTest`) brauchen d
 
 Unter Windows vertraut librdkafka dem Dev-Zertifikat aus dem Zertifikatsspeicher nicht, obwohl es dort steht. Deshalb nennt das Overlay die Datei selbst, relativ zum Arbeitsverzeichnis der API (aus Visual Studio `src/Geopilot.Api`).
 
-Für eine Demo wählt ein Admin beim Mandat den Reaktions-Satz «Nachricht an Kafka», am besten bei einem öffentlichen Mandat, damit der Link ohne Anmeldung aufgeht. Zwei Minuten nach einer Lieferung auf dieses Mandat steht die Nachricht im Topic.
+Für eine Demo wählt ein Admin beim Mandat den Reaktions-Satz «Nachricht an Kafka», am besten bei einem öffentlichen Mandat, damit der Link ohne Anmeldung aufgeht. Zwei Minuten nach einer Lieferung auf dieses Mandat steht die Nachricht im Topic. Damit ein Client die Dateien holt, trägt ihn ein Admin im Formular des Mandats als Bezüger ein; er lädt dann mit seinem Token über `downloadPath`. Den Unterschied zeigt ein Mandat, das seine Lieferungen nur Admins zeigt: Dort lädt ohne Token niemand.
