@@ -32,10 +32,15 @@ public class KafkaChannelTest
         StacItemPath = "api/stac/collections/coll_7/items/item_42",
     };
 
+    private static readonly IReadOnlyList<IDeliveryFile> Files =
+    [
+        new ListedFile("Nutzungsplanung.xtf", 48213, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "api/v1/delivery/assets/108"),
+    ];
+
     [TestMethod]
-    public void BuildMessageCarriesTheDeliveryWithoutFilesAndAddresses()
+    public async Task BuildMessageCarriesTheDeliveryAndNamesItsFilesWithoutAddresses()
     {
-        var message = KafkaChannel.BuildMessage(Delivery);
+        var message = await KafkaChannel.BuildMessageAsync(Delivery, Files, CancellationToken.None);
 
         AssertJson(
             """
@@ -54,6 +59,9 @@ public class KafkaChannelTest
                 { "title": { "de": "Fläche" }, "number": 12.5 },
                 { "title": { "de": "Stichtag" }, "date": "2026-11-27" }
               ],
+              "files": [
+                { "name": "Nutzungsplanung.xtf", "size": 48213, "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "downloadPath": "api/v1/delivery/assets/108" }
+              ],
               "stacItemPath": "api/stac/collections/coll_7/items/item_42"
             }
             """,
@@ -63,7 +71,7 @@ public class KafkaChannelTest
     }
 
     [TestMethod]
-    public void BuildMessageLeavesOutWhatIsNotSet()
+    public async Task BuildMessageLeavesOutWhatIsNotSet()
     {
         var delivery = Delivery with
         {
@@ -75,7 +83,7 @@ public class KafkaChannelTest
             Metadata = [],
         };
 
-        var message = KafkaChannel.BuildMessage(delivery);
+        var message = await KafkaChannel.BuildMessageAsync(delivery, [], CancellationToken.None);
 
         AssertJson(
             """
@@ -86,6 +94,7 @@ public class KafkaChannelTest
               "mandate": { "id": 7, "name": { "de": "Nutzungsplanung" } },
               "supplier": { "kind": "machineClient", "name": "Fachschale" },
               "metadata": [],
+              "files": [],
               "stacItemPath": "api/stac/collections/coll_7/items/item_42"
             }
             """,
@@ -189,6 +198,17 @@ public class KafkaChannelTest
     }
 
     [TestMethod]
+    public async Task DeliverAsyncNamesTheReasonWhenAFileIsGone()
+    {
+        var channel = new KafkaChannel("broker:9092", null, null, KafkaEncryption.None, null, null, "geopilot.deliveries", NullLogger.Instance);
+
+        var result = await channel.DeliverAsync(Delivery, [new GoneFile("Nutzungsplanung.xtf")], CancellationToken.None);
+
+        Assert.IsFalse(result.Delivered);
+        Assert.Contains("Nutzungsplanung.xtf is gone.", result.Message["en"]);
+    }
+
+    [TestMethod]
     public void BuildProducerConfigConnectsInPlainTextWithoutEncryption()
     {
         var channel = new KafkaChannel("broker:9092", null, null, KafkaEncryption.None, null, null, "geopilot.deliveries", NullLogger.Instance);
@@ -239,4 +259,27 @@ public class KafkaChannelTest
 
     private static void AssertJson(string expected, string actual)
         => Assert.IsTrue(JsonNode.DeepEquals(JsonNode.Parse(expected), JsonNode.Parse(actual)), $"Unexpected message: {actual}");
+
+    // The channel names the files and never reads them.
+    private sealed record ListedFile(string Name, long Size, string Sha256, string DownloadPath) : IDeliveryFile
+    {
+        public Task<long> GetSizeAsync(CancellationToken cancellationToken) => Task.FromResult(Size);
+
+        public Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The Kafka channel reads no file.");
+    }
+
+    // The size of a file comes from the store, which no longer holds this one.
+    private sealed record GoneFile(string Name) : IDeliveryFile
+    {
+        public Task<long> GetSizeAsync(CancellationToken cancellationToken)
+            => throw new FileNotFoundException($"{Name} is gone.");
+
+        public string Sha256 => string.Empty;
+
+        public string DownloadPath => string.Empty;
+
+        public Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The Kafka channel reads no file.");
+    }
 }

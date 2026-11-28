@@ -7,7 +7,8 @@ namespace Geopilot.Pipeline.Channels.Kafka;
 
 /// <summary>
 /// What the Kafka channel writes about a delivery, as documented in <c>docs/pipeline/Kanaele/kafka.md</c>: everything a
-/// channel learns about it except the files and the addresses of the supplier, and the path of its STAC item.
+/// channel learns about it except the content of the files and the addresses of the supplier, and the path of its STAC
+/// item. The files appear with what a reader needs to download and check them.
 /// </summary>
 internal sealed record DeliveryMessage(
     int DeliveryId,
@@ -19,6 +20,7 @@ internal sealed record DeliveryMessage(
     int? PrecursorDeliveryId,
     string? Comment,
     IReadOnlyList<DeliveryMessage.MetadataPart> Metadata,
+    IReadOnlyList<DeliveryMessage.FilePart> Files,
     string StacItemPath)
 {
     // Text stays as it is, umlauts and apostrophes included, so the message reads well in a viewer of the topic: it is
@@ -31,19 +33,30 @@ internal sealed record DeliveryMessage(
     };
 
     /// <summary>
-    /// Takes what goes into the message from what the channel learns about the delivery.
+    /// Takes what goes into the message from what the channel learns about the delivery and its files.
     /// </summary>
-    internal static DeliveryMessage From(DeliveryInfo delivery) => new(
-        delivery.Id,
-        delivery.JobId,
-        delivery.DeliveredAt,
-        new MandatePart(delivery.Mandate.Id, delivery.Mandate.Key, delivery.Mandate.Name),
-        new SupplierPart(delivery.Supplier.Kind, delivery.Supplier.Name),
-        delivery.Partial,
-        delivery.PrecursorDeliveryId,
-        delivery.Comment,
-        delivery.Metadata.Select(field => new MetadataPart(field.Title, field.Texts.Count == 0 ? null : field.Texts, field.Option, field.Number, field.Date)).ToList(),
-        delivery.StacItemPath);
+    internal static async Task<DeliveryMessage> FromAsync(DeliveryInfo delivery, IReadOnlyList<IDeliveryFile> files, CancellationToken cancellationToken)
+    {
+        var fileParts = new List<FilePart>(files.Count);
+        foreach (var file in files)
+        {
+            var size = await file.GetSizeAsync(cancellationToken).ConfigureAwait(false);
+            fileParts.Add(new FilePart(file.Name, size, file.Sha256, file.DownloadPath));
+        }
+
+        return new(
+            delivery.Id,
+            delivery.JobId,
+            delivery.DeliveredAt,
+            new MandatePart(delivery.Mandate.Id, delivery.Mandate.Key, delivery.Mandate.Name),
+            new SupplierPart(delivery.Supplier.Kind, delivery.Supplier.Name),
+            delivery.Partial,
+            delivery.PrecursorDeliveryId,
+            delivery.Comment,
+            delivery.Metadata.Select(field => new MetadataPart(field.Title, field.Texts.Count == 0 ? null : field.Texts, field.Option, field.Number, field.Date)).ToList(),
+            fileParts,
+            delivery.StacItemPath);
+    }
 
     /// <summary>
     /// The message as JSON, without the values that are not set.
@@ -64,4 +77,9 @@ internal sealed record DeliveryMessage(
     /// A metadata field the supplier filled in; exactly one of the values is set.
     /// </summary>
     internal sealed record MetadataPart(LocalizedText Title, IReadOnlyList<string>? Texts, LocalizedText? Option, decimal? Number, DateOnly? Date);
+
+    /// <summary>
+    /// A file of the delivery: its name, size in bytes, SHA-256 hash and the path to download it from.
+    /// </summary>
+    internal sealed record FilePart(string Name, long Size, string Sha256, string DownloadPath);
 }

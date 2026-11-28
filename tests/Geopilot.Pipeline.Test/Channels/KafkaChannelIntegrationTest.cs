@@ -50,7 +50,7 @@ public class KafkaChannelIntegrationTest
         var written = Find(delivery);
         Assert.IsNotNull(written, "The message did not arrive.");
         Assert.AreEqual("42", written.Message.Key);
-        Assert.AreEqual(KafkaChannel.BuildMessage(delivery), written.Message.Value);
+        Assert.AreEqual(await KafkaChannel.BuildMessageAsync(delivery, [], CancellationToken.None), written.Message.Value);
     }
 
     [TestMethod]
