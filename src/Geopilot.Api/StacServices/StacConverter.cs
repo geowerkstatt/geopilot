@@ -190,6 +190,11 @@ public class StacConverter
     }
 
     /// <summary>
+    /// Returns the path to download an asset from, relative to the address of geopilot.
+    /// </summary>
+    internal static string AssetPath(int assetId) => "api/v1/delivery/assets/" + assetId;
+
+    /// <summary>
     /// Converts a <see cref="Asset"/> to a <see cref="StacAsset"/>.
     /// </summary>
     /// <param name="asset">The <see cref="Asset"/> to convert.</param>
@@ -200,7 +205,7 @@ public class StacConverter
     {
         ArgumentNullException.ThrowIfNull(asset);
 
-        var downloadLink = new Uri(baseUri, "api/v1/delivery/assets/" + asset.Id);
+        var downloadLink = new Uri(baseUri, AssetPath(asset.Id));
         return new StacAsset(parent, downloadLink, new List<string>() { asset.AssetType.ToString() }, asset.OriginalFilename, FileContentTypeProvider.GetContentType(asset));
     }
 

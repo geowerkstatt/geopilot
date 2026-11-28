@@ -181,6 +181,20 @@ public class ReactionWorkerTest
     }
 
     [TestMethod]
+    public async Task RunNextGivesTheChannelTheDownloadPathOfEveryFile()
+    {
+        var probe = new ChannelProbe(Answer(Delivered));
+        AddReaction(Probe, ProbeSnapshot(probe));
+
+        using var worker = CreateWorker();
+        await worker.RunNextAsync(CancellationToken.None);
+
+        CollectionAssert.AreEqual(
+            new[] { (FileName, $"api/v1/delivery/assets/{delivery.Assets[0].Id}") },
+            probe.Files.Select(file => (file.Name, file.DownloadPath)).ToArray());
+    }
+
+    [TestMethod]
     public async Task RunNextGivesTheChannelTheMetadataOfTheDelivery()
     {
         var options = new MetadataFieldOption[]
