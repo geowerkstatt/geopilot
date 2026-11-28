@@ -12,8 +12,12 @@ namespace Geopilot.Api.Conventions;
 /// </summary>
 public class StacRoutingConvention : IActionModelConvention
 {
+    /// <summary>
+    /// The base path of the STAC API.
+    /// </summary>
+    internal const string Template = "/api/stac";
+
     private const string BaseNamespace = nameof(Stac);
-    private const string Template = "/api/stac";
     private readonly AttributeRouteModel routePrefix = new() { Template = Template };
     private readonly AuthorizeFilter authorizeFilter;
 
