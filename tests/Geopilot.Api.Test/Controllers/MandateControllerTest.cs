@@ -666,6 +666,82 @@ namespace Geopilot.Api.Controllers
             mandateServiceMock.Verify(s => s.GetMandateKeysAsync(), Times.Never);
         }
 
+        [TestMethod]
+        public async Task CreateMandateStoresTheConsumers()
+        {
+            var client = new MachineClient { AuthIdentifier = Guid.NewGuid().ToString(), Name = "SILENTHARBOR" };
+            context.MachineClients.Add(client);
+            context.SaveChanges();
+            const string pipelineId = "Pipeline1";
+            mandateController.SetupTestUser(adminUser);
+            SetupPipelineStub(pipelineId);
+            var sent = NewMandateWithKey(pipelineId, null);
+            sent.Consumers = [new MachineClient { Id = client.Id }];
+
+            var created = Assert.IsInstanceOfType<Mandate>((await mandateController.Create(sent) as CreatedResult)?.Value);
+
+            Assert.AreEqual("SILENTHARBOR", created.Consumers.Single().Name);
+        }
+
+        [TestMethod]
+        public async Task EditReplacesTheConsumers()
+        {
+            var kept = new MachineClient { AuthIdentifier = Guid.NewGuid().ToString(), Name = "SILENTHARBOR" };
+            var dropped = new MachineClient { AuthIdentifier = Guid.NewGuid().ToString(), Name = "QUIETLANTERN" };
+            var added = new MachineClient { AuthIdentifier = Guid.NewGuid().ToString(), Name = "BRIGHTMEADOW" };
+            context.MachineClients.AddRange(kept, dropped, added);
+            context.SaveChanges();
+            var toEdit = await CreateMandateWithReactionSet();
+            toEdit.Consumers = [new MachineClient { Id = kept.Id }, new MachineClient { Id = dropped.Id }];
+            ActionResultAssert.IsOk(await mandateController.Edit(toEdit));
+
+            toEdit.Consumers = [new MachineClient { Id = kept.Id }, new MachineClient { Id = added.Id }];
+            var result = await mandateController.Edit(toEdit);
+
+            ActionResultAssert.IsOk(result);
+            var reloaded = await context.MandatesWithIncludes.AsNoTracking().SingleAsync(m => m.Id == toEdit.Id);
+            CollectionAssert.AreEquivalent(new[] { kept.Id, added.Id }, reloaded.Consumers.Select(c => c.Id).ToArray());
+        }
+
+        [TestMethod]
+        public async Task CreateMandateIgnoresConsumersWhenMachineDeliveryDisabled()
+        {
+            var client = new MachineClient { AuthIdentifier = Guid.NewGuid().ToString(), Name = "SILENTHARBOR" };
+            context.MachineClients.Add(client);
+            context.SaveChanges();
+            const string pipelineId = "Pipeline1";
+            SetupPipelineStub(pipelineId);
+            var disabledController = CreateController(machineDeliveryEnabled: false);
+            disabledController.SetupTestUser(adminUser);
+            var sent = NewMandateWithKey(pipelineId, null);
+            sent.Consumers = [new MachineClient { Id = client.Id }];
+
+            var created = Assert.IsInstanceOfType<Mandate>((await disabledController.Create(sent) as CreatedResult)?.Value);
+
+            Assert.IsEmpty(created.Consumers, "Without machine delivery there are no machine clients to choose from, so none may be saved");
+        }
+
+        [TestMethod]
+        public async Task EditMandateKeepsStoredConsumersWhenMachineDeliveryDisabled()
+        {
+            var client = new MachineClient { AuthIdentifier = Guid.NewGuid().ToString(), Name = "SILENTHARBOR" };
+            context.MachineClients.Add(client);
+            context.SaveChanges();
+            var toEdit = await CreateMandateWithReactionSet();
+            toEdit.Consumers = [new MachineClient { Id = client.Id }];
+            ActionResultAssert.IsOk(await mandateController.Edit(toEdit));
+
+            // With the capability off the administration does not render the field, so its payload has no consumers.
+            toEdit.Consumers = [];
+            var disabledController = CreateController(machineDeliveryEnabled: false);
+            disabledController.SetupTestUser(adminUser);
+            var result = await disabledController.Edit(toEdit);
+
+            ActionResultAssert.IsOk(result);
+            var updated = Assert.IsInstanceOfType<Mandate>((result as OkObjectResult)?.Value);
+            Assert.AreEqual(client.Id, updated.Consumers.Single().Id, "The stored consumers must survive a save while machine delivery is disabled");
+        }
+
         private MandateController CreateController(bool machineDeliveryEnabled)
             => new(
                 loggerMock.Object,
@@ -763,7 +839,7 @@ namespace Geopilot.Api.Controllers
             deliveryOptionsMock.Setup(o => o.Value).Returns(new DeliveryOptions { UploaderDeleteEnabled = true });
             var creationService = new DeliveryCreationService(new Mock<ILogger<DeliveryCreationService>>().Object, context, mandateServiceMock.Object, assetHandlerMock.Object, Mock.Of<IPipelineFactory>(), Options.Create(new DeliveryOptions()), Options.Create(new ProcessingOptions { JobTimeout = TimeSpan.FromMinutes(5), JobRetention = TimeSpan.FromHours(1) }));
             var reactionStore = new ReactionStore(Options.Create(new DeliveryReactionOptions()), NullLogger<ReactionStore>.Instance);
-            var deliveryController = new DeliveryController(new Mock<ILogger<DeliveryController>>().Object, context, creationService, mandateServiceMock.Object, assetHandlerMock.Object, deliveryOptionsMock.Object, new Mock<Microsoft.AspNetCore.Authorization.IAuthorizationService>().Object, reactionStore, Mock.Of<IRecorder>(), Mock.Of<IPipelineFactory>());
+            var deliveryController = new DeliveryController(new Mock<ILogger<DeliveryController>>().Object, context, creationService, mandateServiceMock.Object, assetHandlerMock.Object, deliveryOptionsMock.Object, new Mock<Microsoft.AspNetCore.Authorization.IAuthorizationService>().Object, reactionStore, Mock.Of<IRecorder>(), Mock.Of<IPipelineFactory>(), Options.Create(new MachineDeliveryOptions { Enabled = true }));
             deliveryController.SetupTestUser(editUser);
             mandateServiceMock.Setup(s => s.MayDeliverAsync(mandateToUpdate.Id, Supplier.ForUser(editUser.Id))).ReturnsAsync(true);
 

@@ -142,6 +142,7 @@ public class Context : DbContext
             return Mandates
                 .Include(m => m.Organisations)
                 .ThenInclude(o => o.Users)
+                .Include(m => m.Consumers)
                 .Include(m => m.Deliveries)
                 .ThenInclude(d => d.DeliveredByUser)
                 .Include(m => m.Deliveries)
@@ -272,6 +273,15 @@ public class Context : DbContext
                 "MachineClientUser",
                 right => right.HasOne(typeof(User)).WithMany().HasForeignKey("UsersId"),
                 left => left.HasOne(typeof(MachineClient)).WithMany().HasForeignKey("MachineClientsId"));
+
+        // A client does not know the mandates it consumes; the download asks the mandate.
+        modelBuilder.Entity<Mandate>()
+            .HasMany(mandate => mandate.Consumers)
+            .WithMany()
+            .UsingEntity(
+                "MandateConsumer",
+                right => right.HasOne(typeof(MachineClient)).WithMany().HasForeignKey("MachineClientsId"),
+                left => left.HasOne(typeof(Mandate)).WithMany().HasForeignKey("MandatesId"));
 
         modelBuilder.Entity<Asset>()
             .HasQueryFilter(a => !a.Delivery.Deleted)

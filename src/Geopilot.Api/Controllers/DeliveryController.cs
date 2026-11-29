@@ -14,6 +14,7 @@ using Microsoft.Extensions.Options;
 using Swashbuckle.AspNetCore.Annotations;
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.IdentityModel.Tokens.Jwt;
 using System.Linq.Expressions;
 
 namespace Geopilot.Api.Controllers;
@@ -35,12 +36,14 @@ public class DeliveryController : ControllerBase
     private readonly ReactionStore reactionStore;
     private readonly IRecorder recorder;
     private readonly IPipelineFactory pipelineFactory;
+    private readonly IOptions<MachineDeliveryOptions> machineDeliveryOptions;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DeliveryController"/> class.
     /// </summary>
-    public DeliveryController(ILogger<DeliveryController> logger, Context context, IDeliveryCreationService deliveryCreationService, IMandateService mandateService, IAssetHandler assetHandler, IOptions<DeliveryOptions> deliveryOptions, IAuthorizationService authorizationService, ReactionStore reactionStore, IRecorder recorder, IPipelineFactory pipelineFactory)
+    public DeliveryController(ILogger<DeliveryController> logger, Context context, IDeliveryCreationService deliveryCreationService, IMandateService mandateService, IAssetHandler assetHandler, IOptions<DeliveryOptions> deliveryOptions, IAuthorizationService authorizationService, ReactionStore reactionStore, IRecorder recorder, IPipelineFactory pipelineFactory, IOptions<MachineDeliveryOptions> machineDeliveryOptions)
     {
+        this.machineDeliveryOptions = machineDeliveryOptions;
         this.authorizationService = authorizationService;
         this.reactionStore = reactionStore;
         this.recorder = recorder;
@@ -531,12 +534,36 @@ public class DeliveryController : ControllerBase
         }
     }
 
-    // STAC links its assets here, so a file can be downloaded exactly when the catalog shows its delivery.
+    // STAC links its assets here, so whoever sees a delivery in the catalog may download its files. A consumer of the
+    // mandate may too, without the catalog.
     private async Task<bool> MayDownloadAsync(Asset asset)
     {
         var isAdmin = (await authorizationService.AuthorizeAsync(User, GeopilotPolicies.Admin)).Succeeded;
         var deliveryId = asset.Delivery?.Id;
-        return await context.DeliveriesInStac(isAdmin, deliveryOptions.Value).AnyAsync(d => d.Id == deliveryId);
+        if (await context.DeliveriesInStac(isAdmin, deliveryOptions.Value).AnyAsync(d => d.Id == deliveryId))
+            return true;
+
+        return deliveryId is { } id && await IsConsumerOfAsync(id);
+    }
+
+    // A consumer of the mandate does not wait for the transfers: they run in no order, and one of them may be what
+    // tells the consumer about the delivery. An inactive client resolves to nobody. Without machine delivery the
+    // stored consumers are kept, but nobody can see or change them, so they download nothing either.
+    private async Task<bool> IsConsumerOfAsync(int deliveryId)
+    {
+        if (!machineDeliveryOptions.Value.Enabled)
+            return false;
+
+        if (User?.FindFirst(JwtRegisteredClaimNames.Sub) is null || await context.GetSupplierOrDefaultAsync(User) is not { MachineClientId: { } clientId })
+            return false;
+
+        var isConsumer = await context.Deliveries
+            .Where(deliveryOptions.Value.DeleteWindowClosedAt(DateTime.UtcNow))
+            .AnyAsync(d => d.Id == deliveryId && d.Mandate.Consumers.Any(c => c.Id == clientId));
+        if (isConsumer)
+            logger.LogInformation("Machine client <{MachineClientId}> downloads from delivery <{DeliveryId}> as a consumer of its mandate.", clientId, deliveryId);
+
+        return isConsumer;
     }
 
     /// <summary>
