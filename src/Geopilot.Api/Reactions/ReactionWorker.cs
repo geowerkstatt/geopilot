@@ -250,7 +250,13 @@ public class ReactionWorker : BackgroundService
     {
         try
         {
-            var channelLogger = PrefixedLogger.ForReactionAttempt(loggerFactory.CreateLogger(reaction.Implementation), reaction.DeliveryId, reaction.ReactionId, reaction.Attempts);
+            var channelLogger = PrefixedLogger
+                .Builder()
+                .Logger(loggerFactory.CreateLogger(reaction.Implementation))
+                .DeliveryId(reaction.DeliveryId)
+                .ReactionId(reaction.ReactionId)
+                .Attempt(reaction.Attempts)
+                .Build();
             channel = channelFactory.Create(reaction.Implementation, reaction.Config.Config, reaction.Config.Mandate.ToParameterization(), channelLogger);
             refusal = null;
             return true;

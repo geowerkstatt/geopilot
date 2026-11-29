@@ -55,19 +55,15 @@ internal sealed class PrefixedLogger : ILogger
         return new PrefixedLoggerBuilder();
     }
 
-    /// <summary>
-    /// Creates the logger of one attempt of a delivery reaction, which names the delivery, the reaction and the attempt
-    /// in front of every line.
-    /// </summary>
-    public static PrefixedLogger ForReactionAttempt(ILogger logger, int deliveryId, string reactionId, int attempt)
-        => new(logger, string.Create(CultureInfo.InvariantCulture, $"DeliveryId: {deliveryId}, ReactionId: {reactionId}, Attempt: {attempt}"));
-
     internal class PrefixedLoggerBuilder
     {
         private ILogger? logger;
         private Guid? jobId;
         private string? pipelineId;
         private string? stepId;
+        private int? deliveryId;
+        private string? reactionId;
+        private int? attempt;
 
         public PrefixedLoggerBuilder Logger(ILogger logger)
         {
@@ -93,12 +89,33 @@ internal sealed class PrefixedLogger : ILogger
             return this;
         }
 
+        public PrefixedLoggerBuilder DeliveryId(int deliveryId)
+        {
+            this.deliveryId = deliveryId;
+            return this;
+        }
+
+        public PrefixedLoggerBuilder ReactionId(string reactionId)
+        {
+            this.reactionId = reactionId;
+            return this;
+        }
+
+        public PrefixedLoggerBuilder Attempt(int attempt)
+        {
+            this.attempt = attempt;
+            return this;
+        }
+
         public PrefixedLogger Build()
         {
-            var jobIdPrevix = jobId != null ? $"JobId: {jobId}" : string.Empty;
-            var stepIdPrevix = !string.IsNullOrEmpty(stepId) ? $"Step-Id: {stepId}" : string.Empty;
-            var pipelineIdPrevix = !string.IsNullOrEmpty(pipelineId) ? $"Pipeline-Id: {pipelineId}" : string.Empty;
-            var messagePrefix = string.Join(", ", new[] { jobIdPrevix, pipelineIdPrevix, stepIdPrevix }.Where(s => !string.IsNullOrEmpty(s)));
+            var jobIdPrefix = jobId != null ? $"JobId: {jobId}" : string.Empty;
+            var stepIdPrefix = !string.IsNullOrEmpty(stepId) ? $"Step-Id: {stepId}" : string.Empty;
+            var pipelineIdPrefix = !string.IsNullOrEmpty(pipelineId) ? $"Pipeline-Id: {pipelineId}" : string.Empty;
+            var deliveryIdPrefix = deliveryId != null ? string.Create(CultureInfo.InvariantCulture, $"DeliveryId: {deliveryId}") : string.Empty;
+            var reactionIdPrefix = !string.IsNullOrEmpty(reactionId) ? $"ReactionId: {reactionId}" : string.Empty;
+            var attemptPrefix = attempt != null ? string.Create(CultureInfo.InvariantCulture, $"Attempt: {attempt}") : string.Empty;
+            var messagePrefix = string.Join(", ", new[] { jobIdPrefix, pipelineIdPrefix, stepIdPrefix, deliveryIdPrefix, reactionIdPrefix, attemptPrefix }.Where(s => !string.IsNullOrEmpty(s)));
             return new PrefixedLogger(logger ?? throw new InvalidOperationException("Logger must be provided"), messagePrefix);
         }
     }
