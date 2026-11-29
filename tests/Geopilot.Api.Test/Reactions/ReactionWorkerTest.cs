@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Npgsql;
@@ -130,6 +131,30 @@ public class ReactionWorkerTest
         Assert.AreEqual("Erika Muster", info.Supplier.Name);
         Assert.AreEqual("erika.muster@example.com", info.Supplier.Email);
         CollectionAssert.AreEqual(new[] { (FileName, FileContent) }, probe.Files.ToArray());
+    }
+
+    [TestMethod]
+    public async Task RunNextGivesTheChannelALoggerThatNamesTheAttempt()
+    {
+        var probe = new ChannelProbe(Answer(Delivered));
+        AddReaction(Probe, ProbeSnapshot(probe));
+        var channelLoggerMock = new Mock<ILogger>();
+        channelLoggerMock.Setup(logger => logger.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        var loggerFactoryMock = new Mock<ILoggerFactory>();
+        loggerFactoryMock.Setup(factory => factory.CreateLogger(Probe)).Returns(channelLoggerMock.Object);
+
+        using var worker = CreateWorker(loggerFactory: loggerFactoryMock.Object);
+        await worker.RunNextAsync(CancellationToken.None);
+        probe.Logger?.LogInformation("Probe was here.");
+
+        channelLoggerMock.Verify(
+            logger => logger.Log(
+                LogLevel.Information,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((state, _) => state.ToString() == $"[DeliveryId: {delivery.Id}, ReactionId: weitergabe, Attempt: 1] Probe was here."),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
     }
 
     [TestMethod]
@@ -523,7 +548,7 @@ public class ReactionWorkerTest
         return count;
     }
 
-    private ReactionWorker CreateWorker(IServiceScopeFactory? scopeFactory = null)
+    private ReactionWorker CreateWorker(IServiceScopeFactory? scopeFactory = null, ILoggerFactory? loggerFactory = null)
     {
         var options = Options.Create(reactionOptions);
         var pipelineOptionsMock = new Mock<IOptionsMonitor<PipelineOptions>>();
@@ -535,6 +560,7 @@ public class ReactionWorkerTest
             options,
             pipelineOptionsMock.Object,
             Mock.Of<IDirectoryProvider>(),
+            loggerFactory ?? NullLoggerFactory.Instance,
             loggerMock.Object);
     }
 

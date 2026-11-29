@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.Logging;
+using System.Globalization;
 
 namespace Geopilot.Pipeline;
 
@@ -49,6 +50,13 @@ internal sealed class PipelineLogger : ILogger
     {
         return new PipelineLoggerBuilder();
     }
+
+    /// <summary>
+    /// Creates the logger of one attempt of a delivery reaction, which names the delivery, the reaction and the attempt
+    /// in front of every line.
+    /// </summary>
+    public static PipelineLogger ForReactionAttempt(ILogger logger, int deliveryId, string reactionId, int attempt)
+        => new(logger, string.Create(CultureInfo.InvariantCulture, $"DeliveryId: {deliveryId}, ReactionId: {reactionId}, Attempt: {attempt}"));
 
     internal class PipelineLoggerBuilder
     {

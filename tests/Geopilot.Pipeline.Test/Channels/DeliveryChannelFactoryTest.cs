@@ -2,6 +2,9 @@
 using Geopilot.Pipeline.Config;
 using Geopilot.PipelineCore.Pipeline;
 using Geopilot.PipelineCore.Pipeline.Process;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using System.Text.Json;
 
 namespace Geopilot.Pipeline.Test.Channels;
@@ -15,6 +18,7 @@ public class DeliveryChannelFactoryTest
     private const string RefusingChannel = "Geopilot.Pipeline.Test.Channels.RefusingChannel";
     private const string MaskedChannel = "Geopilot.Pipeline.Test.Channels.MaskedChannel";
     private const string OptionalTemplateChannel = "Geopilot.Pipeline.Test.Channels.OptionalTemplateChannel";
+    private const string LoggingChannel = "Geopilot.Pipeline.Test.Channels.LoggingChannel";
 
     private static readonly Dictionary<string, Parameterization> BaseConfigs = new()
     {
@@ -283,6 +287,32 @@ public class DeliveryChannelFactoryTest
         var channel = new DeliveryChannelFactory(null).Create(SwitchChannel, null, new Parameterization { ["confirmed"] = JsonSerializer.SerializeToElement(true) });
 
         Assert.IsNull(Assert.IsInstanceOfType<SwitchChannel>(channel).CopyToSupplier);
+    }
+
+    [TestMethod]
+    public void CreateHandsTheLoggerToTheChannel()
+    {
+        var logger = Mock.Of<ILogger>();
+
+        var channel = new DeliveryChannelFactory(null).Create(LoggingChannel, new Parameterization { ["target"] = "/drop" }, null, logger);
+
+        Assert.AreSame(logger, Assert.IsInstanceOfType<LoggingChannel>(channel).Logger);
+    }
+
+    [TestMethod]
+    public void CreateGivesTheChannelANullLoggerWithoutOne()
+    {
+        var channel = new DeliveryChannelFactory(null).Create(LoggingChannel, new Parameterization { ["target"] = "/drop" }, null);
+
+        Assert.AreSame(NullLogger.Instance, Assert.IsInstanceOfType<LoggingChannel>(channel).Logger);
+    }
+
+    [TestMethod]
+    public void ValidateDoesNotAskForTheLogger()
+    {
+        var factory = new DeliveryChannelFactory(new Dictionary<string, Parameterization> { [LoggingChannel] = new Parameterization { ["target"] = "/drop" } });
+
+        Assert.IsEmpty(factory.Validate(LoggingChannel, null, []));
     }
 
     [TestMethod]
@@ -700,6 +730,20 @@ internal sealed class CountChannel : IDeliveryChannel
     {
         _ = count;
     }
+
+    public Task<ChannelResult> DeliverAsync(DeliveryInfo delivery, IReadOnlyList<IDeliveryFile> files, CancellationToken cancellationToken)
+        => Task.FromResult(ChannelResult.Success(LocalizedText.Empty));
+}
+
+internal sealed class LoggingChannel : IDeliveryChannel
+{
+    public LoggingChannel(string target, ILogger logger)
+    {
+        _ = target;
+        Logger = logger;
+    }
+
+    public ILogger Logger { get; }
 
     public Task<ChannelResult> DeliverAsync(DeliveryInfo delivery, IReadOnlyList<IDeliveryFile> files, CancellationToken cancellationToken)
         => Task.FromResult(ChannelResult.Success(LocalizedText.Empty));

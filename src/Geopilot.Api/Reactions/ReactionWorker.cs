@@ -65,6 +65,7 @@ public class ReactionWorker : BackgroundService
     private readonly DeliveryReactionOptions options;
     private readonly IOptionsMonitor<PipelineOptions> pipelineOptions;
     private readonly string resourcesDirectory;
+    private readonly ILoggerFactory loggerFactory;
     private readonly ILogger<ReactionWorker> logger;
 
     /// <summary>
@@ -76,6 +77,7 @@ public class ReactionWorker : BackgroundService
         IOptions<DeliveryReactionOptions> options,
         IOptionsMonitor<PipelineOptions> pipelineOptions,
         IDirectoryProvider directoryProvider,
+        ILoggerFactory loggerFactory,
         ILogger<ReactionWorker> logger)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -86,6 +88,7 @@ public class ReactionWorker : BackgroundService
         this.options = options.Value;
         this.pipelineOptions = pipelineOptions;
         this.resourcesDirectory = directoryProvider.ResourcesDirectory;
+        this.loggerFactory = loggerFactory;
         this.logger = logger;
     }
 
@@ -236,13 +239,15 @@ public class ReactionWorker : BackgroundService
     }
 
     /// <summary>
-    /// Creates the channel of a reaction from its snapshot and the base configuration the factory reads.
+    /// Creates the channel of a reaction from its snapshot and the base configuration the factory reads, with a logger
+    /// that names the attempt.
     /// </summary>
-    private static bool TryCreateChannel(DeliveryChannelFactory channelFactory, DeliveryReaction reaction, [NotNullWhen(true)] out IDeliveryChannel? channel, [NotNullWhen(false)] out LocalizedText? refusal)
+    private bool TryCreateChannel(DeliveryChannelFactory channelFactory, DeliveryReaction reaction, [NotNullWhen(true)] out IDeliveryChannel? channel, [NotNullWhen(false)] out LocalizedText? refusal)
     {
         try
         {
-            channel = channelFactory.Create(reaction.Implementation, reaction.Config.Config, reaction.Config.Mandate.ToParameterization());
+            var channelLogger = PipelineLogger.ForReactionAttempt(loggerFactory.CreateLogger(reaction.Implementation), reaction.DeliveryId, reaction.ReactionId, reaction.Attempts);
+            channel = channelFactory.Create(reaction.Implementation, reaction.Config.Config, reaction.Config.Mandate.ToParameterization(), channelLogger);
             refusal = null;
             return true;
         }
