@@ -120,7 +120,7 @@ Das Template ist eine HTML-Datei im Ressourcen-Verzeichnis. Es ist in der Sprach
 
 ## Personendaten
 
-Die Mail trägt, soweit das Template sie verwendet, den Namen des Lieferanten und seinen Kommentar, und mit `includeSupplier` geht sie an seine Adresse, bei einem Maschinen-Client an die Adressen der [verantwortlichen Personen](../../../GLOSSARY.md#verantwortliche-person). Weist der Server eine dieser Adressen ab, steht sie in der Meldung der [Reaktion](../../../GLOSSARY.md#reaktion) und damit im Ausführungsprotokoll. Die Adressen unter `to`, `cc` und `bcc` hält das Ausführungsprotokoll mit der Konfiguration jedes Zustellversuchs fest, die Adresse des Lieferanten nicht.
+Die Mail trägt, soweit das Template sie verwendet, den Namen des Lieferanten und seinen Kommentar, und mit `includeSupplier` geht sie an seine Adresse, bei einem Maschinen-Client an die Adressen der [verantwortlichen Personen](../../../GLOSSARY.md#verantwortliche-person). Weist der Server eine dieser Adressen ab, steht sie in der Meldung der [Reaktion](../../../GLOSSARY.md#reaktion) und damit im Ausführungsprotokoll und im Log. Die Adressen unter `to`, `cc` und `bcc` hält das Ausführungsprotokoll mit der Konfiguration jedes Zustellversuchs fest, die Adresse des Lieferanten nicht.
 
 ## Betrieb
 
