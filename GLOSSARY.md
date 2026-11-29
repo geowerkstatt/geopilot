@@ -106,6 +106,12 @@ Eine Person, die ein Admin einem Maschinen-Client zuordnet, auf der Seite des Cl
 
 _Übersetzungen_: EN responsible user, FR une personne responsable, IT una persona responsabile
 
+## Bezüger
+
+Ein Maschinen-Client, den ein Admin an einem Mandat einträgt, damit er die Dateien jeder [Lieferung](#lieferung) des Mandats lädt, sobald sie abgeschlossen ist. Auf «weitergegeben» wartet er nicht: Die [Reaktionen](#reaktion) eines [Reaktions-Satzes](#reaktions-satz) laufen in keiner festen Reihenfolge, und eine davon kann es sein, die ihm die Lieferung meldet. Den STAC-Katalog sieht ein Bezüger dadurch nicht, und ein deaktivierter Client lädt nichts. Im Code: `Mandate.Consumers`, Tabelle `MandateConsumer`, gespeichert mit dem Mandat wie dessen Organisationen.
+
+_Vermeiden_: Empfänger (so heissen die Adressaten der [Info-Mail](#info-mail))
+
 ## Lieferabsicht
 
 Der Wunsch, mit dem ein [Versuch](#versuch) startet: dass geopilot die [Lieferung](#lieferung) selbst erstellt, sobald der Lauf lieferbar endet. Nur eine maschinelle Lieferung hat eine Lieferabsicht; im Web gibt der Lieferant selbst ab. Sie wird beim Start der [Verarbeitung](#verarbeitung) an sie gebunden, mit Lieferant und Lieferangaben, sodass kein Lauf enden kann, bevor sie bekannt ist. Wird die Lieferung abgewiesen, steht der Grund auf der Verarbeitung; gelingt sie, ist die Lieferung selbst der Beleg. Im Code: `ProcessingJob.DeliveryIntent`, gebunden in `JobLifecycle.StartAsync` und eingelöst in `JobLifecycle.RunFinishedAsync`.
