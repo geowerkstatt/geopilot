@@ -3,6 +3,7 @@ using Geopilot.PipelineCore.Pipeline.Process;
 using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
+using Microsoft.Extensions.Logging;
 using MimeKit;
 using MimeKit.Text;
 using System.Diagnostics.CodeAnalysis;
@@ -70,6 +71,7 @@ internal sealed class MailChannel : IDeliveryChannel
     private readonly IReadOnlyList<MailboxAddress> cc;
     private readonly IReadOnlyList<MailboxAddress> bcc;
     private readonly bool includeSupplier;
+    private readonly ILogger logger;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MailChannel"/> class.
@@ -86,6 +88,7 @@ internal sealed class MailChannel : IDeliveryChannel
     /// <param name="bcc">The addresses that get a copy no other recipient sees.</param>
     /// <param name="includeSupplier">Whether the supplier goes into <c>To</c> as well: a person at the own address, a
     /// machine client through the users responsible for it.</param>
+    /// <param name="logger">The logger of the attempt.</param>
     /// <exception cref="ArgumentException">A value is missing or invalid, a login comes without encryption or the
     /// template is refused.</exception>
     public MailChannel(
@@ -99,7 +102,8 @@ internal sealed class MailChannel : IDeliveryChannel
         [MandateValue] IReadOnlyList<string>? to,
         [MandateValue] IReadOnlyList<string>? cc,
         [MandateValue] IReadOnlyList<string>? bcc,
-        [MandateValue] bool? includeSupplier)
+        [MandateValue] bool? includeSupplier,
+        ILogger logger)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(host);
         ArgumentOutOfRangeException.ThrowIfLessThan(port, 1);
@@ -123,6 +127,7 @@ internal sealed class MailChannel : IDeliveryChannel
         this.cc = ParseAddresses(cc, nameof(cc));
         this.bcc = ParseAddresses(bcc, nameof(bcc));
         this.includeSupplier = includeSupplier ?? false;
+        this.logger = logger;
     }
 
     /// <inheritdoc />
@@ -156,6 +161,8 @@ internal sealed class MailChannel : IDeliveryChannel
             return ChannelResult.Failure(SendFailedMessageFormat.Format(host, port, ex.Message));
         }
 
+        // The Message-ID finds the mail in the log of the mail server; the addresses stay out of the log.
+        logger.LogInformation("Sent the mail {MessageId} through {Host}:{Port}, recipients: {Recipients}.", message.MessageId, host, port, recipients);
         return ChannelResult.Success(recipients == 1 ? OneRecipientMessage : RecipientsMessageFormat.Format(recipients));
     }
 

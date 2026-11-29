@@ -1,5 +1,6 @@
 ﻿using Geopilot.Pipeline.Channels;
 using Geopilot.Pipeline.Channels.Mail;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Net.Http.Json;
 
 namespace Geopilot.Pipeline.Test.Channels;
@@ -23,7 +24,7 @@ public class MailChannelIntegrationTest
     public async Task DeliverAsyncSendsTheMailWithoutEncryption()
     {
         var delivery = Delivery();
-        var channel = new MailChannel("localhost", 1025, Sender, null, null, MailEncryption.None, Template, ["empfang@example.com"], null, ["archiv@example.com"], true);
+        var channel = new MailChannel("localhost", 1025, Sender, null, null, MailEncryption.None, Template, ["empfang@example.com"], null, ["archiv@example.com"], true, NullLogger.Instance);
 
         var result = await channel.DeliverAsync(delivery, [new NamedFile("daten.xtf")], CancellationToken.None);
 
@@ -41,7 +42,7 @@ public class MailChannelIntegrationTest
     public async Task DeliverAsyncSendsOverStartTlsWithALogin()
     {
         var delivery = Delivery();
-        var channel = new MailChannel("localhost", 1026, Sender, "geopilot", "geopilot", MailEncryption.StartTls, Template, ["empfang@example.com"], null, null, null);
+        var channel = new MailChannel("localhost", 1026, Sender, "geopilot", "geopilot", MailEncryption.StartTls, Template, ["empfang@example.com"], null, null, null, NullLogger.Instance);
 
         var result = await channel.DeliverAsync(delivery, [], CancellationToken.None);
 
@@ -54,7 +55,7 @@ public class MailChannelIntegrationTest
     public async Task DeliverAsyncFailsWithAWrongPassword()
     {
         var delivery = Delivery();
-        var channel = new MailChannel("localhost", 1026, Sender, "geopilot", "falsch", MailEncryption.StartTls, Template, ["empfang@example.com"], null, null, null);
+        var channel = new MailChannel("localhost", 1026, Sender, "geopilot", "falsch", MailEncryption.StartTls, Template, ["empfang@example.com"], null, null, null, NullLogger.Instance);
 
         var result = await channel.DeliverAsync(delivery, [], CancellationToken.None);
 
@@ -68,7 +69,7 @@ public class MailChannelIntegrationTest
     public async Task DeliverAsyncSendsNothingWhenTheServerRefusesARecipient()
     {
         var delivery = Delivery();
-        var channel = new MailChannel("localhost", 1025, Sender, null, null, MailEncryption.None, Template, ["empfang@example.com", "zweite@example.com"], null, null, null);
+        var channel = new MailChannel("localhost", 1025, Sender, null, null, MailEncryption.None, Template, ["empfang@example.com", "zweite@example.com"], null, null, null, NullLogger.Instance);
 
         // Not parallel to the other tests: the chaos of Mailpit refuses every recipient, of every mail.
         await SetRecipientChaosAsync(100);

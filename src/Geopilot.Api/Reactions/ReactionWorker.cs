@@ -95,6 +95,8 @@ public class ReactionWorker : BackgroundService
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        logger.LogInformation("ReactionWorker started. Poll interval: {PollInterval}, time limit: {TimeLimit}.", options.PollInterval, options.TimeLimit);
+
         // shortcut: one attempt at a time per instance, so a channel that uses up its time limit holds up the others
         // that long. Run attempts side by side once an installation needs it.
         using var timer = new PeriodicTimer(options.PollInterval);
@@ -136,6 +138,8 @@ public class ReactionWorker : BackgroundService
         var reaction = await store.ClaimNextAsync(context, stoppingToken);
         if (reaction is null)
             return false;
+
+        logger.LogInformation("Attempt {Attempt} of the delivery reaction {ReactionId} of delivery {DeliveryId} starts with the channel {Implementation}.", reaction.Attempts, reaction.ReactionId, reaction.DeliveryId, reaction.Implementation);
 
         // The time limit runs from the claim like the lock, so the lock outlasts the attempt by its margin however long
         // the database takes before the channel starts. Kept until the report, so a channel that ignores its token

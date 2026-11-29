@@ -1,6 +1,7 @@
 ﻿using Geopilot.Pipeline.Channels;
 using Geopilot.Pipeline.Channels.Mail;
 using Geopilot.Pipeline.Config;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Geopilot.Pipeline.Test.Channels;
 
@@ -139,5 +140,5 @@ public class MailChannelTest
         string? password = null,
         MailEncryption encryption = MailEncryption.StartTls,
         int port = 587)
-        => new("mail.example.com", port, "geopilot@geopilot.example", username, password, encryption, Template, to, cc, bcc, includeSupplier);
+        => new("mail.example.com", port, "geopilot@geopilot.example", username, password, encryption, Template, to, cc, bcc, includeSupplier, NullLogger.Instance);
 }
