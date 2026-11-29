@@ -48,7 +48,8 @@ public class Mandate
     public bool AllowDelivery { get; set; }
 
     /// <summary>
-    /// Who may see the deliveries of this mandate in the STAC catalog and download their assets.
+    /// Who may see the deliveries of this mandate in the STAC catalog and download their assets through it; the
+    /// <see cref="Consumers"/> download them without the catalog.
     /// Independent of <see cref="IsPublic"/>, which only concerns validating against the mandate.
     /// </summary>
     [Column(TypeName = "varchar(12)")]
@@ -121,6 +122,12 @@ public class Mandate
     /// Organisations allowed to deliver data fulfilling the mandate.
     /// </summary>
     public List<Organisation> Organisations { get; set; } = new List<Organisation>();
+
+    /// <summary>
+    /// Machine clients that download the files of the mandate's deliveries as soon as a delivery's delete window has
+    /// closed, without waiting for its transfers. Saved with the mandate, like its organisations.
+    /// </summary>
+    public List<MachineClient> Consumers { get; set; } = new List<MachineClient>();
 
     /// <summary>
     /// Data deliveries fulfilling the mandate.

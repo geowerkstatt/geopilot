@@ -105,6 +105,7 @@ const MandateDetail = () => {
           { x: undefined, y: undefined },
         ] as Partial<Coordinate>[] as Coordinate[],
         deliveries: [],
+        consumers: [],
       });
     }
     loadOrganisations();
