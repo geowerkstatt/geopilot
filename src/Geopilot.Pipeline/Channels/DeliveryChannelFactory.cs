@@ -78,7 +78,7 @@ internal sealed class DeliveryChannelFactory
         }
 
         var parameters = constructor.GetParameters();
-        var parameterNames = parameters.Select(parameter => parameter.Name).ToHashSet(StringComparer.Ordinal);
+        var parameterNames = parameters.Where(parameter => !IsLogger(parameter)).Select(parameter => parameter.Name).ToHashSet(StringComparer.Ordinal);
         var mandateParameters = parameters.Where(IsMandateValue).Select(parameter => parameter.Name).ToHashSet(StringComparer.Ordinal);
         var baseConfig = baseConfigs is null ? null : BaseConfig(implementation);
 
@@ -196,7 +196,7 @@ internal sealed class DeliveryChannelFactory
         var described = new Dictionary<string, RecordedConfigValue>(StringComparer.Ordinal);
         foreach (var parameter in constructor.GetParameters())
         {
-            if (parameter.Name is not { } name || FindSource(parameter, baseConfig, definition, mandate) is not { } source)
+            if (IsLogger(parameter) || parameter.Name is not { } name || FindSource(parameter, baseConfig, definition, mandate) is not { } source)
                 continue;
 
             var value = source.Values[name];

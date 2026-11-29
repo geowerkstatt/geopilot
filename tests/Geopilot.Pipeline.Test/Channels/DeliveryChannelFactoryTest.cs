@@ -316,6 +316,26 @@ public class DeliveryChannelFactoryTest
     }
 
     [TestMethod]
+    public void ValidateRejectsALoggerKeyInTheDefinition()
+    {
+        var factory = new DeliveryChannelFactory(null);
+
+        var error = Assert.ContainsSingle(factory.Validate(LoggingChannel, new Parameterization { ["target"] = "/drop", ["logger"] = "console" }, []));
+
+        Assert.AreEqual($"Channel <{LoggingChannel}>: the default_config key 'logger' is not a constructor parameter.", error);
+    }
+
+    [TestMethod]
+    public void DescribeConfigLeavesTheLoggerOut()
+    {
+        var factory = new DeliveryChannelFactory(new Dictionary<string, Parameterization> { [LoggingChannel] = new Parameterization { ["logger"] = "console" } });
+
+        var config = factory.DescribeConfig(LoggingChannel, new Parameterization { ["target"] = "/drop" }, null);
+
+        Assert.IsFalse(config.ContainsKey("logger"));
+    }
+
+    [TestMethod]
     public void ValidateAcceptsAFileBelowTheResourcesDirectory()
     {
         var factory = new DeliveryChannelFactory(BaseConfigs, CreateResourcesDirectory());
