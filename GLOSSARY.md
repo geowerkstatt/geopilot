@@ -10,7 +10,7 @@ _Übersetzungen_: EN pipeline, FR un pipeline, IT una pipeline
 
 ## Verarbeitung
 
-Was geopilot mit einem Upload für ein Mandat tut, vom Start bis zu ihrem [Retirement](#retirement); die [Pipeline](#pipeline) des Mandats beschreibt sie. Ihr Lauf ist die Ausführung der Pipeline nach dem Preflight; endet er mit `Success` oder `Warning`, ist er lieferbar. Im Speicher hält eine Verarbeitung ihren Zustand, ihre Pipeline und den Verweis auf den Upload. Pro Upload ist höchstens eine Verarbeitung aktiv, also Pending oder Running; ein zweiter Start wird abgelehnt, bis diese endet. Scheitert der Start, bleibt keine Verarbeitung zurück. Im Code: `ProcessingJob`, gestartet in `JobLifecycle.StartAsync`.
+Was geopilot mit einem Upload für ein Mandat tut, vom Start bis zu ihrem [Retirement](#retirement); die [Pipeline](#pipeline) des Mandats beschreibt sie. Ihr Lauf ist die Ausführung der Pipeline nach dem Preflight; endet er mit `Success` oder `Warning`, ist er lieferbar. Im Speicher hält eine Verarbeitung ihren Zustand, ihre Pipeline und den Verweis auf den Upload. Pro Upload lebt über alle Instanzen höchstens eine Verarbeitung (siehe [Lebendigkeit](docs/Ausfuehrungsprotokoll.md#lebendigkeit)); ein zweiter Start wird abgelehnt, solange sie lebt. Scheitert der Start, bleibt keine Verarbeitung zurück. Im Code: `ProcessingJob`, gestartet in `JobLifecycle.StartAsync`.
 
 _Übersetzungen_: EN processing, FR un traitement, IT un'elaborazione
 
@@ -58,7 +58,7 @@ _Vermeiden_: Deklaration, Anlieferung, Auslieferung
 
 ## Versuch
 
-Ein Anlauf eines Maschinen-Clients zu einer [Lieferung](#lieferung): Er übergibt Mandat, Lieferangaben und Daten und fragt ab, bis die Lieferung erstellt ist oder feststeht, dass keine entsteht. Lehnt die [Pipeline](#pipeline) die Daten ab, endet er als `rejected`; scheitert der Lauf oder weist geopilot die Lieferung ab, als `failed`. Ein Versuch lebt im Speicher und höchstens so lange wie seine [Verarbeitung](#verarbeitung), siehe [Maschinelle Lieferung](docs/MaschinelleLieferung.md). Im Code: ein `ProcessingJob` mit `DeliveryIntent`, abgefragt über den `SubmissionController`.
+Ein Anlauf eines Maschinen-Clients zu einer [Lieferung](#lieferung): Er übergibt Mandat, Lieferangaben und Daten und fragt ab, bis die Lieferung erstellt ist oder feststeht, dass keine entsteht. Lehnt die [Pipeline](#pipeline) die Daten ab, endet er als `rejected`; scheitert der Lauf oder weist geopilot die Lieferung ab, als `failed`. Ein Versuch steht im [Protokoll](#protokoll) seiner [Verarbeitung](#verarbeitung) und ist höchstens so lange abfragbar wie diese, siehe [Maschinelle Lieferung](docs/MaschinelleLieferung.md). Im Code: ein `ProcessingJob` mit `DeliveryIntent`, im Protokoll ein `Recording` mit `SubmissionMandateKey`, abgefragt über den `SubmissionController`.
 
 _Übersetzungen_: EN attempt, FR une tentative, IT un tentativo
 
