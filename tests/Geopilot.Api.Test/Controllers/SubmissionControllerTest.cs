@@ -555,26 +555,52 @@ public class SubmissionControllerTest
         // The multipart reader buffers a chunk of the body at once and asks for more only once it has drained it.
         // With a second file larger than a chunk, the first chunk holds the whole first file, so the sweep runs
         // when the first file is stored and closed and the second is being written.
+        var first = "first";
         var second = new string('x', 3 * MultipartReaderBufferSize);
-        SetMultipartBody(controller, MandateKey, [("first.xtf", "first"), ("second.xtf", second)]);
+        SetMultipartBody(controller, MandateKey, [("first.xtf", first), ("second.xtf", second)]);
         var request = controller.ControllerContext.HttpContext.Request;
+
+        // A file without a session, which the sweep has to delete: proof that it got past a fault it swallows. Written
+        // right before the sweep, so the capacity check at the start of the request does not count it.
+        var orphanDirectory = Path.Combine(uploadRoot, Guid.NewGuid().ToString());
+        var orphan = Path.Combine(orphanDirectory, "orphan.xtf");
 
         // The sweep reads the sessions through the store of the controller, whose context holds the uncommitted rows of the test.
         using var services = new ServiceCollection().AddSingleton<IUploadStore>(store).BuildServiceProvider();
         using var cleanup = CreateCleanupService(services.GetRequiredService<IServiceScopeFactory>());
-        var body = new SweepingBody(((MemoryStream)request.Body).ToArray(), sweepAt: MultipartReaderBufferSize, cleanup.RunCleanupAsync);
+        var body = new SweepingBody(((MemoryStream)request.Body).ToArray(), sweepAt: MultipartReaderBufferSize, async () =>
+        {
+            Directory.CreateDirectory(orphanDirectory);
+            await File.WriteAllTextAsync(orphan, "orphan");
+            await cleanup.RunCleanupAsync();
+        });
         request.Body = body;
 
         var result = await controller.CreateWithFiles(CancellationToken.None);
 
         Assert.IsInstanceOfType<AcceptedResult>(result);
         Assert.IsTrue(body.HasSwept, "The sweep has to run while the second file is being received, otherwise this proves nothing.");
-        foreach (var (fileName, content) in new[] { ("first.xtf", "first"), ("second.xtf", second) })
+        foreach (var (fileName, content) in new[] { ("first.xtf", first), ("second.xtf", second) })
         {
             var stored = Directory.GetFiles(uploadRoot, fileName, SearchOption.AllDirectories).SingleOrDefault();
             Assert.IsNotNull(stored, $"The sweep must not take <{fileName}> from a transfer that is still running.");
             Assert.AreEqual(content, await File.ReadAllTextAsync(stored));
         }
+
+        Assert.IsFalse(File.Exists(orphan), "The sweep has to reach the files without a session, otherwise keeping the others proves nothing.");
+
+        // The job is a mock here; the real one reads its files from the session.
+        var acceptedUploadId = (Guid)processingServiceMock.Invocations.Single(i => i.Method.Name == nameof(IProcessingService.StartJobAsync)).Arguments[0];
+        var upload = await store.GetUploadAsync(acceptedUploadId);
+        Assert.IsNotNull(upload);
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                new UploadedFileInfo("first.xtf", $"uploads/{acceptedUploadId}/first.xtf", first.Length, "application/octet-stream"),
+                new UploadedFileInfo("second.xtf", $"uploads/{acceptedUploadId}/second.xtf", second.Length, "application/octet-stream"),
+            },
+            upload.Files,
+            "The session has to list every stored file with its key and size, in the order received.");
     }
 
     [TestMethod]
