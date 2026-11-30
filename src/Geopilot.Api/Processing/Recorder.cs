@@ -257,8 +257,9 @@ public class Recorder : IRecorder
     public async Task<bool> RecordHeartbeatAsync(Guid jobId, CancellationToken cancellationToken = default)
     {
         var refreshed = false;
-        await WriteOrLogAsync(
+        await WriteOrThrowAsync(
             jobId,
+            "that the run is still alive",
             async () => refreshed = (await context.RefreshHeartbeatsAsync([jobId], cancellationToken)).Contains(jobId),
             cancellationToken);
         return refreshed;
@@ -304,8 +305,10 @@ public class Recorder : IRecorder
     }
 
     /// <inheritdoc/>
-    public Task RecordDeliveryFailedAsync(Guid jobId, string reason, CancellationToken cancellationToken = default) =>
-        WriteOrLogAsync(
+    public async Task<bool> RecordDeliveryFailedAsync(Guid jobId, string reason, CancellationToken cancellationToken = default)
+    {
+        var recorded = false;
+        await WriteOrLogAsync(
             jobId,
             async () =>
             {
@@ -320,13 +323,17 @@ public class Recorder : IRecorder
 
                 if (updated == 0)
                     logger.LogDebug("No recording of a run that allowed a delivery exists for job <{JobId}>; skipping the delivery failure.", jobId);
+
+                recorded = updated > 0;
             },
             cancellationToken);
+        return recorded;
+    }
 
     /// <summary>
-    /// Writes what the status of a job in progress is read from. When the database stays unavailable through every
-    /// attempt it throws, so the job is interrupted rather than going on unrecorded. A failure that is not transient
-    /// would only repeat, so it is logged like the failure of a soft write.
+    /// Writes what the status of a job is read from. When the database stays unavailable through every attempt it
+    /// throws, so the caller learns of it: a job in progress is interrupted rather than going on unrecorded. A failure
+    /// that is not transient would only repeat, so it is logged like the failure of a soft write.
     /// </summary>
     /// <param name="jobId">The job the write belongs to.</param>
     /// <param name="write">What the write records, for the reason of the interruption.</param>

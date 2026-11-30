@@ -117,7 +117,7 @@ public class PreflightBackgroundService : BackgroundService
             // process the same upload again, so the job keeps it.
             var reason = lifecycle.AbortReasonOf(request.JobId) ?? "aborted";
             logger.LogError(ex, "Preflight for job <{JobId}> was aborted: {Reason}.", request.JobId, reason);
-            await lifecycle.PreflightInterruptedAsync(request.JobId, reason);
+            await lifecycle.PreflightInterruptedAsync(request.JobId, reason, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -128,13 +128,13 @@ public class PreflightBackgroundService : BackgroundService
         {
             // The database interrupted the preflight, not the upload, so the job keeps it for another start.
             logger.LogError(ex, "Preflight for job <{JobId}> was interrupted because the execution protocol could not record it.", request.JobId);
-            await lifecycle.PreflightInterruptedAsync(request.JobId, ex.Message);
+            await lifecycle.PreflightInterruptedAsync(request.JobId, ex.Message, cancellationToken);
         }
         catch (Exception ex) when (Recorder.IsTransient(ex) && IsCausedByTheDatabase(ex))
         {
             // Reading the upload failed on the database, not on the upload, so the job keeps it as well.
             logger.LogError(ex, "Preflight for job <{JobId}> was interrupted because the database failed while the upload was read.", request.JobId);
-            await lifecycle.PreflightInterruptedAsync(request.JobId, UploadUnreadable);
+            await lifecycle.PreflightInterruptedAsync(request.JobId, UploadUnreadable, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -144,7 +144,7 @@ public class PreflightBackgroundService : BackgroundService
                 ? $"{preflightException.FailureReason}: {preflightException.Message}"
                 : ex.Message;
 
-            await lifecycle.PreflightFailedAsync(request.JobId, failureReason, scanResult ?? (ex as UploadPreflightException)?.ScanResult);
+            await lifecycle.PreflightFailedAsync(request.JobId, failureReason, scanResult ?? (ex as UploadPreflightException)?.ScanResult, cancellationToken);
         }
     }
 

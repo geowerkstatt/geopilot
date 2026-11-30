@@ -142,26 +142,32 @@ public class JobLifecycleTest
 
     /// <summary>
     /// Stands in for a database that goes away for some statements: every command <see cref="Fails"/> picks fails before
-    /// it reaches the database, as on a lost connection, so the transaction of the test stays usable.
+    /// it reaches the database, as on a lost connection, so the transaction of the test stays usable. Every command
+    /// <see cref="Stalls"/> picks first waits for its cancellation, up to a minute, as on a database that does not answer.
     /// </summary>
     private sealed class FlakyDatabase : DbCommandInterceptor
     {
         public Func<string, bool>? Fails { get; set; }
 
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        public Func<string, bool>? Stalls { get; set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
-            FailIfPicked(command);
-            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+            await StallOrFailIfPickedAsync(command, cancellationToken);
+            return await base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
         }
 
-        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
-            FailIfPicked(command);
-            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+            await StallOrFailIfPickedAsync(command, cancellationToken);
+            return await base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
         }
 
-        private void FailIfPicked(DbCommand command)
+        private async Task StallOrFailIfPickedAsync(DbCommand command, CancellationToken cancellationToken)
         {
+            if (Stalls?.Invoke(command.CommandText) == true)
+                await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken);
+
             if (Fails?.Invoke(command.CommandText) == true)
                 throw new NpgsqlException("The connection to the database was lost.", new TimeoutException());
         }
@@ -524,15 +530,41 @@ public class JobLifecycleTest
     }
 
     [TestMethod]
-    public async Task RunFinishedReleasesTheUploadOfARunNobodyMayDeliver()
+    [DataRow(false, DisplayName = "Started on the web")]
+    [DataRow(true, DisplayName = "Attempt of a machine delivery")]
+    public async Task RunFinishedReleasesTheUploadOfARunNobodyMayDeliver(bool withDeliveryIntent)
     {
-        var (jobId, uploadId, pipeline) = await CreateJobAsync(mayDeliver: false);
+        var (jobId, uploadId, pipeline) = await CreateJobAsync(mayDeliver: false, withDeliveryIntent: withDeliveryIntent);
+        creationService
+            .Setup(d => d.CreateAsync(jobId, Fields, supplier, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DeliveryCreationResult(DeliveryCreationStatus.JobNotPermitted, Message: DeliveryCreationResult.DescribeNotPermitted(jobId)));
 
         await lifecycle.RunFinishedAsync(pipeline.Object, new RunOutcome.Completed(ProcessingState.Success), CancellationToken.None);
 
-        // Nothing was staged for it, so its upload goes at the end of the run like that of any deliverable one.
+        // Nothing was staged for it, so its upload goes at the end of the run like that of any deliverable one. The
+        // protocol keeps no reason for an attempt nobody may deliver, whose terminal state settles it.
         Assert.AreEqual(ProcessingState.Success, jobStore.GetJob(jobId)!.State);
         await AssertUploadKeptAsync(uploadId, false);
+    }
+
+    [TestMethod]
+    public async Task RunFinishedKeepsTheUploadOfAnAttemptWhoseAnswerIsLost()
+    {
+        var (jobId, uploadId, pipeline) = await CreateJobAsync(withDeliveryIntent: true);
+        creationService
+            .Setup(d => d.CreateAsync(jobId, Fields, supplier, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("The database went away."));
+
+        // The database goes away right after the terminal write: neither the delivery nor the reason it failed reaches it.
+        database.Fails = sql => sql.StartsWith("UPDATE", StringComparison.Ordinal) && sql.Contains("\"DeliveryFailure\" =", StringComparison.Ordinal);
+        await lifecycle.RunFinishedAsync(pipeline.Object, new RunOutcome.Completed(ProcessingState.Success), CancellationToken.None);
+        database.Fails = null;
+
+        // Such an attempt reads dead three minutes later, and its upload can be started again.
+        var run = await ReadRunAsync(jobId);
+        Assert.AreEqual(ProcessingState.Success, run.TerminalState);
+        Assert.IsNull(run.DeliveryFailure);
+        await AssertUploadKeptAsync(uploadId, true);
     }
 
     [TestMethod]
@@ -588,7 +620,7 @@ public class JobLifecycleTest
     {
         var (jobId, uploadId, pipeline) = await CreateJobAsync(passPreflight: false);
 
-        await lifecycle.PreflightFailedAsync(jobId, "IncompleteUpload: File missing.", null);
+        await lifecycle.PreflightFailedAsync(jobId, "IncompleteUpload: File missing.", null, CancellationToken.None);
 
         var job = jobStore.GetJob(jobId)!;
         Assert.AreEqual(ProcessingState.Failed, job.State);
@@ -607,7 +639,7 @@ public class JobLifecycleTest
     {
         var (jobId, _, _) = await CreateJobAsync(passPreflight: false);
 
-        await lifecycle.PreflightFailedAsync(jobId, "ThreatDetected: The uploaded files could not be processed.", new ScanResult(false, "eicar.xtf: Win.Test.EICAR_HDB-1"));
+        await lifecycle.PreflightFailedAsync(jobId, "ThreatDetected: The uploaded files could not be processed.", new ScanResult(false, "eicar.xtf: Win.Test.EICAR_HDB-1"), CancellationToken.None);
 
         var run = await ReadRunAsync(jobId);
         Assert.AreEqual(ScanState.ThreatDetected, run.ScanState);
@@ -620,7 +652,7 @@ public class JobLifecycleTest
         var (jobId, uploadId, pipeline) = await CreateJobAsync(passPreflight: false);
         Assert.IsTrue(jobStore.TryMarkAsFailed(jobId), "The job moves on before the preflight reports its failure.");
 
-        await lifecycle.PreflightFailedAsync(jobId, "IncompleteUpload: File missing.", null);
+        await lifecycle.PreflightFailedAsync(jobId, "IncompleteUpload: File missing.", null, CancellationToken.None);
 
         // The rejected transition only logs: the pipeline and the upload still go.
         await AssertUploadKeptAsync(uploadId, false);
@@ -632,7 +664,7 @@ public class JobLifecycleTest
     {
         var (jobId, uploadId, pipeline) = await CreateJobAsync(passPreflight: false);
 
-        await lifecycle.PreflightInterruptedAsync(jobId, "The protocol could not record it.");
+        await lifecycle.PreflightInterruptedAsync(jobId, "The protocol could not record it.", CancellationToken.None);
 
         var job = jobStore.GetJob(jobId)!;
         Assert.AreEqual(ProcessingState.Cancelled, job.State);
@@ -652,7 +684,7 @@ public class JobLifecycleTest
         var (jobId, uploadId, pipeline) = await CreateJobAsync();
 
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => lifecycle.PreflightPassedAsync(jobId, new ScanResult(true), []));
-        await lifecycle.PreflightFailedAsync(jobId, "The job could not be queued.", new ScanResult(true));
+        await lifecycle.PreflightFailedAsync(jobId, "The job could not be queued.", new ScanResult(true), CancellationToken.None);
 
         Assert.AreEqual(ProcessingState.Failed, jobStore.GetJob(jobId)!.State);
         await AssertUploadKeptAsync(uploadId, false);
@@ -689,10 +721,10 @@ public class JobLifecycleTest
         await lifecycle.RunFinishedAsync(finishedPipeline.Object, new RunOutcome.Completed(ProcessingState.Success), CancellationToken.None);
         Assert.DoesNotContain(finishedId, lifecycle.HeldJobIds);
 
-        await lifecycle.PreflightFailedAsync(failedId, "IncompleteUpload: File missing.", null);
+        await lifecycle.PreflightFailedAsync(failedId, "IncompleteUpload: File missing.", null, CancellationToken.None);
         Assert.DoesNotContain(failedId, lifecycle.HeldJobIds);
 
-        await lifecycle.PreflightInterruptedAsync(interruptedId, "The protocol could not record it.");
+        await lifecycle.PreflightInterruptedAsync(interruptedId, "The protocol could not record it.", CancellationToken.None);
         Assert.IsEmpty(lifecycle.HeldJobIds);
 
         var upload = await CreateUploadAsync();
@@ -735,7 +767,7 @@ public class JobLifecycleTest
         // The abort comes after the outcome was decided, while its consequences are carried out.
         lifecycle.Abort([finishedId, failedId], "heartbeat lost");
         await lifecycle.RunFinishedAsync(finishedPipeline.Object, new RunOutcome.Completed(ProcessingState.Success), CancellationToken.None);
-        await lifecycle.PreflightFailedAsync(failedId, "IncompleteUpload: File missing.", null);
+        await lifecycle.PreflightFailedAsync(failedId, "IncompleteUpload: File missing.", null, CancellationToken.None);
 
         // Another instance may already process the same upload again.
         await AssertUploadKeptAsync(finishedUploadId, true);
@@ -747,11 +779,16 @@ public class JobLifecycleTest
     {
         var (jobId, uploadId, pipeline) = await CreateJobAsync(withDeliveryIntent: true);
 
-        // The abort comes after the run ended, before its delivery is created.
-        lifecycle.Abort([jobId], "heartbeat lost");
+        // The abort comes after the run's last check, before its end is carried out, while the run still lives.
+        lifecycle.Abort([jobId], "database unreachable");
         await lifecycle.RunFinishedAsync(pipeline.Object, new RunOutcome.Completed(ProcessingState.Success), CancellationToken.None);
 
-        // Another instance may already process the same upload again; without a delivery the attempt reads as lost.
+        // The run ends cancelled with the reason, which settles the attempt as failed instead of leaving it to wait for a
+        // delivery; another instance may already process the same upload again.
+        var run = await ReadRunAsync(jobId);
+        Assert.AreEqual(ProcessingState.Cancelled, run.TerminalState);
+        Assert.AreEqual("database unreachable", run.FailureReason);
+        Assert.AreEqual(ProcessingState.Cancelled, jobStore.GetJob(jobId)!.State);
         creationService.Verify(d => d.CreateAsync(It.IsAny<Guid>(), It.IsAny<DeliveryFields>(), It.IsAny<Supplier>(), It.IsAny<CancellationToken>()), Times.Never);
         await AssertUploadKeptAsync(uploadId, true);
     }
@@ -793,6 +830,104 @@ public class JobLifecycleTest
         Assert.AreEqual(ProcessingState.Success, jobStore.GetJob(jobId)!.State);
         creationService.Verify(d => d.CreateAsync(jobId, Fields, supplier, It.IsAny<CancellationToken>()), Times.Once);
         await AssertUploadKeptAsync(uploadId, false);
+    }
+
+    [TestMethod]
+    public async Task EndOfARunWaitsOutAShortOutageOfTheDatabase()
+    {
+        var (jobId, uploadId, pipeline) = await CreateJobAsync(withDeliveryIntent: true);
+
+        // The database is away for longer than the recorder tries in one round, while the run is confirmed.
+        var heartbeats = 0;
+        database.Fails = sql => IsHeartbeat(sql) && ++heartbeats <= 3;
+        await lifecycle.RunFinishedAsync(pipeline.Object, new RunOutcome.Completed(ProcessingState.Success), CancellationToken.None);
+        database.Fails = null;
+
+        // The confirmation waits for the database, and the run ends as it ran.
+        Assert.AreEqual(4, heartbeats, "The run is confirmed with the first heartbeat the database takes.");
+        Assert.AreEqual(ProcessingState.Success, (await ReadRunAsync(jobId)).TerminalState);
+        Assert.AreEqual(ProcessingState.Success, jobStore.GetJob(jobId)!.State);
+        creationService.Verify(d => d.CreateAsync(jobId, Fields, supplier, It.IsAny<CancellationToken>()), Times.Once);
+        await AssertUploadKeptAsync(uploadId, false);
+    }
+
+    [TestMethod]
+    public async Task EndOfARunStopsWaitingForTheDatabaseOnceTheJobIsAborted()
+    {
+        var (jobId, uploadId, pipeline) = await CreateJobAsync(withDeliveryIntent: true);
+
+        // The database stays away until the heartbeat service gives up and aborts the job. It comes back later, so a
+        // wait that ignored the abort would record the run instead of hanging.
+        var heartbeats = 0;
+        database.Fails = sql =>
+        {
+            if (!IsHeartbeat(sql))
+                return false;
+
+            if (++heartbeats == 4)
+                lifecycle.Abort([jobId], "database unreachable");
+
+            return heartbeats < 10;
+        };
+        await lifecycle.RunFinishedAsync(pipeline.Object, new RunOutcome.Completed(ProcessingState.Success), CancellationToken.None);
+        database.Fails = null;
+
+        // The job ends aborted: no end in the protocol, no delivery, and the upload stays for another start.
+        Assert.IsNull((await ReadRunAsync(jobId)).TerminalState);
+        Assert.AreEqual(ProcessingState.Cancelled, jobStore.GetJob(jobId)!.State);
+        creationService.Verify(d => d.CreateAsync(It.IsAny<Guid>(), It.IsAny<DeliveryFields>(), It.IsAny<Supplier>(), It.IsAny<CancellationToken>()), Times.Never);
+        await AssertUploadKeptAsync(uploadId, true);
+    }
+
+    [TestMethod]
+    public async Task ShutdownDuringTheEndOfARunBoundsTheRemainingWrites()
+    {
+        var (jobId, uploadId, pipeline) = await CreateJobAsync();
+        using var shutdown = new CancellationTokenSource();
+
+        // The host begins to shut down while the run is confirmed, and the database stops answering right after.
+        database.Fails = sql =>
+        {
+            if (IsHeartbeat(sql))
+                shutdown.Cancel();
+
+            return false;
+        };
+        database.Stalls = sql => shutdown.IsCancellationRequested && !IsHeartbeat(sql);
+        var finished = lifecycle.RunFinishedAsync(pipeline.Object, new RunOutcome.Completed(ProcessingState.Success), shutdown.Token);
+        var endedInTime = await Task.WhenAny(finished, Task.Delay(TimeSpan.FromSeconds(30))) == finished;
+        database.Fails = null;
+        database.Stalls = null;
+
+        // The terminal write gives up when the budget of the shutdown runs out, so the run keeps its upload.
+        Assert.IsTrue(endedInTime, "The writes after the shutdown began must end with its budget.");
+        Assert.IsNull((await ReadRunAsync(jobId)).TerminalState);
+        await AssertUploadKeptAsync(uploadId, true);
+    }
+
+    [TestMethod]
+    [DataRow(JobEnd.PreflightFailed)]
+    [DataRow(JobEnd.PreflightInterrupted)]
+    public async Task ShutdownBoundsTheWaitOfAPreflightEndForTheDatabase(JobEnd end)
+    {
+        var (jobId, uploadId, pipeline) = await CreateJobAsync(passPreflight: false);
+        using var shutdown = new CancellationTokenSource();
+
+        // The host begins to shut down while the run is confirmed, and the database stays away; nothing aborts the job.
+        database.Fails = sql =>
+        {
+            if (IsHeartbeat(sql))
+                shutdown.Cancel();
+
+            return IsHeartbeat(sql);
+        };
+        var ended = EndAsync(jobId, pipeline, end, shutdown.Token);
+        var endedInTime = await Task.WhenAny(ended, Task.Delay(TimeSpan.FromSeconds(30))) == ended;
+        database.Fails = null;
+
+        Assert.IsTrue(endedInTime, "The wait for the database must end with the budget of the shutdown.");
+        Assert.IsNull((await ReadRunAsync(jobId)).TerminalState);
+        await AssertUploadKeptAsync(uploadId, true);
     }
 
     [TestMethod]
@@ -939,11 +1074,11 @@ public class JobLifecycleTest
         return await context.Recordings.SingleAsync(r => r.JobId == jobId);
     }
 
-    private Task EndAsync(Guid jobId, Mock<IPipeline> pipeline, JobEnd end) => end switch
+    private Task EndAsync(Guid jobId, Mock<IPipeline> pipeline, JobEnd end, CancellationToken shutdown = default) => end switch
     {
-        JobEnd.RunSucceeded => lifecycle.RunFinishedAsync(pipeline.Object, new RunOutcome.Completed(ProcessingState.Success), CancellationToken.None),
-        JobEnd.PreflightFailed => lifecycle.PreflightFailedAsync(jobId, "IncompleteUpload: File missing.", new ScanResult(true)),
-        JobEnd.PreflightInterrupted => lifecycle.PreflightInterruptedAsync(jobId, "The protocol could not record it."),
+        JobEnd.RunSucceeded => lifecycle.RunFinishedAsync(pipeline.Object, new RunOutcome.Completed(ProcessingState.Success), shutdown),
+        JobEnd.PreflightFailed => lifecycle.PreflightFailedAsync(jobId, "IncompleteUpload: File missing.", new ScanResult(true), shutdown),
+        JobEnd.PreflightInterrupted => lifecycle.PreflightInterruptedAsync(jobId, "The protocol could not record it.", shutdown),
         _ => throw new ArgumentOutOfRangeException(nameof(end), end, null),
     };
 
@@ -952,6 +1087,10 @@ public class JobLifecycleTest
         await context.Recordings
             .Where(r => r.JobId == jobId)
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.HeartbeatAt, r => DateTime.UtcNow - age));
+
+    // The statement of Liveness.RefreshHeartbeatsAsync, which confirms a run at its end.
+    private static bool IsHeartbeat(string sql) =>
+        sql.StartsWith("UPDATE \"Recordings\" SET \"HeartbeatAt\" = now()", StringComparison.Ordinal);
 
     private Task<bool> HeartbeatIsNowAsync(Guid jobId) =>
         context.Recordings.AnyAsync(r => r.JobId == jobId && r.HeartbeatAt == DateTime.UtcNow);

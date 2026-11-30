@@ -15,8 +15,9 @@ namespace Geopilot.Api.Processing;
 /// preflight, the start and the completion of a step) are tried again after a transient database failure, three
 /// attempts in all, and then throw <see cref="RecordingUnavailableException"/>: the job cannot go on unrecorded,
 /// but nothing is wrong with its data, so it ends cancelled and keeps its upload. Stopping the job (abort, timeout,
-/// shutdown) cuts their attempts short with an <see cref="OperationCanceledException"/>. The writes that follow a
-/// run that already ended (the heartbeat that confirms the run, the failed preflight, the terminal state, the failed
+/// shutdown) cuts their attempts short with an <see cref="OperationCanceledException"/>. The heartbeat that confirms
+/// a run whose end is about to be carried out throws the same way, so a database that is away is not mistaken for a
+/// dead run. The writes that follow a run that already ended (the failed preflight, the terminal state, the failed
 /// delivery) are tried as often and then only logged; a run whose terminal write failed keeps a null terminal state
 /// and reads as "outcome unknown", indistinguishable from a restart victim, which is the honest answer. Every other
 /// write is soft, as is any failure that is not transient: it is logged as a warning, because a protocol failure must
@@ -98,14 +99,14 @@ public interface IRecorder
 
     /// <summary>
     /// Refreshes the heartbeat of the run of a job whose end is about to be carried out, if the run is still alive
-    /// by its heartbeat (see <see cref="Liveness.RefreshHeartbeatsAsync"/>). Tried again after a transient failure,
-    /// then only logged.
+    /// by its heartbeat (see <see cref="Liveness.RefreshHeartbeatsAsync"/>). Tried again after a transient failure.
     /// </summary>
     /// <param name="jobId">The job whose run is confirmed.</param>
-    /// <param name="cancellationToken">Bounds the write and its pauses; a cancelled write is logged like any other
-    /// failed one.</param>
+    /// <param name="cancellationToken">Bounds the write and its pauses.</param>
     /// <returns>Whether the run was refreshed: <see langword="false"/> for a run the database considers dead, and
-    /// when the database stayed unavailable through every attempt.</returns>
+    /// after a failure that is not transient, which is logged.</returns>
+    /// <exception cref="RecordingUnavailableException">If the database stayed unavailable through every attempt.</exception>
+    /// <exception cref="OperationCanceledException">If <paramref name="cancellationToken"/> stopped the write first.</exception>
     Task<bool> RecordHeartbeatAsync(Guid jobId, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -132,7 +133,9 @@ public interface IRecorder
     /// <param name="reason">Why creating the delivery failed, in fixed messages: never a value of the delivery fields.</param>
     /// <param name="cancellationToken">Bounds the write and its pauses; a cancelled write is logged like any other
     /// failed one.</param>
-    Task RecordDeliveryFailedAsync(Guid jobId, string reason, CancellationToken cancellationToken = default);
+    /// <returns>Whether the reason was written: <see langword="false"/> for a run that does not keep it, and when the
+    /// write failed.</returns>
+    Task<bool> RecordDeliveryFailedAsync(Guid jobId, string reason, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Writes the row of an attempt of a reaction the moment an instance claims it, into the recording its delivery comes

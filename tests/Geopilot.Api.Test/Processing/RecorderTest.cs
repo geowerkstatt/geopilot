@@ -481,7 +481,7 @@ public class RecorderTest
     {
         var job = await StartRunAsync(PermissionToDeliver.Permitted, terminalState);
 
-        await recorder.RecordDeliveryFailedAsync(job.Id, "No assets found.");
+        Assert.IsTrue(await recorder.RecordDeliveryFailedAsync(job.Id, "No assets found."));
 
         Assert.AreEqual("No assets found.", await ReadDeliveryFailureAsync(job.Id));
     }
@@ -497,7 +497,7 @@ public class RecorderTest
         // A request for an expired job is refused without anybody knowing whether its run allowed a delivery.
         var job = await StartRunAsync(permission, terminalState);
 
-        await recorder.RecordDeliveryFailedAsync(job.Id, $"No job information available for job with id <{job.Id}>");
+        Assert.IsFalse(await recorder.RecordDeliveryFailedAsync(job.Id, $"No job information available for job with id <{job.Id}>"));
 
         Assert.IsNull(await ReadDeliveryFailureAsync(job.Id));
     }
@@ -626,14 +626,15 @@ public class RecorderTest
     }
 
     [TestMethod]
-    public async Task RecordHeartbeatGivesUpAfterThreeAttempts()
+    public async Task RecordHeartbeatThrowsWhenTheDatabaseStaysUnavailable()
     {
         currentHttpContext = null;
         var job = NewJob(out var upload);
         await recorder.RecordJobStartedAsync(job, mandate, supplier, upload);
         failingWrites.Remaining = int.MaxValue;
 
-        Assert.IsFalse(await recorder.RecordHeartbeatAsync(job.Id), "A run that cannot be confirmed counts as dead.");
+        // Not the answer for a dead run, so the caller can wait for the database instead of discarding the run.
+        await Assert.ThrowsExactlyAsync<RecordingUnavailableException>(() => recorder.RecordHeartbeatAsync(job.Id));
         Assert.AreEqual(3, failingWrites.Failed);
     }
 
