@@ -140,9 +140,10 @@ public class JobLifecycle
     /// <summary>
     /// Starts a job for an upload against a mandate the caller has checked: creates the job, instantiates its
     /// pipeline with what the host binds to the job (the reference data mapping, where the installation maintains
-    /// it), attaches it, records the start in the execution protocol and hands the job to the preflight. A
-    /// start that fails once the job exists leaves no job behind: it is removed again and its pipeline disposed,
-    /// while the upload stays for another start.
+    /// it), attaches it, records the start in the execution protocol and hands the job to the preflight. From the lock
+    /// on the upload to the start record it is one transaction, so of two starts of the same upload, on whichever
+    /// instances, the later one finds the run of the earlier. A start that fails once the job exists leaves no job
+    /// behind: it is removed again and its pipeline disposed, while the upload stays for another start.
     /// </summary>
     /// <param name="upload">The upload whose files the job processes.</param>
     /// <param name="mandate">The mandate the upload is processed against.</param>
@@ -154,9 +155,9 @@ public class JobLifecycle
     /// whose delivery is created by hand, if at all.</param>
     /// <returns>The pending job with its pipeline attached.</returns>
     /// <exception cref="ArgumentException">If <paramref name="deliveryFields"/> come without a
-    /// <paramref name="supplier"/> to create the delivery for.</exception>
-    /// <exception cref="JobAlreadyActiveException">If a job for the upload is still pending or running. Nothing
-    /// was created then.</exception>
+    /// <paramref name="supplier"/> to create the delivery for, or the upload no longer exists.</exception>
+    /// <exception cref="JobAlreadyActiveException">If a run of the upload is still alive (see <see cref="Liveness"/>),
+    /// on whichever instance. Nothing was created then.</exception>
     /// <remarks>
     /// Whatever creating the pipeline or writing the start record throws is rethrown: accepting a job is a promise,
     /// and without the record nothing could account for it (see <see cref="IRecorder"/>).
@@ -181,6 +182,12 @@ public class JobLifecycle
         try
         {
             using var scope = serviceScopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<Context>();
+
+            // A transaction the context already has, as in the tests, is joined instead.
+            await using var transaction = context.Database.CurrentTransaction is null ? await context.Database.BeginTransactionAsync() : null;
+            await LockUploadForStartAsync(scope.ServiceProvider, context, upload.Id);
+
             var usedBindingTypes = pipelineFactory.GetUsedBindingTypes(pipelineId);
             var bindings = await ReadJobBindingsAsync(scope.ServiceProvider, usedBindingTypes);
 
@@ -193,6 +200,9 @@ public class JobLifecycle
             // can crash the job.
             await scope.ServiceProvider.GetRequiredService<IRecorder>()
                 .RecordJobStartedAsync(jobWithPipeline, mandate, supplier, upload, bindings.ToSnapshotJson());
+
+            if (transaction is not null)
+                await transaction.CommitAsync();
         }
         catch
         {
@@ -205,6 +215,21 @@ public class JobLifecycle
         heldJobs[job.Id] = new HeldJob();
         await preflightQueue.WriteAsync(new PreflightRequest(job.Id, upload.Id));
         return jobWithPipeline;
+    }
+
+    /// <summary>
+    /// Locks the upload for the transaction of a start, so a second start of it waits for the first on whichever
+    /// instance, and refuses the start while a run of the upload is alive. A dead or settled run does not hold its upload.
+    /// </summary>
+    /// <exception cref="ArgumentException">If the upload no longer exists.</exception>
+    /// <exception cref="JobAlreadyActiveException">If a run of the upload is alive.</exception>
+    private static async Task LockUploadForStartAsync(IServiceProvider services, Context context, Guid uploadId)
+    {
+        if (!await services.GetRequiredService<IUploadStore>().LockUploadAsync(uploadId))
+            throw new ArgumentException($"Upload with id <{uploadId}> not found.", nameof(uploadId));
+
+        if (await context.Recordings.Where(r => r.UploadId == uploadId).WhereAlive(context.Deliveries.IgnoreQueryFilters()).AnyAsync())
+            throw new JobAlreadyActiveException(uploadId);
     }
 
     /// <summary>

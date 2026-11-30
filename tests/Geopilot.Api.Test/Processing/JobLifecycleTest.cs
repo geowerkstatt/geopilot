@@ -116,6 +116,7 @@ public class JobLifecycleTest
 
         services = new ServiceCollection()
             .AddSingleton(context)
+            .AddSingleton<IUploadStore>(uploadStore)
             .AddSingleton<IRecorder>(recorder)
             .AddSingleton<IUploadOrchestrationService>(orchestration)
             .AddSingleton(creationService.Object)
@@ -227,6 +228,26 @@ public class JobLifecycleTest
         await Assert.ThrowsExactlyAsync<ArgumentException>(() => StartJobAsync(upload, startedBy: null, deliveryFields: Fields));
 
         await AssertStartLeftNoJobAsync(upload.Id);
+    }
+
+    [TestMethod]
+    public async Task StartRefusesAnUploadWhoseSessionIsGone()
+    {
+        // Read by the caller, then released, for instance at the end of an earlier run on another instance.
+        var upload = await CreateUploadAsync();
+        Assert.IsTrue(await uploadStore.RemoveUploadAsync(upload.Id));
+        SetupPipeline();
+
+        var exception = await Assert.ThrowsExactlyAsync<ArgumentException>(() => StartJobAsync(upload));
+
+        // What ProcessingService answers for an unknown upload, which the controller turns into 404.
+        Assert.AreEqual(new ArgumentException($"Upload with id <{upload.Id}> not found.", "uploadId").Message, exception.Message);
+        Assert.AreEqual("uploadId", exception.ParamName);
+        Assert.IsEmpty(jobStore.GetJobIds(), "A failed start must not leave a job behind.");
+        Assert.IsEmpty(lifecycle.HeldJobIds);
+        Assert.IsFalse(preflightQueue.Reader.TryRead(out _), "A job that never started must not reach the preflight.");
+        pipelineFactory.Verify(f => f.CreatePipeline(PipelineId, It.IsAny<Guid>()), Times.Never);
+        Assert.IsFalse(await context.Recordings.AnyAsync(r => r.UploadId == upload.Id), "A refused start must not write a run.");
     }
 
     [TestMethod]
@@ -367,6 +388,65 @@ public class JobLifecycleTest
         Assert.AreNotEqual(jobId, second.Id);
         Assert.AreEqual(ProcessingState.Pending, second.State);
         Assert.AreEqual(ProcessingState.Cancelled, jobStore.GetJob(jobId)!.State);
+    }
+
+    [TestMethod]
+    public async Task SecondStartOfTheSameUploadIsRefused()
+    {
+        var (firstId, uploadId, _) = await CreateJobAsync(passPreflight: false);
+        var upload = await uploadStore.GetUploadAsync(uploadId);
+        Assert.IsNotNull(upload);
+
+        // Another instance on the same database, whose memory knows nothing of the first job. One connection only: the
+        // transaction of the test hides its rows from every other one, so the race of two connections is the smoke test's.
+        var otherStore = new ProcessingJobStore();
+        var otherQueue = Channel.CreateUnbounded<PreflightRequest>();
+        var otherInstance = CreateLifecycle(refMappingEnabled: false, otherStore, otherQueue.Writer);
+
+        await Assert.ThrowsExactlyAsync<JobAlreadyActiveException>(() => otherInstance.StartAsync(upload, mandate, PipelineId, supplier: null, mayDeliver: true, deliveryFields: null));
+
+        Assert.IsEmpty(otherStore.GetJobIds(), "A refused start must not leave a job behind.");
+        Assert.IsEmpty(otherInstance.HeldJobIds);
+        Assert.IsFalse(otherQueue.Reader.TryRead(out _), "A refused start must not reach the preflight.");
+        Assert.AreEqual(1, await context.Recordings.CountAsync(r => r.UploadId == uploadId), "A refused start must not write a run.");
+        Assert.Contains(firstId, lifecycle.HeldJobIds, "The refusal must leave the first job alone.");
+    }
+
+    [TestMethod]
+    public async Task DeadRunDoesNotBlockTheUpload()
+    {
+        var (firstId, uploadId, _) = await CreateJobAsync(passPreflight: false);
+        var upload = await uploadStore.GetUploadAsync(uploadId);
+        Assert.IsNotNull(upload);
+
+        // Nobody refreshed the heartbeat for longer than Liveness.DeadAfter. The memory of this instance still holds the
+        // first job as pending, but the database decides.
+        await SetHeartbeatAgeAsync(firstId, Liveness.DeadAfter + TimeSpan.FromMinutes(1));
+        SetupPipeline();
+
+        var second = await StartJobAsync(upload);
+
+        Assert.AreNotEqual(firstId, second.Id);
+        Assert.AreEqual(ProcessingState.Pending, second.State);
+        Assert.AreEqual(2, await context.Recordings.CountAsync(r => r.UploadId == uploadId));
+    }
+
+    [TestMethod]
+    public async Task SettledRunDoesNotBlockTheUpload()
+    {
+        // A run from the web that timed out: it keeps its upload, and its end confirmed it with a fresh heartbeat.
+        var (firstId, uploadId, pipeline) = await CreateJobAsync();
+        await lifecycle.RunFinishedAsync(pipeline.Object, new RunOutcome.TimedOut(), CancellationToken.None);
+        var upload = await uploadStore.GetUploadAsync(uploadId);
+        Assert.IsNotNull(upload);
+        Assert.IsTrue(await HeartbeatIsNowAsync(firstId), "Its terminal state frees the upload, not an old heartbeat.");
+
+        var otherInstance = CreateLifecycle(refMappingEnabled: false, new ProcessingJobStore(), Channel.CreateUnbounded<PreflightRequest>().Writer);
+        SetupPipeline();
+        var second = await otherInstance.StartAsync(upload, mandate, PipelineId, supplier: null, mayDeliver: true, deliveryFields: null);
+
+        Assert.AreEqual(ProcessingState.Pending, second.State);
+        Assert.Contains(second.Id, otherInstance.HeldJobIds);
     }
 
     [TestMethod]
@@ -791,11 +871,15 @@ public class JobLifecycleTest
         return (job.Id, upload.Id, pipeline);
     }
 
-    private JobLifecycle CreateLifecycle(bool refMappingEnabled) => new(
+    /// <summary>
+    /// Creates a lifecycle on the database of the test. With its own <paramref name="store"/> and
+    /// <paramref name="queue"/> it stands for another instance, whose memory knows none of the jobs of this one.
+    /// </summary>
+    private JobLifecycle CreateLifecycle(bool refMappingEnabled, IProcessingJobStore? store = null, ChannelWriter<PreflightRequest>? queue = null) => new(
         Mock.Of<ILogger<JobLifecycle>>(),
-        jobStore,
+        store ?? jobStore,
         pipelineFactory.Object,
-        preflightQueue.Writer,
+        queue ?? preflightQueue.Writer,
         services.GetRequiredService<IServiceScopeFactory>(),
         Options.Create(new ProcessingOptions { JobTimeout = TimeSpan.FromMinutes(5) }),
         Options.Create(new RefMappingOptions { Enabled = refMappingEnabled }));

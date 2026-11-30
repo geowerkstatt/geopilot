@@ -50,6 +50,7 @@ public class RecordingHeartbeatServiceTest
         // Every scope hands out the context of the test, so the heartbeat writes inside its transaction.
         services = new ServiceCollection()
             .AddSingleton(context)
+            .AddSingleton<IUploadStore>(new UploadStore(context))
             .AddSingleton<IRecorder>(recorder)
             .BuildServiceProvider();
 
@@ -259,11 +260,12 @@ public class RecordingHeartbeatServiceTest
         new(lifecycle, services.GetRequiredService<IServiceScopeFactory>(), time, logger.Object);
 
     /// <summary>
-    /// Starts a job through the lifecycle, which holds it from then on, with the start record written to the database.
+    /// Starts a job for a new upload through the lifecycle, which holds it from then on, with the start record written to
+    /// the database.
     /// </summary>
     private async Task<Guid> StartJobAsync()
     {
-        var upload = new UploadInfo(Guid.NewGuid(), ImmutableList<UploadedFileInfo>.Empty, DateTime.UtcNow);
+        var upload = await services.GetRequiredService<IUploadStore>().CreateUploadAsync(Guid.NewGuid(), ImmutableList<UploadedFileInfo>.Empty);
         var job = await lifecycle.StartAsync(upload, mandate, PipelineId, supplier: null, mayDeliver: false, deliveryFields: null);
         return job.Id;
     }

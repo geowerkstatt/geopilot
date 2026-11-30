@@ -25,6 +25,7 @@ public class PreflightBackgroundServiceTest
     private Mock<IPipelineFactory> pipelineFactoryMock;
     private JobLifecycle lifecycle;
     private PreflightBackgroundService service;
+    private Context? context;
 
     [TestInitialize]
     public void Initialize()
@@ -43,6 +44,12 @@ public class PreflightBackgroundServiceTest
         serviceProviderMock.Setup(sp => sp.GetService(typeof(IUploadOrchestrationService))).Returns(orchestrationServiceMock.Object);
         serviceProviderMock.Setup(sp => sp.GetService(typeof(IRecorder))).Returns(runRecorderMock.Object);
 
+        // Only a start needs the database, where it locks its upload and looks for a living run of it.
+        var uploadStoreMock = new Mock<IUploadStore>();
+        uploadStoreMock.Setup(s => s.LockUploadAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        serviceProviderMock.Setup(sp => sp.GetService(typeof(IUploadStore))).Returns(uploadStoreMock.Object);
+        serviceProviderMock.Setup(sp => sp.GetService(typeof(Context))).Returns(() => context);
+
         var scopeMock = new Mock<IServiceScope>();
         scopeMock.SetupGet(s => s.ServiceProvider).Returns(serviceProviderMock.Object);
 
@@ -56,6 +63,9 @@ public class PreflightBackgroundServiceTest
 
         service = new PreflightBackgroundService(channel.Reader, scopeFactoryMock.Object, loggerMock.Object, lifecycle);
     }
+
+    [TestCleanup]
+    public void Cleanup() => context?.Dispose();
 
     [TestMethod]
     public async Task ProcessRequestAsyncHappyPath()
@@ -368,6 +378,7 @@ public class PreflightBackgroundServiceTest
         jobStoreMock.Setup(x => x.AttachPipeline(jobId, pipeline, 1)).Returns(pendingJob);
         jobStoreMock.Setup(x => x.GetJob(jobId)).Returns(pendingJob);
 
+        context ??= AssemblyInitialize.DbFixture.GetTestContext();
         var upload = new UploadInfo(uploadId, ImmutableList<UploadedFileInfo>.Empty, DateTime.UtcNow);
         await lifecycle.StartAsync(upload, new Mandate { Id = 1 }, "pipe_a", supplier: null, mayDeliver: true, deliveryFields: null);
         return jobId;

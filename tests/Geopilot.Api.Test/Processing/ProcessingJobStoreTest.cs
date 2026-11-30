@@ -1,5 +1,4 @@
-﻿using Geopilot.Api.Exceptions;
-using Geopilot.Pipeline;
+﻿using Geopilot.Pipeline;
 using Geopilot.PipelineCore.Pipeline;
 using Moq;
 
@@ -51,26 +50,14 @@ public class ProcessingJobStoreTest
     }
 
     [TestMethod]
-    public void CreateJobAdmitsOneOfConcurrentStartsForTheSameUpload()
+    public void CreateJobCreatesAJobForEveryConcurrentStart()
     {
         var uploadId = Guid.NewGuid();
-        var admitted = 0;
 
-        Parallel.For(0, 16, _ =>
-        {
-            try
-            {
-                store.CreateJob(uploadId, mayDeliver: false);
-                Interlocked.Increment(ref admitted);
-            }
-            catch (JobAlreadyActiveException)
-            {
-                // The expected answer for every start but one.
-            }
-        });
+        // Whether the upload may get another job is for JobLifecycle.StartAsync to decide, against the database.
+        Parallel.For(0, 16, _ => store.CreateJob(uploadId, mayDeliver: false));
 
-        Assert.AreEqual(1, admitted);
-        Assert.HasCount(1, store.GetJobIds());
+        Assert.HasCount(16, store.GetJobIds());
     }
 
     [TestMethod]

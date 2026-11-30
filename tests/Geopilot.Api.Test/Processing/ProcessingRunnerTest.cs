@@ -32,6 +32,7 @@ public class ProcessingRunnerTest
     private Mock<IRecorder> runRecorderMock;
     private Mock<IDeliveryCreationService> creationServiceMock;
     private IServiceScopeFactory scopeFactory;
+    private Context? context;
 
     [TestInitialize]
     public void Initialize()
@@ -60,6 +61,12 @@ public class ProcessingRunnerTest
         serviceProvider.Setup(p => p.GetService(typeof(IRecorder))).Returns(runRecorderMock.Object);
         serviceProvider.Setup(p => p.GetService(typeof(IDeliveryCreationService))).Returns(creationServiceMock.Object);
 
+        // Only a start needs the database, where it locks its upload and looks for a living run of it.
+        var uploadStore = new Mock<IUploadStore>();
+        uploadStore.Setup(s => s.LockUploadAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        serviceProvider.Setup(p => p.GetService(typeof(IUploadStore))).Returns(uploadStore.Object);
+        serviceProvider.Setup(p => p.GetService(typeof(Context))).Returns(() => context);
+
         var scope = new Mock<IServiceScope>();
         scope.SetupGet(s => s.ServiceProvider).Returns(serviceProvider.Object);
 
@@ -81,6 +88,8 @@ public class ProcessingRunnerTest
 
         foreach (var path in tempFiles.Where(File.Exists))
             File.Delete(path);
+
+        context?.Dispose();
     }
 
     private sealed class FileEmittingProcess
@@ -1356,6 +1365,7 @@ public class ProcessingRunnerTest
             .Returns((string _, Guid jobId) => BuildPipeline(jobId, step));
 
         var lifecycle = CreateLifecycle(store, Options.Create(new ProcessingOptions { JobTimeout = TimeSpan.FromMinutes(5) }), pipelineFactory.Object);
+        context ??= AssemblyInitialize.DbFixture.GetTestContext();
         var upload = new UploadInfo(Guid.NewGuid(), ImmutableList<UploadedFileInfo>.Empty, DateTime.UtcNow);
         var job = await lifecycle.StartAsync(upload, new Mandate { Id = 1 }, "test_pipeline", supplier: null, mayDeliver: true, deliveryFields: null);
         createdJobIds.Add(job.Id);

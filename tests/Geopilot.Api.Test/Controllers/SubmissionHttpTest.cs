@@ -320,6 +320,14 @@ public class SubmissionHttpTest
         Assert.IsNotNull(
             response.Headers.Location,
             "The attempt is polled under the address it answers with, and that address is built by the routing of the running application. A direct call has to be handed a URL helper to produce it at all.");
+
+        // The start writes its run in a transaction of its own, read here through another connection: without the
+        // commit there is no run, and the heartbeat would abort the job at its first beat.
+        var attemptId = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        using var scope = installation.Services.CreateScope();
+        var run = await scope.ServiceProvider.GetRequiredService<Context>().Recordings.AsNoTracking().SingleOrDefaultAsync(r => r.JobId == attemptId);
+        Assert.IsNotNull(run, "The start record must be committed.");
+        Assert.IsNotNull(run.HeartbeatAt, "The start record carries the first heartbeat.");
     }
 
     [TestMethod]

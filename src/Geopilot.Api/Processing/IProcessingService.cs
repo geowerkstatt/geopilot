@@ -21,7 +21,7 @@ public interface IProcessingService
     /// <exception cref="ArgumentException">If no upload with the specified <paramref name="uploadId"/> exists, or
     /// <paramref name="deliveryFields"/> come without a <paramref name="supplier"/>.</exception>
     /// <exception cref="InvalidOperationException">If the job could not be started with the given mandate.</exception>
-    /// <exception cref="JobAlreadyActiveException">If a job for the upload is still pending or running.</exception>
+    /// <exception cref="JobAlreadyActiveException">If a run of the upload is still alive, on whichever instance.</exception>
     Task<ProcessingJob> StartJobAsync(Guid uploadId, int mandateId, Supplier? supplier, DeliveryFields? deliveryFields);
 
     /// <summary>

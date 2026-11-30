@@ -1,5 +1,4 @@
-﻿using Geopilot.Api.Exceptions;
-using Geopilot.Pipeline;
+﻿using Geopilot.Pipeline;
 using Geopilot.PipelineCore.Pipeline;
 using System.Threading.Channels;
 
@@ -32,15 +31,14 @@ public interface IProcessingJobStore
     IReadOnlyCollection<Guid> GetJobIds();
 
     /// <summary>
-    /// Creates and stores a new <see cref="ProcessingJob"/> for the specified upload. An upload has at most one
-    /// active job: two runs on the same files would release the upload from under each other, and the processing
-    /// queue relies on it for its bound. Once that job has ended, the upload can be started again.
+    /// Creates and stores a new <see cref="ProcessingJob"/> for the specified upload. Whether the upload may get a job
+    /// is not checked here: <see cref="JobLifecycle.StartAsync"/> refuses an upload whose run is still alive, on
+    /// whichever instance.
     /// </summary>
     /// <param name="uploadId">The upload whose files the job processes.</param>
     /// <param name="mayDeliver">Whether whoever started the run may deliver to its mandate, see <see cref="ProcessingJob.MayDeliver"/>.</param>
     /// <param name="deliveryIntent">The wish that geopilot creates the delivery itself, see
     /// <see cref="ProcessingJob.DeliveryIntent"/>; <see langword="null"/> for a job without one.</param>
-    /// <exception cref="JobAlreadyActiveException">If a job for the upload is still pending or running.</exception>
     ProcessingJob CreateJob(Guid uploadId, bool mayDeliver, DeliveryIntent? deliveryIntent = null);
 
     /// <summary>

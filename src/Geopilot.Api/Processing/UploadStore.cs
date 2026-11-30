@@ -58,6 +58,16 @@ public class UploadStore : IUploadStore
     }
 
     /// <inheritdoc/>
+    public async Task<bool> LockUploadAsync(Guid uploadId, CancellationToken cancellationToken = default)
+    {
+        // A scalar SqlQuery reads its column by the name Value.
+        var locked = await context.Database
+            .SqlQuery<Guid>($"""SELECT "Id" AS "Value" FROM "UploadSessions" WHERE "Id" = {uploadId} FOR UPDATE""")
+            .ToListAsync(cancellationToken);
+        return locked.Count > 0;
+    }
+
+    /// <inheritdoc/>
     public async Task<bool> RemoveUploadAsync(Guid uploadId, CancellationToken cancellationToken = default)
         => await context.UploadSessions.Where(s => s.Id == uploadId).ExecuteDeleteAsync(cancellationToken) > 0;
 
