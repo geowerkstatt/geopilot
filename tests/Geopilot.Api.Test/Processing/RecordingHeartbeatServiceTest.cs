@@ -75,18 +75,66 @@ public class RecordingHeartbeatServiceTest
     }
 
     /// <summary>
-    /// The monotonic clock of the instance, moved on by the test. The database clock stands still within the
-    /// transaction of a test, so the tests move a heartbeat back instead of the database clock forward.
+    /// The monotonic clock of the instance, moved on by the test, with timers that fire once it passes their due time.
+    /// The database clock stands still within the transaction of a test, so the tests move a heartbeat back instead of
+    /// the database clock forward.
     /// </summary>
     private sealed class FakeTimeProvider : TimeProvider
     {
+        private readonly List<FakeTimer> timers = [];
         private long timestamp;
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
         public override long GetTimestamp() => timestamp;
 
-        public void Advance(TimeSpan delta) => timestamp += delta.Ticks;
+        public void Advance(TimeSpan delta)
+        {
+            timestamp += delta.Ticks;
+            foreach (var due in timers.Where(timer => timer.DueAt <= timestamp).ToList())
+            {
+                timers.Remove(due);
+                due.Fire();
+            }
+        }
+
+        // One-shot only: the service times out its statements with them.
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (period != Timeout.InfiniteTimeSpan)
+                throw new NotSupportedException("The fake clock has one-shot timers only.");
+
+            var timer = new FakeTimer(this, () => callback(state));
+            timer.Change(dueTime, period);
+            return timer;
+        }
+
+        private sealed class FakeTimer(FakeTimeProvider clock, Action fire) : ITimer
+        {
+            public long DueAt { get; private set; }
+
+            public void Fire() => fire();
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                clock.timers.Remove(this);
+                if (dueTime != Timeout.InfiniteTimeSpan)
+                {
+                    DueAt = clock.timestamp + dueTime.Ticks;
+                    clock.timers.Add(this);
+                }
+
+                return true;
+            }
+
+            public void Dispose() => clock.timers.Remove(this);
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 
     /// <summary>
@@ -99,13 +147,13 @@ public class RecordingHeartbeatServiceTest
 
         public int Queries { get; private set; }
 
-        // Runs while a query reaches the database, e.g. to let time pass during it.
-        public Action? DuringQuery { get; set; }
+        // Runs with the token of the statement while a query reaches the database, e.g. to let time pass during it.
+        public Action<CancellationToken>? DuringQuery { get; set; }
 
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
             Queries++;
-            DuringQuery?.Invoke();
+            DuringQuery?.Invoke(cancellationToken);
             if (Down)
                 throw new NpgsqlException("The connection to the database was lost.", new TimeoutException());
 
@@ -200,7 +248,7 @@ public class RecordingHeartbeatServiceTest
 
         // The last successful statement takes ten seconds. It wrote the heartbeat after its start, so measuring from
         // there is never late.
-        database.DuringQuery = () => time.Advance(TimeSpan.FromSeconds(10));
+        database.DuringQuery = _ => time.Advance(TimeSpan.FromSeconds(10));
         await service.TickAsync(CancellationToken.None);
         database.DuringQuery = null;
         database.Down = true;
@@ -210,6 +258,58 @@ public class RecordingHeartbeatServiceTest
         await service.TickAsync(CancellationToken.None);
 
         Assert.IsTrue(lifecycle.AbortTokenOf(jobId).IsCancellationRequested, "Counted from the end of the statement, the job would only stop after the limit.");
+    }
+
+    [TestMethod]
+    public async Task StatementThatHangsFailsWithinTheLimit()
+    {
+        using var service = CreateService();
+        var jobIds = new[] { await StartJobAsync(), await StartJobAsync() };
+        var lastSuccess = time.GetTimestamp();
+        await service.TickAsync(CancellationToken.None);
+        database.Down = true;
+
+        // A fast failure one interval before the last tick within the limit leaves room for that tick.
+        time.Advance(Liveness.AbortAfter - Liveness.HeartbeatInterval - TimeSpan.FromMilliseconds(5));
+        await service.TickAsync(CancellationToken.None);
+        Assert.IsFalse(jobIds.Any(jobId => lifecycle.AbortTokenOf(jobId).IsCancellationRequested));
+
+        // Its statement hangs until it is cancelled, while the clock of the instance runs on.
+        database.DuringQuery = statement =>
+        {
+            while (!statement.IsCancellationRequested)
+                time.Advance(TimeSpan.FromMilliseconds(1));
+            statement.ThrowIfCancellationRequested();
+        };
+        time.Advance(Liveness.HeartbeatInterval);
+        await service.TickAsync(CancellationToken.None);
+
+        Assert.IsTrue(jobIds.All(jobId => lifecycle.AbortTokenOf(jobId).IsCancellationRequested));
+        var abortedAfter = time.GetElapsedTime(lastSuccess);
+        Assert.IsTrue(abortedAfter <= Liveness.AbortAfter, $"Aborted {abortedAfter} after the last success, when the others may already consider the runs dead.");
+    }
+
+    [TestMethod]
+    public async Task JobStartedAfterAnAbortAtTheLimitIsKeptAlive()
+    {
+        using var service = CreateService();
+        var abortedId = await StartJobAsync();
+        await service.TickAsync(CancellationToken.None);
+        database.Down = true;
+
+        time.Advance(Liveness.AbortAfter);
+        await service.TickAsync(CancellationToken.None);
+        Assert.IsTrue(lifecycle.AbortTokenOf(abortedId).IsCancellationRequested, "No write within the limit aborts the job.");
+
+        // The database is back, and a job starts after the abort. Aged, so only the next tick can make it current.
+        database.Down = false;
+        var startedAfterId = await StartJobAsync();
+        await SetHeartbeatAgeAsync(startedAfterId, Liveness.HeartbeatInterval);
+        time.Advance(Liveness.HeartbeatInterval);
+        await service.TickAsync(CancellationToken.None);
+
+        Assert.IsFalse(lifecycle.AbortTokenOf(startedAfterId).IsCancellationRequested, "The time without a write before the abort must not count against a job started after it.");
+        Assert.IsTrue(await HeartbeatIsNowAsync(startedAfterId), "The first tick with the database back refreshes the job.");
     }
 
     [TestMethod]

@@ -5,9 +5,9 @@
 /// <see cref="Liveness.HeartbeatInterval"/> it refreshes their heartbeat in one statement, with the database clock. It
 /// refreshes only runs the database still considers alive and aborts the job of every other one, so an instance that
 /// stood still for longer than <see cref="Liveness.DeadAfter"/> never revives a run another instance may already have
-/// started again. When the heartbeat cannot be written, it aborts every job it holds at the last failed tick within
-/// <see cref="Liveness.AbortAfter"/> of the last success, measured with the monotonic clock of the instance, so before
-/// the others consider their runs dead.
+/// started again. When the heartbeat cannot be written, it aborts every job it holds no later than
+/// <see cref="Liveness.AbortAfter"/> after the last success, measured with the monotonic clock of the instance, so before
+/// the others consider their runs dead: no statement may run past that limit.
 /// </summary>
 public class RecordingHeartbeatService : BackgroundService
 {
@@ -54,7 +54,8 @@ public class RecordingHeartbeatService : BackgroundService
 
     /// <summary>
     /// Refreshes the runs of the held jobs that are not aborted once and aborts the jobs whose run is no longer alive, or
-    /// all of them at the last failed tick within <see cref="Liveness.AbortAfter"/> of the last success.
+    /// all of them when a failure leaves the next tick no time before <see cref="Liveness.AbortAfter"/> after the last
+    /// success.
     /// </summary>
     internal async Task TickAsync(CancellationToken cancellationToken)
     {
@@ -73,17 +74,19 @@ public class RecordingHeartbeatService : BackgroundService
         IReadOnlySet<Guid> refreshed;
         try
         {
-            // Bounded, so a statement that hangs still counts as failed before the limit runs out.
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(Liveness.HeartbeatInterval);
+            // At most one interval and never past the limit, so a statement that hangs fails by then.
+            var timeLeft = Liveness.AbortAfter - timeProvider.GetElapsedTime(lastSuccess, started);
+            var statementTimeout = TimeSpan.FromTicks(Math.Clamp(timeLeft.Ticks, 0, Liveness.HeartbeatInterval.Ticks));
+            using var budget = new CancellationTokenSource(statementTimeout, timeProvider);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, budget.Token);
             refreshed = await BeatAsync(jobIds, timeout.Token);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            // Ticks come one interval apart, so a failure of the last tick within the limit has to abort: the next one
-            // could already come after the others consider the runs dead.
+            // The next tick comes within one interval and gets only the time left until the limit. A failure that
+            // leaves it none has to abort now, before the others may consider the runs dead.
             var sinceLastSuccess = timeProvider.GetElapsedTime(lastSuccess);
-            if (sinceLastSuccess + Liveness.HeartbeatInterval <= Liveness.AbortAfter)
+            if (sinceLastSuccess + Liveness.HeartbeatInterval < Liveness.AbortAfter)
             {
                 logger.LogWarning(ex, "The heartbeat of {Count} jobs could not be written; the last success started {Elapsed} ago.", jobIds.Count, sinceLastSuccess);
                 return;
@@ -91,6 +94,9 @@ public class RecordingHeartbeatService : BackgroundService
 
             logger.LogError(ex, "No heartbeat could be written for {Elapsed}; aborting all {Count} jobs of this instance before the others consider their runs dead.", sinceLastSuccess, jobIds.Count);
             lifecycle.Abort(jobIds, "database unreachable");
+
+            // Nothing is kept alive any more, as when no job is held, so a job started from now on gets its own time.
+            lastSuccess = started;
             return;
         }
 
