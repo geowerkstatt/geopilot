@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
+using Npgsql;
 using System.Collections.Immutable;
 using System.Threading.Channels;
 
@@ -263,6 +264,65 @@ public class PreflightBackgroundServiceTest
         pipeline.Verify(p => p.Dispose(), Times.Once);
         orchestrationServiceMock.Verify(x => x.ReleaseUploadAsync(It.IsAny<Guid>()), Times.Never);
         runRecorderMock.Verify(r => r.RecordPreflightFailedAsync(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never, "The preflight did not fail.");
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "While checking the upload")]
+    [DataRow(true, DisplayName = "While registering its files")]
+    public async Task DatabaseFailureWhileReadingTheUploadKeepsIt(bool whileRegistering)
+    {
+        var jobId = Guid.NewGuid();
+        var uploadId = Guid.NewGuid();
+        var pipeline = new Mock<IPipeline>();
+        var pendingJob = CreatePendingJob(jobId, uploadId, pipeline.Object);
+
+        // A lost connection as EF reports it: the execution strategy of the provider wraps the transient failure.
+        var lostConnection = new InvalidOperationException(
+            "An exception has been raised that is likely due to a transient failure.",
+            new NpgsqlException("The connection to the database was lost.", new TimeoutException()));
+
+        jobStoreMock.Setup(x => x.GetJob(jobId)).Returns(pendingJob);
+        orchestrationServiceMock.Setup(x => x.RunPreflightChecksAsync(uploadId, It.IsAny<CancellationToken>()))
+            .Returns(whileRegistering ? Task.FromResult(new ScanResult(true)) : Task.FromException<ScanResult>(lostConnection));
+        orchestrationServiceMock.Setup(x => x.RegisterJobFilesAsync(uploadId, jobId, It.IsAny<CancellationToken>())).ThrowsAsync(lostConnection);
+        orchestrationServiceMock.Setup(x => x.ReleaseUploadAsync(uploadId)).Returns(Task.CompletedTask);
+        jobStoreMock.Setup(x => x.TryMarkAsCancelled(jobId)).Returns(true);
+        jobStoreMock.Setup(x => x.TryMarkAsFailed(jobId)).Returns(true);
+
+        await service.ProcessRequestAsync(new PreflightRequest(jobId, uploadId));
+
+        // The database interrupted the preflight, not the upload: the job ends like after a timeout and keeps its upload.
+        jobStoreMock.Verify(x => x.TryMarkAsCancelled(jobId), Times.Once);
+        runRecorderMock.Verify(
+            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, PreflightBackgroundService.UploadUnreadable, It.IsAny<CancellationToken>()),
+            Times.Once);
+        pipeline.Verify(p => p.Dispose(), Times.Once);
+        orchestrationServiceMock.Verify(x => x.ReleaseUploadAsync(It.IsAny<Guid>()), Times.Never);
+        jobStoreMock.Verify(x => x.TryMarkAsFailed(It.IsAny<Guid>()), Times.Never, "The preflight did not fail.");
+        runRecorderMock.Verify(r => r.RecordPreflightFailedAsync(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never, "The preflight did not fail.");
+    }
+
+    [TestMethod]
+    public async Task TimeoutOutsideTheDatabaseFailsThePreflight()
+    {
+        var jobId = Guid.NewGuid();
+        var uploadId = Guid.NewGuid();
+        var pendingJob = CreatePendingJob(jobId, uploadId, new Mock<IPipeline>().Object);
+
+        // The scan or the upload storage timed out: nothing in the failure comes from the database.
+        jobStoreMock.Setup(x => x.GetJob(jobId)).Returns(pendingJob);
+        orchestrationServiceMock.Setup(x => x.RunPreflightChecksAsync(uploadId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("The scan timed out."));
+        orchestrationServiceMock.Setup(x => x.ReleaseUploadAsync(uploadId)).Returns(Task.CompletedTask);
+        jobStoreMock.Setup(x => x.TryMarkAsFailed(jobId)).Returns(true);
+        jobStoreMock.Setup(x => x.TryMarkAsCancelled(jobId)).Returns(true);
+
+        await service.ProcessRequestAsync(new PreflightRequest(jobId, uploadId));
+
+        jobStoreMock.Verify(x => x.TryMarkAsFailed(jobId), Times.Once);
+        runRecorderMock.Verify(r => r.RecordPreflightFailedAsync(jobId, "The scan timed out."), Times.Once);
+        orchestrationServiceMock.Verify(x => x.ReleaseUploadAsync(uploadId), Times.Once);
+        jobStoreMock.Verify(x => x.TryMarkAsCancelled(It.IsAny<Guid>()), Times.Never, "The database did not interrupt the preflight.");
     }
 
     [TestMethod]

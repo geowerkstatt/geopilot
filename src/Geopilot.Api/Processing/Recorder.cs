@@ -397,11 +397,11 @@ public class Recorder : IRecorder
     }
 
     /// <summary>
-    /// Whether a write failed because the database was briefly unreachable or overloaded, so trying again may succeed.
-    /// EF Core wraps a failed save in a <see cref="DbUpdateException"/>, and the default execution strategy of the
-    /// PostgreSQL provider wraps every transient failure in an <see cref="InvalidOperationException"/> on top.
+    /// Whether a database command failed because the database was briefly unreachable or overloaded, so trying again
+    /// may succeed. EF Core wraps a failed save in a <see cref="DbUpdateException"/>, and the default execution strategy
+    /// of the PostgreSQL provider wraps every transient failure in an <see cref="InvalidOperationException"/> on top.
     /// </summary>
-    private static bool IsTransient(Exception? exception) => exception switch
+    internal static bool IsTransient(Exception? exception) => exception switch
     {
         NpgsqlException { IsTransient: true } or TimeoutException => true,
         DbUpdateException or InvalidOperationException => IsTransient(exception.InnerException),

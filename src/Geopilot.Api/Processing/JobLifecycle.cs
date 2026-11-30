@@ -380,9 +380,10 @@ public class JobLifecycle
     }
 
     /// <summary>
-    /// Reports that the preflight of a job was interrupted because the execution protocol could not record that it
-    /// passed (see <see cref="RecordingUnavailableException"/>), and carries out what follows. Nothing is wrong with
-    /// the upload, so the job ends like after a timeout: the protocol gets its terminal state as far as the database
+    /// Reports that the preflight of a job was interrupted because the database failed it (the upload could not be read,
+    /// or the execution protocol could not record that the preflight passed, see
+    /// <see cref="RecordingUnavailableException"/>), and carries out what follows. Nothing is wrong with the upload, so
+    /// the job ends like after a timeout: the protocol gets its terminal state as far as the database
     /// allows and the run is still alive (see <see cref="ConfirmRunAsync"/>), the job turns
     /// <see cref="ProcessingState.Cancelled"/>, its pipeline is disposed, and its upload stays for another start until
     /// the age-based sweep in UploadCleanupService collects it. Never throws, because the caller is the preflight loop.

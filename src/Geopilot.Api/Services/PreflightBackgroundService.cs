@@ -1,6 +1,7 @@
 ﻿using Geopilot.Api.Exceptions;
 using Geopilot.Api.Processing;
 using Geopilot.Pipeline;
+using Npgsql;
 using System.Threading.Channels;
 
 namespace Geopilot.Api.Services;
@@ -14,6 +15,11 @@ namespace Geopilot.Api.Services;
 /// </summary>
 public class PreflightBackgroundService : BackgroundService
 {
+    /// <summary>
+    /// Why a preflight is interrupted when the database fails while it reads the upload.
+    /// </summary>
+    internal const string UploadUnreadable = "The upload could not be read: the database was unavailable.";
+
     private readonly ChannelReader<PreflightRequest> preflightQueue;
     private readonly IServiceScopeFactory serviceScopeFactory;
     private readonly ILogger<PreflightBackgroundService> logger;
@@ -124,6 +130,12 @@ public class PreflightBackgroundService : BackgroundService
             logger.LogError(ex, "Preflight for job <{JobId}> was interrupted because the execution protocol could not record it.", request.JobId);
             await lifecycle.PreflightInterruptedAsync(request.JobId, ex.Message);
         }
+        catch (Exception ex) when (Recorder.IsTransient(ex) && IsCausedByTheDatabase(ex))
+        {
+            // Reading the upload failed on the database, not on the upload, so the job keeps it as well.
+            logger.LogError(ex, "Preflight for job <{JobId}> was interrupted because the database failed while the upload was read.", request.JobId);
+            await lifecycle.PreflightInterruptedAsync(request.JobId, UploadUnreadable);
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Preflight failed for job <{JobId}>.", request.JobId);
@@ -135,6 +147,10 @@ public class PreflightBackgroundService : BackgroundService
             await lifecycle.PreflightFailedAsync(request.JobId, failureReason, scanResult ?? (ex as UploadPreflightException)?.ScanResult);
         }
     }
+
+    // A timeout of the upload storage or the scan is not the database's, so it still fails the preflight.
+    private static bool IsCausedByTheDatabase(Exception? exception) =>
+        exception is not null && (exception is NpgsqlException || IsCausedByTheDatabase(exception.InnerException));
 
     /// <summary>
     /// Ends the job of a request whose preflight the host shutdown cut short or never let begin, the way the shutdown
