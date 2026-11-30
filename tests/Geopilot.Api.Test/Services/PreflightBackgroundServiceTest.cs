@@ -120,7 +120,7 @@ public class PreflightBackgroundServiceTest
                 await scanGate.Task;
                 return new ScanResult(true);
             });
-        orchestrationServiceMock.Setup(x => x.RegisterJobFiles(scanned.UploadId, scanned.JobId)).Returns(registeredFiles);
+        orchestrationServiceMock.Setup(x => x.RegisterJobFilesAsync(scanned.UploadId, scanned.JobId, It.IsAny<CancellationToken>())).ReturnsAsync(registeredFiles);
         jobStoreMock.Setup(x => x.EnqueueForProcessing(scanned.JobId, registeredFiles)).Returns(CreatePendingJob(scanned.JobId, scanned.UploadId, new Mock<IPipeline>().Object) with { State = ProcessingState.Running });
 
         await service.StartAsync(CancellationToken.None);
