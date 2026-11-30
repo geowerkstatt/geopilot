@@ -65,6 +65,7 @@ public class ReactionWorker : BackgroundService
     private readonly DeliveryReactionOptions options;
     private readonly IOptionsMonitor<PipelineOptions> pipelineOptions;
     private readonly string resourcesDirectory;
+    private readonly ILoggerFactory loggerFactory;
     private readonly ILogger<ReactionWorker> logger;
 
     /// <summary>
@@ -76,6 +77,7 @@ public class ReactionWorker : BackgroundService
         IOptions<DeliveryReactionOptions> options,
         IOptionsMonitor<PipelineOptions> pipelineOptions,
         IDirectoryProvider directoryProvider,
+        ILoggerFactory loggerFactory,
         ILogger<ReactionWorker> logger)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -86,12 +88,15 @@ public class ReactionWorker : BackgroundService
         this.options = options.Value;
         this.pipelineOptions = pipelineOptions;
         this.resourcesDirectory = directoryProvider.ResourcesDirectory;
+        this.loggerFactory = loggerFactory;
         this.logger = logger;
     }
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        logger.LogInformation("ReactionWorker started. Poll interval: {PollInterval}, time limit: {TimeLimit}.", options.PollInterval, options.TimeLimit);
+
         // shortcut: one attempt at a time per instance, so a channel that uses up its time limit holds up the others
         // that long. Run attempts side by side once an installation needs it.
         using var timer = new PeriodicTimer(options.PollInterval);
@@ -133,6 +138,8 @@ public class ReactionWorker : BackgroundService
         var reaction = await store.ClaimNextAsync(context, stoppingToken);
         if (reaction is null)
             return false;
+
+        logger.LogInformation("Attempt {Attempt} of the delivery reaction {ReactionId} of delivery {DeliveryId} starts with the channel {Implementation}.", reaction.Attempts, reaction.ReactionId, reaction.DeliveryId, reaction.Implementation);
 
         // The time limit runs from the claim like the lock, so the lock outlasts the attempt by its margin however long
         // the database takes before the channel starts. Kept until the report, so a channel that ignores its token
@@ -236,13 +243,21 @@ public class ReactionWorker : BackgroundService
     }
 
     /// <summary>
-    /// Creates the channel of a reaction from its snapshot and the base configuration the factory reads.
+    /// Creates the channel of a reaction from its snapshot and the base configuration the factory reads, with a logger
+    /// that names the attempt.
     /// </summary>
-    private static bool TryCreateChannel(DeliveryChannelFactory channelFactory, DeliveryReaction reaction, [NotNullWhen(true)] out IDeliveryChannel? channel, [NotNullWhen(false)] out LocalizedText? refusal)
+    private bool TryCreateChannel(DeliveryChannelFactory channelFactory, DeliveryReaction reaction, [NotNullWhen(true)] out IDeliveryChannel? channel, [NotNullWhen(false)] out LocalizedText? refusal)
     {
         try
         {
-            channel = channelFactory.Create(reaction.Implementation, reaction.Config.Config, reaction.Config.Mandate.ToParameterization());
+            var channelLogger = PrefixedLogger
+                .Builder()
+                .Logger(loggerFactory.CreateLogger(reaction.Implementation))
+                .DeliveryId(reaction.DeliveryId)
+                .ReactionId(reaction.ReactionId)
+                .Attempt(reaction.Attempts)
+                .Build();
+            channel = channelFactory.Create(reaction.Implementation, reaction.Config.Config, reaction.Config.Mandate.ToParameterization(), channelLogger);
             refusal = null;
             return true;
         }
