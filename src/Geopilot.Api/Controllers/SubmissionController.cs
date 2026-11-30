@@ -357,15 +357,15 @@ public class SubmissionController : ControllerBase
         if (run is null)
             return NotFound($"No submission with id <{id}> found.");
 
+        // shortcut: checked before the name lookup, so a file deleted meanwhile answers 500 instead of 404.
         if (!downloadFileStore.Exists(id, name))
             return NotFound($"No file <{name}> found for submission <{id}>.");
 
-        var stream = downloadFileStore.OpenFile(id, name);
-
-        // Served under the name the step gave it, the one the attempt lists, not the storage name that keeps
-        // two steps from colliding. ProcessingController does the same for the web interface.
+        // Served under the name the step gave it, as the attempt lists it, not the storage name. Opened last, so a
+        // lookup that throws leaves no stream open.
         var downloadName = await context.FindDownloadNameAsync(id, name, cancellationToken) ?? Path.GetFileName(name);
-        return File(stream, contentTypeProvider.GetContentTypeAsString(name), downloadName);
+        var contentType = contentTypeProvider.GetContentTypeAsString(name);
+        return File(downloadFileStore.OpenFile(id, name), contentType, downloadName);
     }
 
     /// <summary>

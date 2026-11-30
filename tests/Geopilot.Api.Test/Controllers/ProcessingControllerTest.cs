@@ -245,6 +245,19 @@ public sealed class ProcessingControllerTest
     }
 
     [TestMethod]
+    public async Task CancelledDownloadLeavesNoFileOpen()
+    {
+        var jobId = Guid.NewGuid();
+        var persistedName = "abc123.log";
+        downloadFileStoreMock.Setup(x => x.Exists(jobId, persistedName)).Returns(true);
+
+        // The lookup of the download name fails with the cancelled request.
+        await Assert.ThrowsAsync<OperationCanceledException>(() => controller.Download(jobId, persistedName, new CancellationToken(canceled: true)));
+
+        downloadFileStoreMock.Verify(x => x.OpenFile(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never, "A stream opened before the lookup would stay open.");
+    }
+
+    [TestMethod]
     public async Task StartJobAsyncSuccess()
     {
         // Arrange

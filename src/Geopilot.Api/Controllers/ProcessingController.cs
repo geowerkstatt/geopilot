@@ -138,16 +138,17 @@ public class ProcessingController : ControllerBase
     {
         logger.LogInformation("Download file <{File}> for job <{JobId}> requested.", HttpUtility.HtmlEncode(file), jobId);
 
+        // shortcut: checked before the name lookup, so a file deleted meanwhile answers 500 instead of 404.
         if (!downloadFileStore.Exists(jobId, file))
         {
             logger.LogTrace("No file <{File}> found for job id <{JobId}>", HttpUtility.HtmlEncode(file), jobId);
             return Problem($"No file <{file}> found for job id <{jobId}>", statusCode: StatusCodes.Status404NotFound);
         }
 
-        var stream = downloadFileStore.OpenFile(jobId, file);
-        var contentType = contentTypeProvider.GetContentTypeAsString(file);
+        // Opened last: a lookup that throws would leave the stream open, and on Windows its directory undeletable.
         var downloadName = await context.FindDownloadNameAsync(jobId, file, cancellationToken) ?? Path.GetFileName(file);
-        return File(stream, contentType, downloadName);
+        var contentType = contentTypeProvider.GetContentTypeAsString(file);
+        return File(downloadFileStore.OpenFile(jobId, file), contentType, downloadName);
     }
 
     /// <summary>

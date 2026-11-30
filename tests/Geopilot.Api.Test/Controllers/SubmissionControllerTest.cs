@@ -700,6 +700,22 @@ public class SubmissionControllerTest
             "The storage name keeps two steps from colliding; what reaches the caller is the name the step gave the file.");
     }
 
+    [TestMethod]
+    public async Task CancelledDownloadLeavesNoFileOpen()
+    {
+        using var request = new CancellationTokenSource();
+        var downloadStoreMock = new Mock<IDownloadFileStore>(MockBehavior.Strict);
+
+        // Cancelled once the file is found, so the lookup of its download name fails.
+        downloadStoreMock.Setup(s => s.Exists(It.IsAny<Guid>(), "validation_errorLog.log")).Callback(() => request.Cancel()).Returns(true);
+        var controller = CreateController(downloadFileStore: downloadStoreMock.Object);
+        var jobId = await AddAttemptAsync(ProcessingState.Success, deliveryFailure: "no delivery", withStep: StepState.Error);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => controller.GetDownload(jobId, "validation_errorLog.log", request.Token));
+
+        downloadStoreMock.Verify(s => s.OpenFile(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never, "A stream opened before the lookup would stay open.");
+    }
+
     /// <summary>
     /// The job of an attempt, as the start returns it for a machine delivery.
     /// </summary>
