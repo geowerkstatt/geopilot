@@ -419,13 +419,25 @@ public class SubmissionController : ControllerBase
             deliveryId: null);
 
     private SubmissionResponse BuildResponse(Recording run, int? deliveryId)
-        => BuildResponse(
+    {
+        var deliveryFailure = run.DeliveryFailure ?? DescribeNotPermitted(run);
+        return BuildResponse(
             run.ToStatusResponse(BuildDownloadUrl, BuildDownloadUrl),
-            DeriveState(run.TerminalState, run.DeliveryFailure, deliveryId),
+            DeriveState(run.TerminalState, deliveryFailure, deliveryId),
             run.SubmissionMandateKey ?? string.Empty,
             run.ClientReference,
-            run.DeliveryFailure,
+            deliveryFailure,
             deliveryId);
+    }
+
+    /// <summary>
+    /// Why a run whose data allow a delivery does not become one when whoever started it may not deliver, as the
+    /// creation refuses it. The protocol keeps no failure for such a run, which settles with its terminal state alone.
+    /// </summary>
+    private static string? DescribeNotPermitted(Recording run)
+        => run.PermissionToDeliver == PermissionToDeliver.NotPermitted && run.TerminalState is { } state && state.IsDeliverable()
+            ? DeliveryCreationResult.DescribeNotPermitted(run.JobId)
+            : null;
 
     private static SubmissionResponse BuildResponse(ProcessingJobResponse jobResponse, SubmissionState state, string mandateKey, string? clientReference, string? deliveryFailure, int? deliveryId)
     {

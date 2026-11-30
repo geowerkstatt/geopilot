@@ -66,7 +66,7 @@ public class DeliveryCreationService : IDeliveryCreationService
         if (run.PermissionToDeliver != PermissionToDeliver.Permitted)
         {
             logger.LogTrace("Job with id <{JobId}> cannot be delivered by anybody.", jobId);
-            return new DeliveryCreationResult(DeliveryCreationStatus.JobNotPermitted, Message: $"Job with id <{jobId}> cannot become a delivery: whoever started it may not deliver to its mandate, or the mandate takes no deliveries.");
+            return new DeliveryCreationResult(DeliveryCreationStatus.JobNotPermitted, Message: DeliveryCreationResult.DescribeNotPermitted(jobId));
         }
 
         if (run.MandateId is null)

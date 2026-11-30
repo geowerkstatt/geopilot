@@ -37,10 +37,11 @@ public class LivenessTest
     [DataRow(ProcessingState.Success, 4, "key", 1, false, true, DisplayName = "submission attempt with delivery is settled")]
     [DataRow(ProcessingState.Success, 4, "key", 2, false, true, DisplayName = "submission attempt with deleted delivery is settled")]
     [DataRow(ProcessingState.Success, 4, "key", 3, false, true, DisplayName = "submission attempt with delivery failure is settled")]
+    [DataRow(ProcessingState.Success, 4, "key", 0, false, true, PermissionToDeliver.NotPermitted, DisplayName = "submission attempt nobody may deliver is settled")]
     public async Task AliveAndAnswerableFollowTheDatabaseClock(
-        ProcessingState? terminal, int? heartbeatMinutesAgo, string? submissionKey, int delivery, bool alive, bool answerable)
+        ProcessingState? terminal, int? heartbeatMinutesAgo, string? submissionKey, int delivery, bool alive, bool answerable, PermissionToDeliver permission = PermissionToDeliver.Permitted)
     {
-        var run = await AddRunAsync(terminal, submissionKey, terminalHoursAgo: 0, deliveryFailure: delivery == 3 ? "No assets found." : null);
+        var run = await AddRunAsync(terminal, submissionKey, terminalHoursAgo: 0, deliveryFailure: delivery == 3 ? "No assets found." : null, permission: permission);
         await SetHeartbeatAsync(run, heartbeatMinutesAgo);
         if (delivery is 1 or 2)
         {
@@ -67,7 +68,7 @@ public class LivenessTest
         Assert.AreEqual(answerable, found);
     }
 
-    private async Task<Recording> AddRunAsync(ProcessingState? terminal, string? submissionKey, int terminalHoursAgo, string? deliveryFailure = null)
+    private async Task<Recording> AddRunAsync(ProcessingState? terminal, string? submissionKey, int terminalHoursAgo, string? deliveryFailure = null, PermissionToDeliver permission = PermissionToDeliver.Permitted)
     {
         var run = new Recording
         {
@@ -76,6 +77,7 @@ public class LivenessTest
             Definition = "{}",
             AppVersion = "test",
             MandateId = mandate.Id,
+            PermissionToDeliver = permission,
             UploadId = Guid.NewGuid(),
             UploadStorageLocation = "https://storage.example.com/uploads",
             SubmissionMandateKey = submissionKey,

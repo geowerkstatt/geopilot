@@ -613,6 +613,24 @@ public class SubmissionControllerTest
     }
 
     [TestMethod]
+    [DataRow(0, DisplayName = "Heartbeat fresh")]
+    [DataRow(4, DisplayName = "Heartbeat stale")]
+    public async Task SaysThatNobodyMayDeliverAnAttemptWhoseStarterMayNot(int heartbeatMinutesAgo)
+    {
+        var controller = CreateController();
+        var jobId = await AddAttemptAsync(ProcessingState.Success, heartbeatAgo: TimeSpan.FromMinutes(heartbeatMinutesAgo), permission: PermissionToDeliver.NotPermitted);
+
+        var result = await controller.GetSubmissionStatus(jobId, CancellationToken.None);
+
+        // The protocol keeps no failure for such a run, so the attempt reports what the creation answers for it.
+        var response = Assert.IsInstanceOfType<SubmissionResponse>(Assert.IsInstanceOfType<OkObjectResult>(result).Value);
+        Assert.AreEqual(SubmissionState.Failed, response.State);
+        var message = Assert.ContainsSingle(response.Messages.Where(m => m.Step == "delivery"));
+        Assert.AreEqual(SubmissionMessageSeverity.Error, message.Severity);
+        Assert.AreEqual($"Job with id <{jobId}> cannot become a delivery: whoever started it may not deliver to its mandate, or the mandate takes no deliveries.", message.Text["en"]);
+    }
+
+    [TestMethod]
     public async Task DropsTheFailureOnceTheCallerCreatedTheDeliveryItself()
     {
         var controller = CreateController();
@@ -712,7 +730,8 @@ public class SubmissionControllerTest
         string? mandateKey = MandateKey,
         TimeSpan? heartbeatAgo = null,
         string? clientReference = null,
-        StepState? withStep = null)
+        StepState? withStep = null,
+        PermissionToDeliver permission = PermissionToDeliver.Permitted)
     {
         var starter = startedBy ?? supplier;
         var run = new Recording
@@ -724,6 +743,7 @@ public class SubmissionControllerTest
             MandateId = mandate.Id,
             UserId = starter.UserId,
             MachineClientId = starter.MachineClientId,
+            PermissionToDeliver = permission,
             SubmissionMandateKey = mandateKey,
             ClientReference = clientReference,
             DeliveryFailure = deliveryFailure,

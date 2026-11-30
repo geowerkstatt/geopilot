@@ -31,8 +31,8 @@ public static class Liveness
         runs.Where(Alive(deliveries));
 
     /// <summary>
-    /// Runs that are settled: terminal, unless a submission attempt that may be delivered has neither a delivery nor a
-    /// failure yet. A run that is neither alive nor settled is dead.
+    /// Runs that are settled: terminal, unless a submission attempt whose data allow a delivery its starter may make has
+    /// neither a delivery nor a failure yet. A run that is neither alive nor settled is dead.
     /// <paramref name="deliveries"/> must include soft-deleted deliveries (<c>IgnoreQueryFilters()</c>).
     /// </summary>
     public static IQueryable<Recording> WhereSettled(this IQueryable<Recording> runs, IQueryable<Delivery> deliveries) =>
@@ -117,10 +117,12 @@ public static class Liveness
         return Expression.Lambda<Func<Recording, bool>>(body, run);
     }
 
-    // Settled: terminal, unless a submission attempt that may be delivered has neither a delivery nor a failure yet.
+    // Settled: terminal, unless a submission attempt whose data allow a delivery its starter may make has neither a
+    // delivery nor a failure yet. The protocol keeps no failure for an attempt nobody may deliver.
     private static Expression<Func<Recording, bool>> Settled(IQueryable<Delivery> deliveries) =>
         r => r.TerminalState != null
             && !(r.SubmissionMandateKey != null
+                && r.PermissionToDeliver == PermissionToDeliver.Permitted
                 && (r.TerminalState == ProcessingState.Success || r.TerminalState == ProcessingState.Warning)
                 && !deliveries.Any(d => d.JobId == r.JobId)
                 && r.DeliveryFailure == null);
