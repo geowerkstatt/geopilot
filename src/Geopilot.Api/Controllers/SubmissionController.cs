@@ -236,7 +236,7 @@ public class SubmissionController : ControllerBase
             // The session comes before the body, so the sweep finds an owner for every file from the moment it
             // lands, and the release in the finally covers it on every failure. Its file list stays empty until
             // the last file is stored, so the direct upload endpoint takes nothing for it meanwhile.
-            uploadStore.CreateUpload(uploadId, ImmutableList<UploadedFileInfo>.Empty);
+            await uploadStore.CreateUploadAsync(uploadId, ImmutableList<UploadedFileInfo>.Empty, cancellationToken);
 
             var reader = new MultipartReader(boundary, Request.Body)
             {
@@ -293,7 +293,7 @@ public class SubmissionController : ControllerBase
             }
 
             var (mandate, deliveryFields) = target.Value;
-            uploadStore.SetFiles(uploadId, storedFiles.ToImmutableList());
+            await uploadStore.SetFilesAsync(uploadId, storedFiles.ToImmutableList(), cancellationToken);
 
             var job = await processingService.StartJobAsync(uploadId, mandate.Id, supplier, deliveryFields);
             accepted = true;
@@ -641,7 +641,8 @@ public class SubmissionController : ControllerBase
     /// </summary>
     private async Task<IActionResult?> RefuseWhileAtCapacityAsync()
     {
-        if (uploadStore.GetActiveUploadCount() >= uploadOptions.MaxActiveJobs)
+        // shortcut: counted, not reserved; attempts at the limit can each pass it, a lock on the count if that matters.
+        if (await uploadStore.GetActiveUploadCountAsync() >= uploadOptions.MaxActiveJobs)
             return AtCapacity($"This installation is already running the {uploadOptions.MaxActiveJobs} uploads it accepts at once.");
 
         // A multipart request declares no sizes, so its own length is the estimate. Without one (a chunked

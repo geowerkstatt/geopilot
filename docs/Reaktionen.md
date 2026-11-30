@@ -65,6 +65,8 @@ Im Log schreibt geopilot unter den Kategorien `Geopilot.Api.Reactions.ReactionWo
 
 | Stufe | Meldung | Bedeutung |
 | --- | --- | --- |
+| Information | `ReactionWorker started. Poll interval: {PollInterval}, time limit: {TimeLimit}.` | Der Dienst ist gestartet, mit `PollInterval` und `TimeLimit` aus der Konfiguration. |
+| Information | `Attempt {Attempt} of the delivery reaction {ReactionId} of delivery {DeliveryId} starts with the channel {Implementation}.` | Ein Versuch beginnt. `{Implementation}` ist die Implementierung aus `channels` der Pipeline-Definition. |
 | Information | `The delivery reaction {ReactionId} of delivery {DeliveryId} is done: {Message}` | Der Versuch ist gelungen. |
 | Warning | `Attempt {Attempt} of the delivery reaction {ReactionId} of delivery {DeliveryId} failed, the next one starts {Wait} after it started: {Message}` | Der Versuch ist misslungen, ein weiterer folgt. |
 | Warning | `The delivery reaction {ReactionId} of delivery {DeliveryId} no longer belonged to its attempt when the attempt reported: {Message}` | Der Versuch hielt seine Reaktion bei der Rückmeldung nicht mehr, etwa weil die Lieferung inzwischen gelöscht wurde. |
@@ -76,6 +78,8 @@ Im Log schreibt geopilot unter den Kategorien `Geopilot.Api.Reactions.ReactionWo
 | Error | `Running the due delivery reactions failed.` | Der Dienst konnte die fälligen Reaktionen nicht holen, etwa weil die Datenbank nicht erreichbar war. Er versucht es beim nächsten `PollInterval` wieder. |
 
 Ein Alarm auf die Meldungen der Stufe Error dieser beiden Kategorien meldet jede Lieferung, deren Weitergabe endgültig scheitert, und jedes Mal, wenn der Dienst die fälligen Reaktionen nicht holen oder ein Ergebnis nicht speichern kann.
+
+Die Kanäle loggen unter ihrer Implementierung als Kategorie, etwa `Geopilot.Pipeline.Channels.Mail.MailChannel`. Jede ihrer Zeilen beginnt mit dem Versuch, zu dem sie gehört, etwa `[DeliveryId: 23, ReactionId: ablage, Attempt: 2]`. Was ein Kanal loggt, steht auf seiner Seite ([Ablage](pipeline/Kanaele/ablage.md), [Mail](pipeline/Kanaele/mail.md)).
 
 ## Zurücksetzen
 

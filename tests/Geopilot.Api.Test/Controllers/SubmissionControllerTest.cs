@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -305,8 +306,8 @@ public class SubmissionControllerTest
     [TestMethod]
     public async Task RefusesTheAttemptWhileTheInstallationRunsAllTheUploadsItTakes()
     {
-        var uploadStore = new UploadStore();
-        uploadStore.CreateUpload(Guid.NewGuid(), ImmutableList<UploadedFileInfo>.Empty);
+        var uploadStore = new UploadStore(context);
+        await uploadStore.CreateUploadAsync(Guid.NewGuid(), ImmutableList<UploadedFileInfo>.Empty);
         var controller = CreateController(UploadBackend.Direct, uploadStore: uploadStore, maxActiveJobs: 1);
         SetMultipartBody(controller, MandateKey, [("data.xtf", "content")]);
 
@@ -367,7 +368,7 @@ public class SubmissionControllerTest
     [TestMethod]
     public async Task RefusesAFileLargerThanTheInstallationAccepts()
     {
-        var store = new UploadStore();
+        var store = new UploadStore(context);
         var controller = CreateController(UploadBackend.Direct, uploadStore: store, maxFileSizeMB: 0);
         SetupDirectMandate();
         SetMultipartBody(controller, MandateKey, [("data.xtf", "content")]);
@@ -376,7 +377,7 @@ public class SubmissionControllerTest
 
         var refused = Assert.IsInstanceOfType<ObjectResult>(result);
         Assert.AreEqual(StatusCodes.Status413PayloadTooLarge, refused.StatusCode);
-        AssertLeftNeitherSessionNorFiles(store);
+        await AssertLeftNeitherSessionNorFilesAsync(store);
     }
 
     [TestMethod]
@@ -385,7 +386,7 @@ public class SubmissionControllerTest
         mandate.EvaluateComment = FieldEvaluationType.Required;
         context.SaveChanges();
 
-        var store = new UploadStore();
+        var store = new UploadStore(context);
         var controller = CreateController(UploadBackend.Direct, uploadStore: store);
         SetupDirectMandate();
         SetMultipartBody(controller, MandateKey, [("data.xtf", "content")]);
@@ -394,7 +395,7 @@ public class SubmissionControllerTest
 
         var problem = Assert.IsInstanceOfType<ObjectResult>(result).Value as ValidationProblemDetails;
         Assert.IsNotNull(problem, "A violated field rule must be reported per field here too.");
-        AssertLeftNeitherSessionNorFiles(store);
+        await AssertLeftNeitherSessionNorFilesAsync(store);
     }
 
     [TestMethod]
@@ -505,7 +506,7 @@ public class SubmissionControllerTest
     [TestMethod]
     public async Task RefusesABodyThatEndsBeforeItSaidItWould()
     {
-        var store = new UploadStore();
+        var store = new UploadStore(context);
         var controller = CreateController(UploadBackend.Direct, uploadStore: store);
         SetupDirectMandate();
         SetMultipartBody(controller, MandateKey, [("data.xtf", "content")]);
@@ -522,13 +523,13 @@ public class SubmissionControllerTest
         Assert.IsInstanceOfType<BadRequestObjectResult>(
             result,
             "What the caller sent wrong must not be reported as a server error; a server error is for what the installation can fix.");
-        AssertLeftNeitherSessionNorFiles(store);
+        await AssertLeftNeitherSessionNorFilesAsync(store);
     }
 
     [TestMethod]
     public async Task ReleasesTheUploadWhenTheJobCannotBeStarted()
     {
-        var store = new UploadStore();
+        var store = new UploadStore(context);
         var controller = CreateController(UploadBackend.Direct, uploadStore: store);
         SetupDirectMandate();
         processingServiceMock
@@ -538,13 +539,13 @@ public class SubmissionControllerTest
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => controller.CreateWithFiles(CancellationToken.None));
 
-        AssertLeftNeitherSessionNorFiles(store);
+        await AssertLeftNeitherSessionNorFilesAsync(store);
     }
 
     [TestMethod]
     public async Task KeepsTheFilesOfATransferTheSweepRunsInto()
     {
-        var store = new UploadStore();
+        var store = new UploadStore(context);
         var controller = CreateController(UploadBackend.Direct, withUrlHelper: true, uploadStore: store);
         SetupDirectMandate();
         processingServiceMock
@@ -557,7 +558,10 @@ public class SubmissionControllerTest
         var second = new string('x', 3 * MultipartReaderBufferSize);
         SetMultipartBody(controller, MandateKey, [("first.xtf", "first"), ("second.xtf", second)]);
         var request = controller.ControllerContext.HttpContext.Request;
-        using var cleanup = CreateCleanupService(store);
+
+        // The sweep reads the sessions through the store of the controller, whose context holds the uncommitted rows of the test.
+        using var services = new ServiceCollection().AddSingleton<IUploadStore>(store).BuildServiceProvider();
+        using var cleanup = CreateCleanupService(services.GetRequiredService<IServiceScopeFactory>());
         var body = new SweepingBody(((MemoryStream)request.Body).ToArray(), sweepAt: MultipartReaderBufferSize, cleanup.RunCleanupAsync);
         request.Body = body;
 
@@ -794,19 +798,23 @@ public class SubmissionControllerTest
             : Mock.Of<IUploadStorage>();
 
     /// <summary>
-    /// The real sweep over the store of the controller and the directory it writes to, which is the same storage.
+    /// The real sweep over the directory the controller writes to.
     /// </summary>
-    private UploadCleanupService CreateCleanupService(IUploadStore store)
+    private UploadCleanupService CreateCleanupService(IServiceScopeFactory scopeFactory)
         => new(
             CreateUploadStorage(UploadBackend.Direct),
-            store,
+            scopeFactory,
             Mock.Of<ILogger<UploadCleanupService>>(),
             Options.Create(new UploadOptions { CleanupAgeHours = 24, MaxFileSizeMB = 2048, UploadUrlExpiryMinutes = 60 }),
             Options.Create(new ProcessingOptions { JobTimeout = TimeSpan.FromMinutes(30) }));
 
-    private void AssertLeftNeitherSessionNorFiles(UploadStore store)
+    private async Task AssertLeftNeitherSessionNorFilesAsync(UploadStore store)
     {
-        Assert.AreEqual(0, store.GetActiveUploadCount(), "The session of an attempt that never started would count against MaxActiveJobs until the sweep expires it.");
+        // By id, not by count: the sessions are shared with every other test in the database.
+        var releasedUploadId = (Guid)orchestrationMock.Invocations.Single(i => i.Method.Name == nameof(IUploadOrchestrationService.ReleaseUploadAsync)).Arguments[0];
+        Assert.IsNull(
+            await store.GetUploadAsync(releasedUploadId),
+            "The session of an attempt that never started would count against MaxActiveJobs until the sweep expires it.");
         Assert.IsEmpty(Directory.GetFiles(uploadRoot, "*", SearchOption.AllDirectories), "The files of a refused or failed attempt belong to nobody.");
     }
 
@@ -834,7 +842,7 @@ public class SubmissionControllerTest
         int maxGlobalActiveSizeMB = 10240)
     {
         var storage = CreateUploadStorage(backend);
-        var store = uploadStore ?? new UploadStore();
+        var store = uploadStore ?? new UploadStore(context);
 
         // Stands in for the real release: deletes the files and forgets the session, so a test can tell that a
         // refused attempt left neither behind.
@@ -844,7 +852,7 @@ public class SubmissionControllerTest
             .Returns<Guid>(async id =>
             {
                 await storage.DeletePrefixAsync($"uploads/{id}/");
-                store.RemoveUpload(id);
+                await store.RemoveUploadAsync(id);
             });
 
         var controller = new SubmissionController(

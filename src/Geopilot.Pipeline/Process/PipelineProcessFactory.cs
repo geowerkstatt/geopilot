@@ -535,7 +535,7 @@ public class PipelineProcessFactory : IPipelineProcessFactory, IDisposable
         /// <summary>
         /// Mirror of how <see cref="Build"/> binds a parameter (<see cref="ResolveConfiguredFiles"/>, then
         /// <see cref="GenerateParameter"/>) without the side-effectful materialization step (no
-        /// <see cref="PipelineLogger"/> / <see cref="PipelineFileManager"/> allocation, no value conversion kept).
+        /// <see cref="PrefixedLogger"/> / <see cref="PipelineFileManager"/> allocation, no value conversion kept).
         /// Throws with the same message <see cref="GenerateParameter"/> would for an unsatisfiable non-nullable
         /// parameter.
         /// </summary>
@@ -587,7 +587,7 @@ public class PipelineProcessFactory : IPipelineProcessFactory, IDisposable
         {
             if (parameterInfo.ParameterType == typeof(ILogger))
             {
-                return PipelineLogger
+                return PrefixedLogger
                     .Builder()
                     .Logger(loggerFactory.CreateLogger(processType))
                     .PipelineId(pipelineId ?? string.Empty)
