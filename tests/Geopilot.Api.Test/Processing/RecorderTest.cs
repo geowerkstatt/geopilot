@@ -381,6 +381,25 @@ public class RecorderTest
     }
 
     [TestMethod]
+    public async Task RecordRunFinishedKeepsTheTerminalStateOfAStepThatReportedANulCharacter()
+    {
+        currentHttpContext = null;
+        var step = StepMock("validation");
+        var job = NewJob(out var upload, step.Object);
+        await recorder.RecordJobStartedAsync(job, mandate, supplier, upload);
+
+        // PostgreSQL refuses NUL in text and jsonb, so it would fail the whole terminal write.
+        step.SetupProperty(s => s.State, StepState.Success);
+        step.SetupGet(s => s.StatusMessage).Returns(TestHelpers.Localized("2 Fehler\0 in Zeile 3"));
+
+        Assert.IsTrue(await recorder.RecordRunFinishedAsync(job.Id, [step.Object], ProcessingState.Success, null));
+
+        var run = await context.RecordingsWithIncludes.SingleAsync(r => r.JobId == job.Id);
+        Assert.AreEqual(ProcessingState.Success, run.TerminalState);
+        Assert.AreEqual(TestHelpers.Localized("2 Fehler in Zeile 3"), run.Steps.Single().StatusMessage);
+    }
+
+    [TestMethod]
     public async Task RecordJobStartedWritesPipelineNameAndHeartbeat()
     {
         currentHttpContext = null;

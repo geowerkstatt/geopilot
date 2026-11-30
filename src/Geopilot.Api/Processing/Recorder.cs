@@ -6,6 +6,7 @@ using Geopilot.Pipeline.Channels;
 using Geopilot.PipelineCore.Pipeline;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text.Json;
 
@@ -135,7 +136,7 @@ public class Recorder : IRecorder
         run.ScanState = !scanResult.Scanned
             ? ScanState.NotScanned
             : scanResult.IsClean ? ScanState.Clean : ScanState.ThreatDetected;
-        run.ScanDetails = scanResult.ThreatDetails;
+        run.ScanDetails = WithoutNul(scanResult.ThreatDetails);
         if (queued)
             run.QueuedAt = DateTime.UtcNow;
 
@@ -164,7 +165,7 @@ public class Recorder : IRecorder
 
             run.TerminalState = ProcessingState.Failed;
             run.TerminalAt = DateTime.UtcNow;
-            run.FailureReason = failureReason;
+            run.FailureReason = WithoutNul(failureReason);
             await context.SaveChangesAsync();
         });
 
@@ -296,7 +297,7 @@ public class Recorder : IRecorder
 
                 run.TerminalState = terminalState;
                 run.TerminalAt = DateTime.UtcNow;
-                run.FailureReason = failureReason;
+                run.FailureReason = WithoutNul(failureReason);
                 await context.SaveChangesAsync(cancellationToken);
                 recorded = true;
             },
@@ -319,7 +320,7 @@ public class Recorder : IRecorder
                     .Where(r => r.JobId == jobId
                         && r.PermissionToDeliver == PermissionToDeliver.Permitted
                         && (r.TerminalState == null || r.TerminalState == ProcessingState.Success || r.TerminalState == ProcessingState.Warning))
-                    .ExecuteUpdateAsync(setters => setters.SetProperty(r => r.DeliveryFailure, reason), cancellationToken);
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(r => r.DeliveryFailure, WithoutNul(reason)), cancellationToken);
 
                 if (updated == 0)
                     logger.LogDebug("No recording of a run that allowed a delivery exists for job <{JobId}>; skipping the delivery failure.", jobId);
@@ -592,6 +593,14 @@ public class Recorder : IRecorder
         assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
         ?? assembly.GetName().Version?.ToString();
 
+    // PostgreSQL refuses NUL in text and jsonb (22021, 22P05), so one in what a run reports would fail a whole write.
+    // shortcut: start request data and reaction events stay unstripped; a NUL in clientReference fails the start.
+    [return: NotNullIfNotNull(nameof(text))]
+    private static string? WithoutNul(string? text) => text?.Replace("\0", string.Empty, StringComparison.Ordinal);
+
+    [return: NotNullIfNotNull(nameof(text))]
+    private static LocalizedText? WithoutNul(LocalizedText? text) => text?.Map(value => WithoutNul(value));
+
     /// <summary>
     /// Builds the row of one input. The runtime leaves an uploaded file to the manifest, so geopilot does not fetch it
     /// just to measure it: its size comes from there, and its hash too when the step took it from the upload itself. A
@@ -609,8 +618,8 @@ public class Recorder : IRecorder
             Origin = input.Origin,
             Reference = input.Reference,
             Kind = input.Kind,
-            Value = input.Value,
-            FileName = input.FileName,
+            Value = WithoutNul(input.Value),
+            FileName = WithoutNul(input.FileName),
             Size = uploadedFile?.DeclaredSize ?? input.Size,
             Sha256 = input.Origin == InputOrigin.Upload ? uploadedFile?.Sha256 : input.Sha256,
             FromUpload = input.FromUpload,
@@ -622,9 +631,9 @@ public class Recorder : IRecorder
         row.State = step.State;
         row.StartedAt = step.StartedAt;
         row.FinishedAt = step.FinishedAt;
-        row.ErrorMessage = step.ErrorMessage;
-        row.StatusMessage = step.StatusMessage;
-        row.ConditionMessage = step.ConditionMessage;
+        row.ErrorMessage = WithoutNul(step.ErrorMessage);
+        row.StatusMessage = WithoutNul(step.StatusMessage);
+        row.ConditionMessage = WithoutNul(step.ConditionMessage);
 
         // Evaluations are appended once per run of the step, so an existing set is simply complete.
         if (row.Conditions.Count == 0)
@@ -636,7 +645,9 @@ public class Recorder : IRecorder
                 Kind = evaluation.Kind,
                 Expression = evaluation.Expression,
                 Matched = evaluation.Matched,
-                EvaluatedValues = evaluation.Parameters.Count > 0 ? JsonSerializer.Serialize(evaluation.Parameters) : null,
+                EvaluatedValues = evaluation.Parameters.Count > 0
+                    ? JsonSerializer.Serialize(evaluation.Parameters.ToDictionary(parameter => parameter.Key, parameter => WithoutNul(parameter.Value)))
+                    : null,
             }));
         }
 
@@ -655,7 +666,7 @@ public class Recorder : IRecorder
             row.Artifacts.Add(new RecordingArtifact
             {
                 Kind = kind,
-                OriginalFileName = artifact.OriginalFileName,
+                OriginalFileName = WithoutNul(artifact.OriginalFileName),
                 PersistedFileName = artifact.PersistedFileName,
                 FromUpload = artifact.FromUpload,
             });
