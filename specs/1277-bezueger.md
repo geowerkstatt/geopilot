@@ -27,11 +27,11 @@ Ist der Aufrufer ein registrierter Maschinen-Client, fragt der Download die Admi
 
 | Eigenschaft | Bedeutung | Herkunft |
 | --- | --- | --- |
-| `Size` | Grösse in Bytes | Asset-Store, erst beim Zugriff |
+| `GetSizeAsync(CancellationToken)` | Grösse in Bytes | Asset-Store, bei jedem Aufruf |
 | `Sha256` | SHA-256 des Inhalts, hexadezimal in Kleinbuchstaben | `Asset.FileHash` |
 | `DownloadPath` | Pfad zum Download relativ zur Adresse von geopilot, etwa `api/v1/delivery/assets/42` | `StacConverter.AssetPath`, dieselbe Stelle wie die Asset-Links im STAC-Katalog |
 
-`ReactionWorker` gibt dafür zu jeder Datei die Id und den Hash des Assets mit. Die Grösse fragt er beim Store ab, nicht über einen Pfad auf der Disk: `IAssetFileStore` bekommt dafür eine Methode, damit die Grösse nicht davon abhängt, wo die Lieferdateien liegen. Erst beim Zugriff, damit ein Kanal, der sie nicht braucht, die Datei nicht anfasst. Ablage und Mail nutzen die neuen Werte nicht.
+`ReactionWorker` gibt dafür zu jeder Datei die Id und den Hash des Assets mit. Was geopilot über eine Datei gespeichert hat, ist eine Eigenschaft. Was im Store liegt, gibt `IDeliveryFile` asynchron heraus, die Grösse also wie den Inhalt (`OpenReadAsync`): Liegen die Lieferdateien nicht auf der Disk, ist sie ein Aufruf über das Netz, den der Kanal abbrechen können muss. `AssetFile` fragt dafür den Store, nicht einen Pfad auf der Disk, und `IAssetFileStore` bekommt eine asynchrone Methode für die Grösse. So fasst nur ein Kanal, der die Grösse braucht, die Datei an. Ablage und Mail nutzen die neuen Werte nicht.
 
 **Formular.** Feld «Bezüger» (EN Consumers, FR Consommateurs, IT Consumatori) im Mandatsformular neben den Organisationen, mit den Maschinen-Clients zur Auswahl, gebaut wie das Feld der Maschinen-Clients einer Organisation. Gespeichert wird es mit dem Mandat. Das Feld und das Laden von `api/v1/machineclient` gibt es nur mit `machineDeliveryEnabled`; ohne Feld trägt der Payload keine Bezüger.
 
@@ -53,6 +53,6 @@ Ist der Aufrufer ein registrierter Maschinen-Client, fragt der Download die Admi
 
 - `DeliveryControllerTest`: Ein Bezüger lädt nach dem Löschfenster, auch wenn eine Weitergabe offen ist oder auf `Error` steht und der STAC-Katalog des Mandats nur Admins zeigt. 404 bei offenem Löschfenster, für ein Mandat, dessen Bezüger er nicht ist, als deaktivierter Client, für eine gelöschte Lieferung, für eine Person, ohne Token und ohne `MachineDelivery:Enabled`. Ein Download als Bezüger fragt die Admin-Policy nicht.
 - `MandateControllerTest`: `Create` und `Edit` speichern die Bezüger. Ohne `MachineDelivery:Enabled` setzt `Create` keine, und `Edit` behält die gespeicherten.
-- `ReactionWorkerTest`: Der Kanal bekommt zu jeder Datei Grösse, Hash und Pfad, wie sie Store und Asset nennen.
+- `ReactionWorkerTest`: Der Kanal bekommt zu jeder Datei Hash und Pfad, wie sie das Asset nennt, und `GetSizeAsync` gibt die Grösse, die der Store nennt.
 - Cypress `mandates.cy.ts`: Das Formular zeigt die gespeicherten Bezüger und schickt die gewählten im Body des Mandats. Ohne `machineDeliveryEnabled` zeigt es kein Feld, ruft `api/v1/machineclient` nicht auf und schickt keine Bezüger.
 - Smoke-Test: Ein Mandat, dessen STAC-Katalog nur Admins sehen, mit einem Reaktions-Satz, dessen Ablage scheitert, weil ihr Zielordner schon besteht. Ein Maschinen-Client ist Bezüger. Nach dem Löschfenster lädt er mit seinem Token eine Datei, deren SHA-256 dem des Assets entspricht, und das Log zeigt keine Warnung dazu. Ohne Token kommt 404.
