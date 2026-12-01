@@ -31,19 +31,29 @@ public class UploadStore : IUploadStore
         {
             Id = id,
             CreatedAt = DateTime.UtcNow,
-            Files = files.Select(file => new UploadSessionFile
-            {
-                FileName = file.FileName,
-                StorageKey = file.StorageKey,
-                DeclaredSize = file.ExpectedSize,
-                ContentType = file.ContentType,
-            }).ToList(),
+            Files = files.Select(ToSessionFile).ToList(),
         };
 
         context.UploadSessions.Add(session);
         await context.SaveChangesAsync(cancellationToken);
 
         return new UploadInfo(id, files, session.CreatedAt);
+    }
+
+    /// <inheritdoc/>
+    public async Task SetFilesAsync(Guid uploadId, ImmutableList<UploadedFileInfo> files, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+
+        var session = await context.UploadSessions
+            .Include(s => s.Files)
+            .SingleOrDefaultAsync(s => s.Id == uploadId, cancellationToken)
+            ?? throw new ArgumentException($"Upload with id <{uploadId}> not found.", nameof(uploadId));
+
+        // Only file rows are written, so a session removed in the meantime makes the save fail instead of coming back.
+        session.Files.Clear();
+        session.Files.AddRange(files.Select(ToSessionFile));
+        await context.SaveChangesAsync(cancellationToken);
     }
 
     /// <inheritdoc/>
@@ -68,6 +78,15 @@ public class UploadStore : IUploadStore
     /// <inheritdoc/>
     public Task<int> GetActiveUploadCountAsync(CancellationToken cancellationToken = default)
         => context.UploadSessions.CountAsync(cancellationToken);
+
+    private static UploadSessionFile ToSessionFile(UploadedFileInfo file)
+        => new()
+        {
+            FileName = file.FileName,
+            StorageKey = file.StorageKey,
+            DeclaredSize = file.ExpectedSize,
+            ContentType = file.ContentType,
+        };
 
     private static UploadInfo ToUploadInfo(UploadSession session)
         => new(
