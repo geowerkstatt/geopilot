@@ -7,14 +7,14 @@ Das Issue sagt, welches Problem gelöst wird, die Spec, wie. Was im Issue steht,
 ## Ablauf
 
 1. Der Autor bringt das Issue auf den Stand, den das Review braucht (siehe *Issue*), und schreibt die Spec auf einem eigenen Branch. Ob allein mit KI oder zusammen mit einem Teammitglied, überlassen wir seiner Einschätzung; eine aufwändige Spec zu zweit zu schreiben, kann sich lohnen. Auf dem Issue setzt er die Labels, die er für die Umsetzung vorschlägt (siehe *Review der Umsetzung*). Der PR braucht keine Beschreibung: Was das Review braucht, steht im Issue und in der Spec.
-2. Ein Teammitglied reviewt die Spec zusammen mit dem Issue und passt die Labels an, wo es anders entscheidet. Versteht es das Problem aus dem Issue nicht, geht zuerst das Issue an den Autor zurück. Mit dem Merge ist das Ticket Ready.
+2. Ein Teammitglied reviewt die Spec zusammen mit dem Issue, prüft die Liste unter *Code-Review* und passt die Labels an, wo es anders entscheidet. Versteht es das Problem aus dem Issue nicht, geht zuerst das Issue an den Autor zurück. Mit dem Merge ist das Ticket Ready.
 3. Die Umsetzung zweigt von dem Branch ab, in den die Spec gemergt wurde, und geht von Issue, Parent-Issue und Spec aus, auch wenn eine KI umsetzt. Ihr PR verlinkt den Spec-PR und löscht die Spec; braucht ein Ticket mehrere PRs, löscht sie der letzte.
-4. Der Umsetzungs-PR übernimmt die Labels `code review` und `UI review` vom Issue, damit dort sichtbar ist, was zu tun ist. Autor und KI prüfen die Umsetzung gegen die Spec, etwa mit `geow:review-branch`. Der PR sagt, was mit den Befunden geschehen ist. Erst wenn dieses Review abgeschlossen ist, setzt der Autor das Label `author reviewed`. Danach übernimmt ein anderes Teammitglied:
+4. Der Umsetzungs-PR übernimmt die Labels `code review` und `UI review` vom Issue, damit dort sichtbar ist, was zu tun ist. Seine Beschreibung übernimmt den Abschnitt *Code-Review* der Spec, mit den Methoden und Dateien der Umsetzung. Autor und KI prüfen die Umsetzung gegen die Spec, etwa mit `geow:review-branch`. Der PR sagt, was mit den Befunden geschehen ist. Erst wenn dieses Review abgeschlossen ist, setzt der Autor das Label `author reviewed`. Danach übernimmt ein anderes Teammitglied:
    - Ohne weitere Labels approved es, ohne selbst zu reviewen.
-   - Mit `code review` reviewt es den PR wie bisher.
+   - Mit `code review` reviewt es die Stellen, die die Beschreibung unter *Code-Review* nennt.
    - Mit `UI review` probiert es die Änderung zusätzlich kurz im GUI aus.
 
-Weicht die Umsetzung von der Spec ab, sagt der PR das. Trifft dabei ein Kriterium für `code review` zu, bekommt der PR das Label, auch wenn das Issue es nicht hat.
+Weicht die Umsetzung von der Spec ab, sagt der PR das. Trifft dabei ein Kriterium für `code review` zu, nennt der PR die Stelle unter *Code-Review* und bekommt das Label, auch wenn das Issue es nicht hat.
 
 Gelöscht wird die Spec, damit `specs/` nur zeigt, was spezifiziert und noch nicht umgesetzt ist. Eine umgesetzte Spec bliebe sonst als veralteter Stand liegen, den Mensch und KI für aktuell halten. Über ihren PR und die Git-Geschichte bleibt sie auffindbar. Wird ein Ticket ohne Umsetzung geschlossen, wird seine Spec ebenfalls gelöscht.
 
@@ -54,6 +54,8 @@ Die Spec bleibt kurz und enthält nur so viel, wie das Review braucht. Mehr als 
 
 Die Spec verwendet die Begriffe aus [`GLOSSARY.md`](../GLOSSARY.md), und die KI prüft sie beim Schreiben dagegen, etwa mit dem Skill `domain-modeling` aus [mattpocock/skills](https://github.com/mattpocock/skills). Führt die Spec einen Begriff ein oder ändert sie einen, erklärt sie ihn unter *Begriffe*, und der Umsetzungs-PR übernimmt ihn ins Glossar.
 
+Mit `code review` nennt die Spec unter *Code-Review* jede Stelle, auf die ein Kriterium zutrifft, und welches, so genau, wie es vor der Umsetzung geht, etwa eine Klasse, einen Endpunkt oder eine Migration. Ohne eine solche Stelle braucht es kein `code review`.
+
 Das Repo ist öffentlich. Für Specs gelten dieselben Regeln wie für Issues: keine Namen von Kunden oder Personen. Liegt ein Ticket nicht hier, etwa weil es eine Sicherheitslücke beschreibt, liegt seine Spec im selben Repo wie das Ticket.
 
 ```markdown
@@ -66,6 +68,10 @@ Das Repo ist öffentlich. Für Specs gelten dieselben Regeln wie für Issues: ke
 ## Umsetzung
 
 <Entscheide: Ansatz, betroffene Stellen und Konfiguration, Reihenfolge innerhalb des Tickets.>
+
+## Code-Review
+
+<Nur mit `code review`: jede Stelle, auf die ein Kriterium zutrifft, und welches.>
 
 ## Prüfung
 
