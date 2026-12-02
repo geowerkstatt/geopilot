@@ -18,14 +18,14 @@ Weicht das Ergebnis von der eingecheckten Datei ab, schreibt der Test sie neu un
 
 **Im Editor.** Die zwei mitgelieferten Definitionen verweisen in der ersten Zeile mit `# yaml-language-server: $schema=` auf die Datei. Definitionen in anderen Repos verweisen auf `https://raw.githubusercontent.com/geowerkstatt/geopilot/main/docs/pipeline/pipeline-definition.schema.json`. Das Repo ist öffentlich, die URL braucht keine Anmeldung.
 
-**Doku.** `docs/pipeline/Pipelines.md` bekommt einen Abschnitt «Schreibhilfe im Editor»: wie man das Schema in VS Code mit der YAML-Erweiterung von Red Hat einbindet, was Visual Studio davon zeigt, welche Formen der Editor strenger markiert und dass alles Weitere geopilot beim Start prüft.
+**Doku.** `docs/pipeline/Pipelines.md` bekommt einen Abschnitt «Schreibhilfe im Editor»: wie man das Schema in VS Code mit der YAML-Erweiterung von Red Hat einbindet, was Visual Studio davon zeigt, welche Formen der Editor strenger markiert und dass alles Weitere geopilot beim Start prüft. Er erwähnt, dass in der URL statt `main` auch der Tag einer Version stehen kann.
 
 ## Prüfung
 
 - Der Test findet keine Abweichung zur eingecheckten Datei. Ohne Hover-Text für einen Schlüssel schlägt er fehl.
 - Smoke-Test in VS Code mit der YAML-Erweiterung, in einer neuen Definition mit Verweis auf das Schema:
   1. Ctrl+Space schlägt oben und in einem Schritt die passenden Schlüssel vor.
-  2. Hover über `process_id` zeigt den deutschen Text.
+  2. Hover über `process_id` zeigt den englischen Text.
   3. Ctrl+Space nach `implementation:` zeigt die Prozesse von geopilot. Ein erfundener Klassenname bleibt unmarkiert.
   4. Ctrl+Space unter `display_name` zeigt `de`, `fr`, `it` und `en`.
   5. `dispaly_name`, `steps` als Text, ein Schritt ohne `process_id` und die Aktion `download` sind markiert.
