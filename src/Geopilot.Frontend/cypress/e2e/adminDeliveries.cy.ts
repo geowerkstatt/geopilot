@@ -1,6 +1,6 @@
 import type { DeliveryDetailResponse, DeliveryPageResponse, DeliveryResponse } from "@/api/generated";
 import { ReactionState } from "@/api/generated";
-import { getGridRowThatContains, loginAsAdmin } from "./helpers/appHelpers";
+import { getGridColumnWidth, getGridRowThatContains, loginAsAdmin, widenGridColumn } from "./helpers/appHelpers";
 import { holdAnswersUntilClock, tickUntil } from "./helpers/clockHelpers";
 import { handlePrompt } from "./helpers/promptHelpers";
 
@@ -163,5 +163,37 @@ describe("Admin deliveries loading again", () => {
     });
     tickUntil(() => expect(answers.more, "loads after the failed one").to.be.greaterThan(0));
     cy.dataCy("deliveries-grid").find(".MuiDataGrid-row").first().find('[data-field="id"]').should("have.text", "9006");
+  });
+
+  it("keeps a column the admin widened", () => {
+    // The answer follows the test: one delivery, then a new one came.
+    let answer: "one" | "two" = "one";
+    const answers = { one: 0, two: 0 };
+    const startClock = holdAnswersUntilClock({ method: "GET", pathname: "/api/v1/delivery" }, request => {
+      answers[answer]++;
+      request.reply(answer === "one" ? pageOf([delivery(9003)]) : pageOf([delivery(9004), delivery(9003)]));
+    });
+    loginAsAdmin();
+    cy.visit("/admin/deliveries");
+    startClock();
+    getGridRowThatContains("deliveries-grid", "9003").should("exist");
+
+    let declared = 0;
+    let widened = 0;
+    getGridColumnWidth("deliveries-grid", "mandateName").then(width => {
+      declared = width ?? 0;
+    });
+    widenGridColumn("deliveries-grid", "mandateName", 150);
+    getGridColumnWidth("deliveries-grid", "mandateName").should(width => {
+      expect(width, "width after widening").to.be.greaterThan(declared + 100);
+      widened = width ?? 0;
+    });
+
+    cy.then(() => {
+      answer = "two";
+    });
+    tickUntil(() => expect(answers.two, "loads after the first").to.be.greaterThan(0));
+    getGridRowThatContains("deliveries-grid", "9004").should("exist");
+    getGridColumnWidth("deliveries-grid", "mandateName").should(width => expect(width).to.be.closeTo(widened, 1));
   });
 });

@@ -148,6 +148,23 @@ export const getGridRowThatContains = (grid: string, text: string) => {
   return cy.dataCy(grid).find(".MuiDataGrid-row").contains(text).parents(".MuiDataGrid-row");
 };
 
+const gridColumnHeader = (grid: string, field: string) =>
+  cy.dataCy(grid).find(`.MuiDataGrid-columnHeader[data-field="${field}"]`);
+
+/** The width of a column of the grid, measured at its header. */
+export const getGridColumnWidth = (grid: string, field: string) => gridColumnHeader(grid, field).invoke("outerWidth");
+
+/** Drags the right edge of the header of a column by `by` pixels, the way a person widens the column. */
+export const widenGridColumn = (grid: string, field: string, by: number) =>
+  gridColumnHeader(grid, field)
+    .find(".MuiDataGrid-columnSeparator--resizable")
+    .then(separator => {
+      const { left, top } = separator[0].getBoundingClientRect();
+      cy.wrap(separator).trigger("mousedown", { button: 0, clientX: left, clientY: top, force: true });
+      cy.document().trigger("mousemove", { buttons: 1, clientX: left + by, clientY: top });
+      cy.document().trigger("mouseup", { clientX: left + by, clientY: top });
+    });
+
 export const getTableRowThatContains = (table: string, text: string) => {
   return cy.dataCy(table).find("tbody tr").contains(text).parents("tr");
 };

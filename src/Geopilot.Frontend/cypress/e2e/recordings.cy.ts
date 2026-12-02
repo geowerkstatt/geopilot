@@ -1,5 +1,5 @@
 import { RecordingOutcomeKind } from "../../src/api/generated";
-import { loginAsAdmin } from "./helpers/appHelpers";
+import { getGridColumnWidth, loginAsAdmin, widenGridColumn } from "./helpers/appHelpers";
 import { holdAnswersUntilClock, tickUntil } from "./helpers/clockHelpers";
 
 // The list holds one delivery with two attempts, answered from a fixture.
@@ -89,12 +89,16 @@ describe("Recordings on a full page", () => {
 });
 
 describe("Recordings loading again", () => {
-  it("shows the new state of a run and keeps the filters", () => {
-    // The answer follows the test: the run still runs, then it succeeded.
-    let answer: "running" | "succeeded" = "running";
-    const answers = { running: 0, succeeded: 0 };
-    let latestStates: string[] = [];
-    let startClock: () => void = () => undefined;
+  // The answer follows the test: the run still runs, then it succeeded.
+  let answer: "running" | "succeeded";
+  let answers: Record<"running" | "succeeded", number>;
+  let latestStates: string[];
+  let startClock: () => void;
+
+  beforeEach(() => {
+    answer = "running";
+    answers = { running: 0, succeeded: 0 };
+    latestStates = [];
     cy.fixture("recordingGroups.json").then(groups => {
       const succeeded = groups.items[0].latest;
       const running = {
@@ -111,15 +115,59 @@ describe("Recordings loading again", () => {
       });
     });
     loginAsAdmin();
-    cy.visit("/admin/recordings?state=failed");
+  });
+
+  const visitWhileTheRunRuns = (url: string) => {
+    // Each list the filters load renders them anew, which clears what an admin is typing, so the run shows only once
+    // every list arrived. The dev server loads each list twice. Registered after the login, whose page is not counted.
+    cy.intercept({ method: "GET", pathname: /^\/api\/v1\/(user|mandate|machineclient)$/ }).as("filterLists");
+    cy.visit(url);
+    cy.get<{ request: { url: string }; response?: unknown }[]>("@filterLists.all").should(lists => {
+      expect(lists, "lists the filters load").to.have.length.at.least(2);
+      lists.forEach(list => expect(list.response, list.request.url).to.exist);
+    });
     cy.then(() => startClock());
     cy.dataCy("recordings-grid").find('[data-cy="processingState-running"]').should("exist");
+  };
 
+  const loadOnceTheRunSucceeded = () => {
     cy.then(() => {
       answer = "succeeded";
     });
     tickUntil(() => expect(answers.succeeded, "loads after the first").to.be.greaterThan(0));
     cy.dataCy("recordings-grid").find('[data-cy="processingState-success"]').should("exist");
+  };
+
+  it("shows the new state of a run and keeps the filters", () => {
+    visitWhileTheRunRuns("/admin/recordings?state=failed");
+
+    loadOnceTheRunSucceeded();
     cy.then(() => expect(latestStates, "states asked for when loading again").to.deep.equal(["failed"]));
+  });
+
+  it("keeps a column the admin widened", () => {
+    visitWhileTheRunRuns("/admin/recordings");
+    let declared = 0;
+    let widened = 0;
+    getGridColumnWidth("recordings-grid", "mandate").then(width => {
+      declared = width ?? 0;
+    });
+    widenGridColumn("recordings-grid", "mandate", 150);
+    getGridColumnWidth("recordings-grid", "mandate").should(width => {
+      expect(width, "width after widening").to.be.greaterThan(declared + 100);
+      widened = width ?? 0;
+    });
+
+    loadOnceTheRunSucceeded();
+    getGridColumnWidth("recordings-grid", "mandate").should(width => expect(width).to.be.closeTo(widened, 1));
+  });
+
+  it("keeps what the admin types into a filter", () => {
+    visitWhileTheRunRuns("/admin/recordings");
+    cy.dataCy("recordingFilter-state").find("input").type("Fai");
+    cy.dataCy("recordingFilter-state").find("input").should("have.value", "Fai");
+
+    loadOnceTheRunSucceeded();
+    cy.dataCy("recordingFilter-state").find("input").should("have.value", "Fai");
   });
 });
