@@ -1,4 +1,4 @@
-import type { DeliveryDetailResponse, DeliveryReactionResponse } from "@/api/generated";
+import type { DeliveryDetailResponse, DeliveryPageResponse, DeliveryReactionResponse } from "@/api/generated";
 import { FieldEvaluationType, MetadataFieldType, ReactionKind, ReactionState } from "@/api/generated";
 import { getTableRowThatContains, loginAsAdmin } from "./helpers/appHelpers";
 import { handlePrompt } from "./helpers/promptHelpers";
@@ -134,7 +134,10 @@ describe("Admin delivery detail", () => {
       delivery(9001, [transfer(ReactionState.Done)], { stacItem: { collectionId: "coll_1", itemId: "item_9001" } }),
     );
     cy.intercept("DELETE", "/api/v1/delivery/9001", { statusCode: 200 }).as("deleteDelivery");
-    cy.intercept("GET", "/api/v1/delivery", { statusCode: 200, body: [] }).as("deliveries");
+    cy.intercept(
+      { method: "GET", pathname: "/api/v1/delivery" },
+      { statusCode: 200, body: { totalCount: 0, items: [] } satisfies DeliveryPageResponse },
+    ).as("deliveries");
 
     cy.dataCy("delete-button").click();
     handlePrompt(

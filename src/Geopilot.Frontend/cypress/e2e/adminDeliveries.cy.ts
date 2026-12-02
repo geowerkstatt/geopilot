@@ -1,58 +1,58 @@
-import type { DeliveryDetailResponse, DeliveryResponse } from "@/api/generated";
+import type { DeliveryDetailResponse, DeliveryPageResponse, DeliveryResponse } from "@/api/generated";
 import { ReactionState } from "@/api/generated";
 import { getGridRowThatContains, loginAsAdmin } from "./helpers/appHelpers";
 import { handlePrompt } from "./helpers/promptHelpers";
 
+// A page of the list as the server answers it.
+const pageOf = (items: DeliveryResponse[]): DeliveryPageResponse => ({ totalCount: items.length, items });
+
+// The seeded deliveries have no reactions, so lists with reactions are stubbed with deliveries in different states.
+const delivery = (id: number, forwardingState?: ReactionState, notificationState?: ReactionState) =>
+  ({
+    id,
+    date: "2026-10-23T08:00:00Z",
+    mandate: { id: 1, name: { de: "Mandat", en: "Mandate" } },
+    deliveredByName: "Kelvin Spencer",
+    deliveredByClientId: null,
+    forwardingState,
+    notificationState,
+  }) satisfies DeliveryResponse;
+
 describe("Admin deliveries tests", () => {
   it("can delete delivery", () => {
-    cy.intercept({ url: "/api/v1/delivery", method: "GET" }).as("deliveries");
+    cy.intercept({ method: "GET", pathname: "/api/v1/delivery" }).as("deliveries");
     loginAsAdmin();
 
     cy.visit("/admin/deliveries");
-    cy.wait("@deliveries");
+    cy.wait("@deliveries").then(({ response }) => {
+      // The server sorts the list, the newest delivery first, and the grid keeps that order.
+      const [newest, next] = (response?.body as DeliveryPageResponse).items;
+      expect(new Date(newest.date).getTime()).to.be.at.least(new Date(next.date).getTime());
+      cy.dataCy("deliveries-grid")
+        .find(".MuiDataGrid-row")
+        .first()
+        .find('[data-field="id"]')
+        .should("have.text", String(newest.id));
 
-    // Newest delivery first
-    cy.dataCy("deliveries-grid")
-      .find('[role="columnheader"][data-field="date"]')
-      .should("have.attr", "aria-sort", "descending");
-
-    // Unsorted, in the order of the server
-    cy.dataCy("deliveries-grid").contains("Delivery date").click();
-    cy.dataCy("deliveries-grid").find(".MuiDataGrid-row").first().contains("1");
-    cy.dataCy("deliveries-grid").find(".MuiDataGrid-row").first().contains("Kelvin Spencer");
-
-    // Sort by delivery date ascending
-    cy.dataCy("deliveries-grid").contains("Delivery date").click();
-    cy.dataCy("deliveries-grid").find(".MuiDataGrid-row").first().contains("2022");
-
-    // Sort to get newest delivery first
-    cy.dataCy("deliveries-grid").contains("Delivered by").click();
-    cy.dataCy("deliveries-grid").find(".MuiDataGrid-row").first().contains("Kelvin Spencer");
-
-    // Sort by Mandate
-    cy.dataCy("deliveries-grid").contains("Mandate").click();
-    cy.dataCy("deliveries-grid").find(".MuiDataGrid-row").first().contains("Fantastic Fresh Tuna");
-
-    // Sort by Id
-    cy.dataCy("deliveries-grid").contains("ID").click();
-    cy.dataCy("deliveries-grid").find(".MuiDataGrid-row").first().contains("1");
-
-    // A delivery is deleted on its own page
-    cy.intercept({ url: "/api/v1/delivery/1", method: "GET" }).as("delivery");
+      // A delivery is deleted on its own page
+      cy.intercept({ method: "GET", pathname: `/api/v1/delivery/${newest.id}` }).as("delivery");
+    });
     cy.dataCy("deliveries-grid").find(".MuiDataGrid-row").first().find('[data-cy="details"]').click();
     cy.wait("@delivery");
 
     cy.intercept("DELETE", "/api/v1/delivery/*", () => {
       throw new Error("Cancel should not trigger delete");
     });
+    // The newest delivery may have been forwarded already, which the question names first.
+    const question = "want to delete the delivery data? This action cannot be undone.";
     cy.dataCy("delete-button").click();
-    handlePrompt("Do you really want to delete the delivery data? This action cannot be undone.", "cancel");
+    handlePrompt(question, "cancel");
     // make sure no delete request was sent in this time frame
     cy.wait(400);
 
     cy.intercept("DELETE", "/api/v1/delivery/*", { statusCode: 200 }).as("deleteDelivery");
     cy.dataCy("delete-button").click();
-    handlePrompt("Do you really want to delete the delivery data? This action cannot be undone.", "delete");
+    handlePrompt(question, "delete");
     cy.wait("@deleteDelivery");
     cy.wait("@deliveries");
     cy.location("pathname").should("eq", "/admin/deliveries");
@@ -60,17 +60,6 @@ describe("Admin deliveries tests", () => {
 });
 
 describe("Admin deliveries with reactions", () => {
-  // The seeded deliveries have no reactions, so the list is stubbed with deliveries in different states.
-  const delivery = (id: number, forwardingState?: ReactionState, notificationState?: ReactionState) =>
-    ({
-      id,
-      date: "2026-10-23T08:00:00Z",
-      mandate: { id: 1, name: { de: "Mandat", en: "Mandate" } },
-      deliveredByName: "Kelvin Spencer",
-      deliveredByClientId: null,
-      forwardingState,
-      notificationState,
-    }) satisfies DeliveryResponse;
   const deliveries: DeliveryResponse[] = [
     delivery(9001, ReactionState.Done, ReactionState.Done),
     delivery(9002, ReactionState.Done, ReactionState.Error),
@@ -79,7 +68,9 @@ describe("Admin deliveries with reactions", () => {
   ];
 
   beforeEach(() => {
-    cy.intercept("GET", "/api/v1/delivery", { statusCode: 200, body: deliveries }).as("deliveries");
+    cy.intercept({ method: "GET", pathname: "/api/v1/delivery" }, { statusCode: 200, body: pageOf(deliveries) }).as(
+      "deliveries",
+    );
     loginAsAdmin();
     cy.visit("/admin/deliveries");
     cy.wait("@deliveries");

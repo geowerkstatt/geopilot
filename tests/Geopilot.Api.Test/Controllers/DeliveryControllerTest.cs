@@ -26,6 +26,8 @@ namespace Geopilot.Api.Controllers;
 [TestClass]
 public class DeliveryControllerTest
 {
+    private static readonly DateTime ListWindow = new(2100, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
     private Mock<IProcessingService> processingServiceMock;
     private Mock<IMandateService> mandateServiceMock;
     private Mock<IAssetHandler> assetHandlerMock;
@@ -1049,28 +1051,46 @@ public class DeliveryControllerTest
     }
 
     [TestMethod]
-    public async Task GetAsAdminReturnsList()
+    public async Task GetCountsAllDeliveries()
     {
-        var admin = context.Users.First(u => u.IsAdmin);
-        deliveryController.SetupTestUser(admin);
+        var page = await ListAsync(new DeliveryQuery());
 
-        var response = (await deliveryController.Get()) as ObjectResult;
-        var list = response?.Value as List<DeliveryResponse>;
+        Assert.AreEqual(context.Deliveries.Count(), page.TotalCount);
+        Assert.HasCount(Math.Min(page.TotalCount, 25), page.Items, "without a page size the list takes 25 a page.");
+    }
 
-        Assert.IsNotNull(list);
-        Assert.HasCount(context.Deliveries.Count(), list);
+    [TestMethod]
+    public async Task GetReturnsTheNewestDeliveriesFirstOnePageAtATime()
+    {
+        var oldest = AddListedDelivery(minutes: 1);
+        var sameTimeFirst = AddListedDelivery(minutes: 2);
+        var sameTimeSecond = AddListedDelivery(minutes: 2);
+        var newest = AddListedDelivery(minutes: 3);
+
+        var first = await ListAsync(new DeliveryQuery { PageSize = 3 });
+        var second = await ListAsync(new DeliveryQuery { PageSize = 3, Page = 1 });
+
+        Assert.AreEqual(context.Deliveries.Count(), first.TotalCount);
+        Assert.AreEqual(context.Deliveries.Count(), second.TotalCount);
+        CollectionAssert.AreEqual(
+            new[] { newest.Id, sameTimeSecond.Id, sameTimeFirst.Id },
+            first.Ids(),
+            "deliveries made at the same time come with the higher id first.");
+        Assert.AreEqual(oldest.Id, second.Ids()[0]);
     }
 
     [TestMethod]
     public async Task GetListsEachDeliveryWithTheStatesOfItsForwardingAndNotifications()
     {
-        deliveryController.SetupTestUser(context.Users.First(u => u.IsAdmin));
         var supplier = context.Users.First(u => !u.IsAdmin);
         var client = context.MachineClients.Add(new MachineClient { AuthIdentifier = Guid.NewGuid().ToString(), Name = "SILENTHARBOR" }).Entity;
-        var forwarded = new Delivery { JobId = Guid.NewGuid(), Mandate = context.Mandates.First(), DeliveredByUser = supplier };
-        var failed = new Delivery { JobId = Guid.NewGuid(), Mandate = context.Mandates.First(), DeliveredByClient = client };
-        var withoutReactions = new Delivery { JobId = Guid.NewGuid(), Mandate = context.Mandates.First(), DeliveredByUser = supplier };
-        context.Deliveries.AddRange(forwarded, failed, withoutReactions);
+        var forwarded = AddListedDelivery(minutes: 1, d => d.DeliveredByUser = supplier);
+        var failed = AddListedDelivery(minutes: 2, d =>
+        {
+            d.DeliveredByUser = null;
+            d.DeliveredByClient = client;
+        });
+        var withoutReactions = AddListedDelivery(minutes: 3, d => d.DeliveredByUser = supplier);
         context.DeliveryReactions.AddRange(
             NewReaction(forwarded, "ablage", ReactionState.Done),
             NewReaction(forwarded, "meldung", ReactionState.Pending, ReactionKind.Notification),
@@ -1078,9 +1098,8 @@ public class DeliveryControllerTest
             NewReaction(failed, "archiv", ReactionState.Pending));
         context.SaveChanges();
 
-        var list = ((await deliveryController.Get()) as ObjectResult)?.Value as List<DeliveryResponse>;
+        var list = (await ListAsync(new DeliveryQuery { PageSize = 100 })).Items;
 
-        Assert.IsNotNull(list);
         var byId = list.ToDictionary(d => d.Id);
         var forwardedResponse = byId[forwarded.Id];
         Assert.AreEqual(supplier.FullName, forwardedResponse.DeliveredByName);
@@ -1356,6 +1375,22 @@ public class DeliveryControllerTest
         Assert.AreEqual(StatusCodes.Status404NotFound, result?.StatusCode);
     }
 
+    private async Task<DeliveryPageResponse> ListAsync(DeliveryQuery query)
+    {
+        deliveryController.SetupTestUser(context.Users.First(u => u.IsAdmin));
+        return ActionResultAssert.IsOkObjectResult<DeliveryPageResponse>(await deliveryController.Get(query, CancellationToken.None));
+    }
+
+    // The deliveries of the list tests lie in the future, so they come before the seeded ones, newest first.
+    private Delivery AddListedDelivery(int minutes, Action<Delivery>? setup = null)
+    {
+        var delivery = new Delivery { JobId = Guid.NewGuid(), Mandate = context.Mandates.First(), DeliveredByUser = context.Users.First(u => !u.IsAdmin), Date = ListWindow.AddMinutes(minutes) };
+        setup?.Invoke(delivery);
+        context.Deliveries.Add(delivery);
+        context.SaveChanges();
+        return delivery;
+    }
+
     private Delivery AddDeliveryWithReactions(params (string ReactionId, ReactionState State)[] reactions)
     {
         var delivery = new Delivery { JobId = Guid.NewGuid(), Mandate = context.Mandates.First(), DeliveredByUser = context.Users.First(u => !u.IsAdmin) };
@@ -1603,4 +1638,10 @@ public class DeliveryControllerTest
             .Setup(s => s.GetMandateForDeliveryAsync(mandateId, Supplier.ForUser(user.Id)))
             .ReturnsAsync(detachedMandate);
     }
+}
+
+// The ids on a page of the list, in their order.
+file static class DeliveryPageResponseExtensions
+{
+    internal static int[] Ids(this DeliveryPageResponse page) => page.Items.Select(d => d.Id).ToArray();
 }
