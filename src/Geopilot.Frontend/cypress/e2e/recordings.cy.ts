@@ -1,4 +1,6 @@
+import { RecordingOutcomeKind } from "../../src/api/generated";
 import { loginAsAdmin } from "./helpers/appHelpers";
+import { holdAnswersUntilClock, tickUntil } from "./helpers/clockHelpers";
 
 // The list holds one delivery with two attempts, answered from a fixture.
 describe("Recordings", () => {
@@ -83,5 +85,41 @@ describe("Recordings on a full page", () => {
           visibleRows[0].height,
         );
       });
+  });
+});
+
+describe("Recordings loading again", () => {
+  it("shows the new state of a run and keeps the filters", () => {
+    // The answer follows the test: the run still runs, then it succeeded.
+    let answer: "running" | "succeeded" = "running";
+    const answers = { running: 0, succeeded: 0 };
+    let latestStates: string[] = [];
+    let startClock: () => void = () => undefined;
+    cy.fixture("recordingGroups.json").then(groups => {
+      const succeeded = groups.items[0].latest;
+      const running = {
+        ...succeeded,
+        terminalAt: null,
+        terminalState: null,
+        outcome: { ...succeeded.outcome, kind: RecordingOutcomeKind.Running, deliveryId: null },
+      };
+      const pageWith = (latest: typeof succeeded) => ({ totalCount: 1, items: [{ latest, attemptCount: 1 }] });
+      startClock = holdAnswersUntilClock({ method: "GET", pathname: "/api/v1/recording" }, request => {
+        answers[answer]++;
+        latestStates = new URL(request.url).searchParams.getAll("states");
+        request.reply(pageWith(answer === "running" ? running : succeeded));
+      });
+    });
+    loginAsAdmin();
+    cy.visit("/admin/recordings?state=failed");
+    cy.then(() => startClock());
+    cy.dataCy("recordings-grid").find('[data-cy="processingState-running"]').should("exist");
+
+    cy.then(() => {
+      answer = "succeeded";
+    });
+    tickUntil(() => expect(answers.succeeded, "loads after the first").to.be.greaterThan(0));
+    cy.dataCy("recordings-grid").find('[data-cy="processingState-success"]').should("exist");
+    cy.then(() => expect(latestStates, "states asked for when loading again").to.deep.equal(["failed"]));
   });
 });

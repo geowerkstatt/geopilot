@@ -17,6 +17,7 @@ import GeopilotDataGrid from "../../../components/grids/geopilotDataGrid.tsx";
 import { UserOrClientLabel } from "../../../components/userOrClientLabel.tsx";
 import useFetch from "../../../hooks/useFetch.ts";
 import { useLocalized } from "../../../hooks/useLocalized.ts";
+import { useReloadCount } from "../../../hooks/useReloadCount.ts";
 import { ProcessingStateLabel } from "./processingStateLabel.tsx";
 import { RecordingDeliveryLabel } from "./recordingDeliveryLabel.tsx";
 import { RecordingFilters } from "./recordingFilters.tsx";
@@ -52,6 +53,8 @@ export const Recordings: FC = () => {
   const query = toRecordingQuery(filters, page, Math.min(pageSize, maxPageSize));
   // Loading lasts until the answer to the current query is there, so no effect has to switch it on.
   const isLoading = loaded?.query !== query;
+  // The page loads again while it is shown, so runs that end or start show without reloading the page.
+  const reloadCount = useReloadCount(pageSize > 0 && !isLoading, loaded);
 
   useEffect(() => {
     if (pageSize === 0) {
@@ -62,12 +65,13 @@ export const Recordings: FC = () => {
       errorMessageLabel: "recordingsLoadingError",
     })
       .then(page => current && setLoaded({ query, page }))
-      // useFetch has shown why; an empty page ends the loading.
-      .catch(() => current && setLoaded({ query }));
+      // useFetch has shown why. Loading the shown page again keeps it, as a new object so that it loads again later;
+      // otherwise an empty page ends the loading.
+      .catch(() => current && setLoaded(previous => (previous?.query === query ? { ...previous } : { query })));
     return () => {
       current = false;
     };
-  }, [fetchApi, query, pageSize]);
+  }, [fetchApi, query, pageSize, reloadCount]);
 
   const openRecording = (jobId: GridRowId) =>
     navigate(`/admin/recordings/${jobId}`, { state: listQueryState(searchParams.toString()) });

@@ -11,6 +11,7 @@ import {
   StepState,
 } from "../../src/api/generated";
 import { loginAsAdmin } from "./helpers/appHelpers";
+import { holdAnswersUntilClock, tickUntil } from "./helpers/clockHelpers";
 
 const jobId = "6f7cdfa3-c20a-44bc-bc6c-8771bfadcc8a";
 
@@ -27,16 +28,6 @@ const transferAttempt = {
   state: ReactionState.Done,
   message: { en: "Delivered to the target." },
 };
-
-// Moves the clock of the page on by the time between two loads until the check passes. The page sets its timer a
-// moment after an answer arrived, so a single tick could come before it.
-const tickUntil = (check: () => void) =>
-  cy.clock().then(clock =>
-    cy.wrap(null).should(() => {
-      clock.tick(15_000);
-      check();
-    }),
-  );
 
 // The seeded database holds no runs, so the run is answered from a fixture.
 describe("Recording", () => {
@@ -289,16 +280,9 @@ describe("Recording", () => {
     // The answer follows the test: the transfer waits, then loading fails, then the first attempt went through.
     let answer: "waiting" | "failing" | "attempted" = "waiting";
     const answers = { waiting: 0, failing: 0, attempted: 0 };
-    // The first answer waits for the test, so that the page sets its timer on the clock the test moves.
-    let requested = false;
-    let answerFirst: () => void = () => undefined;
-    const firstAnswerDue = new Promise<void>(resolve => {
-      answerFirst = resolve;
-    });
+    let startClock: () => void = () => undefined;
     cy.fixture("recording.json").then(run => {
-      cy.intercept({ method: "GET", pathname: `/api/v1/recording/${jobId}` }, async request => {
-        requested = true;
-        await firstAnswerDue;
+      startClock = holdAnswersUntilClock({ method: "GET", pathname: `/api/v1/recording/${jobId}` }, request => {
         answers[answer]++;
         if (answer === "failing") {
           request.reply({
@@ -324,9 +308,7 @@ describe("Recording", () => {
     });
 
     cy.visit(`/admin/recordings/${jobId}#reactions`);
-    cy.wrap(null).should(() => expect(requested, "run requested").to.equal(true));
-    cy.clock(Date.now(), ["setTimeout", "clearTimeout"]);
-    cy.then(() => answerFirst());
+    cy.then(() => startClock());
     cy.dataCy("reactionEventsNone").should("be.visible");
 
     cy.then(() => {

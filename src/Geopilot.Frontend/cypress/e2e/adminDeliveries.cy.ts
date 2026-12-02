@@ -1,6 +1,7 @@
 import type { DeliveryDetailResponse, DeliveryPageResponse, DeliveryResponse } from "@/api/generated";
 import { ReactionState } from "@/api/generated";
 import { getGridRowThatContains, loginAsAdmin } from "./helpers/appHelpers";
+import { holdAnswersUntilClock, tickUntil } from "./helpers/clockHelpers";
 import { handlePrompt } from "./helpers/promptHelpers";
 
 // A page of the list as the server answers it.
@@ -112,5 +113,55 @@ describe("Admin deliveries with reactions", () => {
     cy.go("back");
     cy.location("pathname").should("eq", "/admin/deliveries");
     cy.dataCy("reactions-table").should("not.exist");
+  });
+});
+
+describe("Admin deliveries loading again", () => {
+  it("shows new deliveries and states, also after a load failed", () => {
+    // The answer follows the test: a forwarding waits, then it is done and a new delivery came, then loading fails,
+    // then one more delivery came.
+    let answer: "waiting" | "forwarded" | "failing" | "more" = "waiting";
+    const answers = { waiting: 0, forwarded: 0, failing: 0, more: 0 };
+    const pages = {
+      waiting: pageOf([delivery(9003, ReactionState.Pending)]),
+      forwarded: pageOf([delivery(9005), delivery(9003, ReactionState.Done)]),
+      more: pageOf([delivery(9006), delivery(9005), delivery(9003, ReactionState.Done)]),
+    };
+    const startClock = holdAnswersUntilClock({ method: "GET", pathname: "/api/v1/delivery" }, request => {
+      answers[answer]++;
+      if (answer === "failing") {
+        request.reply({
+          statusCode: 500,
+          body: { title: "An error occurred while processing your request.", status: 500 },
+        });
+      } else {
+        request.reply(pages[answer]);
+      }
+    });
+    loginAsAdmin();
+    cy.visit("/admin/deliveries");
+    startClock();
+    getGridRowThatContains("deliveries-grid", "9003").find('[data-cy="reactionState-pending"]').should("exist");
+
+    cy.then(() => {
+      answer = "forwarded";
+    });
+    tickUntil(() => expect(answers.forwarded, "loads after the first").to.be.greaterThan(0));
+    getGridRowThatContains("deliveries-grid", "9003").find('[data-cy="reactionState-done"]').should("exist");
+    cy.dataCy("deliveries-grid").find(".MuiDataGrid-row").first().find('[data-field="id"]').should("have.text", "9005");
+
+    cy.then(() => {
+      answer = "failing";
+    });
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(0));
+    // The message and the list come in one render, so once the message shows, the list shows what it kept.
+    cy.contains("An error occurred while loading the deliveries").should("be.visible");
+    getGridRowThatContains("deliveries-grid", "9005").should("exist");
+
+    cy.then(() => {
+      answer = "more";
+    });
+    tickUntil(() => expect(answers.more, "loads after the failed one").to.be.greaterThan(0));
+    cy.dataCy("deliveries-grid").find(".MuiDataGrid-row").first().find('[data-field="id"]').should("have.text", "9006");
   });
 });

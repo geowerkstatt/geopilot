@@ -10,6 +10,7 @@ import { GeopilotBox } from "../../../components/styledComponents.ts";
 import { UserOrClientLabel } from "../../../components/userOrClientLabel.tsx";
 import useFetch from "../../../hooks/useFetch.ts";
 import { useLocalized } from "../../../hooks/useLocalized.ts";
+import { useReloadCount } from "../../../hooks/useReloadCount.ts";
 import { SummaryField } from "../deliveries/summaryField.tsx";
 import { PipelineSnapshot } from "./pipelineSnapshot.tsx";
 import { ProcessingStateLabel } from "./processingStateLabel.tsx";
@@ -70,8 +71,6 @@ const folderTabsSx: SxProps<Theme> = theme => ({
 
 const listPath = "/admin/recordings";
 const panelId = "recordingPanel";
-// How often the page loads the recording again while a reaction of its delivery is pending or running.
-const reactionRefreshInterval = 15_000;
 
 /**
  * One recording: who started its job, the other attempts of its delivery, what became of it, its preparation with the
@@ -90,7 +89,12 @@ export const RecordingDetail: FC = () => {
   // The address may spell the id in capitals or without hyphens; the API answers in one form only.
   const jobId = parseJobId(jobIdParam ?? "");
 
-  const [loadCount, setLoadCount] = useState(0);
+  // shortcut: polls the whole protocol; a call for the states of the reactions alone if the steps make it slow.
+  const shownRun = loaded?.jobId === jobId ? loaded?.run : undefined;
+  const reactionsOpen = [shownRun?.forwardingState, shownRun?.notificationState].some(
+    state => state === ReactionState.Pending || state === ReactionState.Running,
+  );
+  const loadCount = useReloadCount(reactionsOpen, loaded);
 
   useEffect(() => {
     if (!jobId) {
@@ -107,19 +111,6 @@ export const RecordingDetail: FC = () => {
       current = false;
     };
   }, [fetchApi, jobId, loadCount]);
-
-  // shortcut: polls the whole protocol; a call for the states of the reactions alone if the steps make it slow.
-  const shownRun = loaded?.jobId === jobId ? loaded?.run : undefined;
-  const reactionsOpen = [shownRun?.forwardingState, shownRun?.notificationState].some(
-    state => state === ReactionState.Pending || state === ReactionState.Running,
-  );
-  useEffect(() => {
-    if (!reactionsOpen) {
-      return;
-    }
-    const timer = setTimeout(() => setLoadCount(count => count + 1), reactionRefreshInterval);
-    return () => clearTimeout(timer);
-  }, [reactionsOpen, loaded]);
 
   const tab = tabFromHash(location.hash);
   // Switching tabs replaces the entry, so the new entry keeps the query of the list the run was opened from.

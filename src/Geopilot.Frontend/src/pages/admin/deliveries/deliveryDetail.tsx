@@ -12,6 +12,7 @@ import { UserOrClientLabel } from "../../../components/userOrClientLabel.tsx";
 import { useDeleteDelivery } from "../../../hooks/useDeleteDelivery.ts";
 import useFetch from "../../../hooks/useFetch.ts";
 import { useLocalized } from "../../../hooks/useLocalized.ts";
+import { useReloadCount } from "../../../hooks/useReloadCount.ts";
 import { formatMetadataValue } from "./metadataValue.ts";
 import { SummaryField } from "./summaryField.tsx";
 
@@ -41,10 +42,17 @@ export const DeliveryDetail: FC = () => {
     [fetchApi, id],
   );
 
+  // While a reaction waits or runs, the page loads the delivery again to show how far it got.
+  const reactionsOpen = !!delivery?.reactions.some(
+    reaction => reaction.state === ReactionState.Pending || reaction.state === ReactionState.Running,
+  );
+  const reloadCount = useReloadCount(reactionsOpen, loaded);
+
   useEffect(() => {
-    // useFetch has shown why the delivery could not be loaded.
-    loadDelivery().catch(() => undefined);
-  }, [loadDelivery]);
+    // useFetch has shown why the delivery could not be loaded. A delivery already shown stays, as a new object so
+    // that the page loads it again later while reactions are open.
+    loadDelivery().catch(() => setLoaded(previous => previous && { ...previous }));
+  }, [loadDelivery, reloadCount]);
 
   const retryReaction = (reaction: DeliveryReactionResponse) =>
     fetchApi(`/api/v1/delivery/${id}/reactions/${reaction.reactionId}/reset`, {

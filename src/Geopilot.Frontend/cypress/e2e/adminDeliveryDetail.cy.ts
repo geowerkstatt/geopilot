@@ -1,6 +1,7 @@
 import type { DeliveryDetailResponse, DeliveryPageResponse, DeliveryReactionResponse } from "@/api/generated";
 import { FieldEvaluationType, MetadataFieldType, ReactionKind, ReactionState } from "@/api/generated";
 import { getTableRowThatContains, loginAsAdmin } from "./helpers/appHelpers";
+import { holdAnswersUntilClock, tickUntil } from "./helpers/clockHelpers";
 import { handlePrompt } from "./helpers/promptHelpers";
 
 describe("Admin delivery detail", () => {
@@ -127,6 +128,52 @@ describe("Admin delivery detail", () => {
 
     cy.wait("@retry");
     cy.wait("@delivery");
+  });
+
+  it("loads the delivery again only while a reaction waits or runs", () => {
+    // The answer follows the test: the transfer failed, then it waits after the retry, then it is done.
+    let answer: "failed" | "waiting" | "done" = "failed";
+    const answers = { failed: 0, waiting: 0, done: 0 };
+    const states = { failed: ReactionState.Error, waiting: ReactionState.Pending, done: ReactionState.Done };
+    const startClock = holdAnswersUntilClock({ method: "GET", pathname: "/api/v1/delivery/9002" }, request => {
+      answers[answer]++;
+      request.reply(delivery(9002, [transfer(states[answer])]));
+    });
+    cy.intercept("POST", "/api/v1/delivery/9002/reactions/ablage/reset", { statusCode: 204 }).as("retry");
+    const transferState = (state: string) =>
+      getTableRowThatContains("reactions-table", "ablage").find(`[data-cy="reactionState-${state}"]`);
+    // Any further load would now show the transfer waiting, so a minute without one shows that none happened.
+    const passAMinuteWithoutLoading = (state: string) => {
+      let loadsBefore = 0;
+      cy.then(() => {
+        answer = "waiting";
+        loadsBefore = answers.waiting;
+      });
+      cy.clock().then(clock => clock.tick(60_000));
+      // The page asks right away if a timer ran out, so a moment of real time lets a request arrive.
+      cy.wait(400);
+      cy.then(() => expect(answers.waiting, "loads while no reaction waits or runs").to.equal(loadsBefore));
+      transferState(state).should("exist");
+    };
+    loginAsAdmin();
+    cy.visit("/admin/deliveries/9002");
+    startClock();
+    transferState("error").should("exist");
+
+    // A failed reaction stays so until an admin resets it.
+    passAMinuteWithoutLoading("error");
+
+    getTableRowThatContains("reactions-table", "ablage").find('[data-cy="retryReaction"]').click();
+    cy.wait("@retry");
+    transferState("pending").should("exist");
+
+    cy.then(() => {
+      answer = "done";
+    });
+    tickUntil(() => expect(answers.done, "loads while the reaction waits").to.be.greaterThan(0));
+    transferState("done").should("exist");
+
+    passAMinuteWithoutLoading("done");
   });
 
   it("names the forwarding before a forwarded delivery is deleted", () => {

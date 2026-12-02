@@ -17,6 +17,7 @@ import { ReactionStateLabel } from "../../../components/grids/reactionStateLabel
 import { UserOrClientLabel } from "../../../components/userOrClientLabel.tsx";
 import useFetch from "../../../hooks/useFetch.ts";
 import { useLocalized } from "../../../hooks/useLocalized.ts";
+import { useReloadCount } from "../../../hooks/useReloadCount.ts";
 
 // The most deliveries the API returns per page, fewer than the grid fits on a very tall screen.
 const maxPageSize = 100;
@@ -38,6 +39,8 @@ export const Deliveries: FC = () => {
   }).toString();
   // Loading lasts until the answer to the current query is there, so an answer to an older query never shows.
   const isLoading = loaded?.query !== query;
+  // The page loads again while it is shown, so new deliveries and how far their reactions got show without reloading.
+  const reloadCount = useReloadCount(pageSize > 0 && !isLoading, loaded);
 
   useEffect(() => {
     if (pageSize === 0) {
@@ -46,12 +49,13 @@ export const Deliveries: FC = () => {
     let current = true;
     fetchApi<DeliveryPageResponse>(`/api/v1/delivery?${query}`, { errorMessageLabel: "deliveriesLoadingError" })
       .then(response => current && setLoaded({ query, page: response }))
-      // useFetch has shown why; an empty page ends the loading.
-      .catch(() => current && setLoaded({ query }));
+      // useFetch has shown why. Loading the shown page again keeps it, as a new object so that it loads again later;
+      // otherwise an empty page ends the loading.
+      .catch(() => current && setLoaded(previous => (previous?.query === query ? { ...previous } : { query })));
     return () => {
       current = false;
     };
-  }, [fetchApi, query, pageSize]);
+  }, [fetchApi, query, pageSize, reloadCount]);
 
   const changePagination = (model: GridPaginationModel) => {
     setPageSize(model.pageSize);
