@@ -56,6 +56,48 @@ describe("Admin delivery detail", () => {
     cy.wait("@delivery");
   };
 
+  const transferState = (state: string) =>
+    getTableRowThatContains("reactions-table", "ablage").find(`[data-cy="reactionState-${state}"]`);
+
+  interface LateAnswer {
+    /** Set by the test: the next load waits for `release`, as if its answer took long to arrive. */
+    armed: boolean;
+    state: "none" | "held" | "answered";
+    release: () => void;
+    /** Called by the intercept for each load; tells whether it held this one. */
+    hold: () => Promise<boolean>;
+  }
+
+  const lateAnswer = (): LateAnswer => {
+    let release: () => void = () => undefined;
+    const released = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const late: LateAnswer = {
+      armed: false,
+      state: "none",
+      release: () => release(),
+      hold: async () => {
+        if (!late.armed) {
+          return false;
+        }
+        late.armed = false;
+        late.state = "held";
+        await released;
+        late.state = "answered";
+        return true;
+      },
+    };
+    return late;
+  };
+
+  // Lets the page take an answer that just arrived.
+  const awaitTheLateAnswer = (late: LateAnswer) => {
+    cy.then(() => late.release());
+    cy.wrap(null).should(() => expect(late.state, "late answer").to.equal("answered"));
+    cy.wait(400);
+  };
+
   it("sums up a forwarded delivery with links to its files and its STAC item", () => {
     visit(
       delivery(9001, [transfer(ReactionState.Done, { finishedAt: "2026-10-23T08:05:00Z" })], {
@@ -140,8 +182,6 @@ describe("Admin delivery detail", () => {
       request.reply(delivery(9002, [transfer(states[answer])]));
     });
     cy.intercept("POST", "/api/v1/delivery/9002/reactions/ablage/reset", { statusCode: 204 }).as("retry");
-    const transferState = (state: string) =>
-      getTableRowThatContains("reactions-table", "ablage").find(`[data-cy="reactionState-${state}"]`);
     // Any further load would now show the transfer waiting, so a minute without one shows that none happened.
     const passAMinuteWithoutLoading = (state: string) => {
       let loadsBefore = 0;
@@ -174,6 +214,102 @@ describe("Admin delivery detail", () => {
     transferState("done").should("exist");
 
     passAMinuteWithoutLoading("done");
+  });
+
+  it("keeps showing the precursor when the delivery opened before answers late", () => {
+    const late = lateAnswer();
+    const startClock = holdAnswersUntilClock({ method: "GET", pathname: "/api/v1/delivery/9002" }, async request => {
+      await late.hold();
+      request.reply(
+        delivery(9002, [transfer(ReactionState.Pending, { attempts: 0 })], {
+          precursorDelivery: { id: 9001, date: "2026-10-20T08:00:00Z" },
+        }),
+      );
+    });
+    cy.intercept("GET", "/api/v1/delivery/9001", delivery(9001, [transfer(ReactionState.Done)])).as("precursor");
+    loginAsAdmin();
+    cy.visit("/admin/deliveries/9002");
+    startClock();
+    transferState("pending").should("exist");
+
+    // The admin opens the precursor while the delivery loads again.
+    cy.then(() => {
+      late.armed = true;
+    });
+    tickUntil(() => expect(late.state, "load on its way").to.equal("held"));
+    cy.dataCy("summary-precursor").find("a").click();
+    cy.wait("@precursor");
+    transferState("done").should("exist");
+
+    awaitTheLateAnswer(late);
+    transferState("done").should("exist");
+  });
+
+  it("keeps showing the precursor when the load after a retry answers late", () => {
+    const late = lateAnswer();
+    cy.intercept("GET", "/api/v1/delivery/9002", async request => {
+      await late.hold();
+      request.reply(
+        delivery(9002, [transfer(ReactionState.Error, { attempts: 7 })], {
+          precursorDelivery: { id: 9001, date: "2026-10-20T08:00:00Z" },
+        }),
+      );
+    });
+    cy.intercept("POST", "/api/v1/delivery/9002/reactions/ablage/reset", { statusCode: 204 }).as("retry");
+    cy.intercept("GET", "/api/v1/delivery/9001", delivery(9001, [transfer(ReactionState.Done)])).as("precursor");
+    loginAsAdmin();
+    cy.visit("/admin/deliveries/9002");
+    transferState("error").should("exist");
+
+    // The admin opens the precursor while the delivery loads after the retry.
+    cy.then(() => {
+      late.armed = true;
+    });
+    getTableRowThatContains("reactions-table", "ablage").find('[data-cy="retryReaction"]').click();
+    cy.wait("@retry");
+    cy.wrap(null).should(() => expect(late.state, "load on its way").to.equal("held"));
+    cy.dataCy("summary-precursor").find("a").click();
+    cy.wait("@precursor");
+    transferState("done").should("exist");
+
+    awaitTheLateAnswer(late);
+    transferState("done").should("exist");
+  });
+
+  it("stops loading a delivery that was deleted meanwhile", () => {
+    // The transfer waits for the delete window to close, and within the window the delivery is deleted.
+    let deleted = false;
+    let loads = 0;
+    const startClock = holdAnswersUntilClock({ method: "GET", pathname: "/api/v1/delivery/9003" }, request => {
+      loads++;
+      request.reply(
+        deleted
+          ? { statusCode: 404, body: "No delivery with id <9003> found." }
+          : delivery(9003, [transfer(ReactionState.Pending, { attempts: 0 })]),
+      );
+    });
+    loginAsAdmin();
+    cy.visit("/admin/deliveries/9003");
+    startClock();
+    transferState("pending").should("exist");
+
+    let loadsBefore = 0;
+    cy.then(() => {
+      deleted = true;
+      loadsBefore = loads;
+    });
+    tickUntil(() => expect(loads, "loads after the deletion").to.be.greaterThan(loadsBefore));
+    cy.contains("An error occurred while loading the delivery").should("be.visible");
+
+    let loadsAfterDeletion = 0;
+    cy.then(() => {
+      loadsAfterDeletion = loads;
+    });
+    // A moment of real time lets the page set its next timer, if it sets one, before the clock moves.
+    cy.wait(400);
+    cy.clock().then(clock => clock.tick(60_000));
+    cy.wait(400);
+    cy.then(() => expect(loads, "loads of the deleted delivery").to.equal(loadsAfterDeletion));
   });
 
   it("names the forwarding before a forwarded delivery is deleted", () => {

@@ -7,7 +7,7 @@ import type { CyHttpMessages, RouteMatcher } from "cypress/types/net-stubbing";
  */
 export const holdAnswersUntilClock = (
   route: RouteMatcher,
-  reply: (request: CyHttpMessages.IncomingHttpRequest) => void,
+  reply: (request: CyHttpMessages.IncomingHttpRequest) => void | Promise<void>,
 ) => {
   let requested = false;
   let release: () => void = () => undefined;
@@ -17,7 +17,7 @@ export const holdAnswersUntilClock = (
   cy.intercept(route, async request => {
     requested = true;
     await released;
-    reply(request);
+    await reply(request);
   });
 
   return () => {
