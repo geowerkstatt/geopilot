@@ -133,6 +133,7 @@
 - An upload or a machine delivery is refused with `400` when geopilot would have to change a file name to store the file: names with control or invisible formatting characters, with `\ / : * ? " < > |`, with `..`, with spaces at the start or end or with a dot at the end. Such names used to be accepted and stored under a shortened name. File names are now cleaned the same way on every operating system, and a `$` in a file name is kept.
 - A delivered file has one name: the STAC catalog, the asset download and the list of files before delivering show the name the file is stored under. A second file with the same name therefore appears with a counter, for example `data_2.xtf`, and a file a step produced, for example from a ZIP archive, appears under its cleaned name. Deliveries created before keep the names they were shown with.
 - After _Start processing_, the delivery view stays on the mandate step with a loading button until the job has been accepted, and only then opens the processing step with all its steps. If the start fails, the error shows on the mandate step, where processing can be started again.
+- A condition without `expression`, or with an empty one, prevents the application from starting, with the error `ConditionConfig (Expression): Condition Expression is required.`. geopilot used to accept such a condition at start. Pipeline definitions have to add the missing expression before the update.
 
 ### Removed
 
