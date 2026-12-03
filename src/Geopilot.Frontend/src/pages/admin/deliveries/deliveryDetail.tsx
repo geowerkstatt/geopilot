@@ -104,13 +104,18 @@ export const DeliveryDetail: FC = () => {
     .filter(reaction => reaction.kind === ReactionKind.Transfer && reaction.state === ReactionState.Done)
     .map(reaction => localized(reaction.displayName ?? undefined, reaction.reactionId));
 
-  // Without machine delivery the pages of the machine clients are not routed.
+  // Without machine delivery the pages of the machine clients are not routed, so the name of a client says that
+  // in place of a link.
   const supplierPath =
     delivery.deliveredByUserId != null
       ? `/admin/users/${delivery.deliveredByUserId}`
       : delivery.deliveredByClientId != null && machineDeliveryEnabled
         ? `/admin/machine-clients/${delivery.deliveredByClientId}`
         : undefined;
+  const supplierName =
+    delivery.deliveredByClientId != null && !machineDeliveryEnabled
+      ? t("machineClientWithoutMachineDelivery", { name: delivery.deliveredByName })
+      : delivery.deliveredByName;
 
   return (
     <Stack>
@@ -125,7 +130,7 @@ export const DeliveryDetail: FC = () => {
             <UserOrClientLabel
               userOrClient={{
                 machineClientId: delivery.deliveredByClientId,
-                name: delivery.deliveredByName,
+                name: supplierName,
               }}
               path={supplierPath}
             />

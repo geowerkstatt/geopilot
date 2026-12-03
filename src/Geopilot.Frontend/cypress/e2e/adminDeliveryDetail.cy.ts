@@ -1,5 +1,6 @@
 import type { DeliveryDetailResponse, DeliveryPageResponse, DeliveryReactionResponse } from "@/api/generated";
 import { FieldEvaluationType, MetadataFieldType, ReactionKind, ReactionState } from "@/api/generated";
+import { stubCapabilities } from "./helpers/adminHelpers";
 import { closeAlert, getTableRowThatContains, loginAsAdmin } from "./helpers/appHelpers";
 import { holdAnswersUntilClock, tickUntil } from "./helpers/clockHelpers";
 import { handlePrompt } from "./helpers/promptHelpers";
@@ -123,6 +124,18 @@ describe("Admin delivery detail", () => {
     cy.dataCy("reactions-table")
       .find("thead th")
       .each(header => expect(header.text().trim()).not.to.equal(""));
+  });
+
+  it("says why the name of a machine client is no link once machine delivery is turned off", () => {
+    stubCapabilities({ machineDeliveryEnabled: false, hasMachineClients: true });
+    visit(delivery(9005, [], { deliveredByName: "Lieferroboter", deliveredByUserId: null, deliveredByClientId: 3 }));
+
+    cy.dataCy("summary-deliveredBy")
+      .find('[data-cy="userOrClient-machineClient"]')
+      .should("contain", "Lieferroboter (machine delivery turned off)")
+      .find("svg title")
+      .should("have.text", "Machine client");
+    cy.dataCy("summary-deliveredBy").find("a").should("not.exist");
   });
 
   it("links neither the files nor the STAC item before the delivery is forwarded", () => {

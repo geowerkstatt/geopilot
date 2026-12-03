@@ -194,6 +194,7 @@
   "machineClientLoadingError": "An error occurred while loading the machine client: {{error}}",
   "machineClientSaveError": "An error occurred while saving the machine client: {{error}}",
   "machineClientState": "State",
+  "machineClientWithoutMachineDelivery": "{{name}} (machine delivery turned off)",
   "machineClients": "Machine clients",
   "machineClientsLoadingError": "An error occurred while loading the machine clients: {{error}}",
   "management": "Management",

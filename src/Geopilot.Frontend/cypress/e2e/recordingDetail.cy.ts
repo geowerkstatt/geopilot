@@ -10,6 +10,7 @@ import {
   RecordingStepResponse,
   StepState,
 } from "../../src/api/generated";
+import { stubCapabilities } from "./helpers/adminHelpers";
 import { closeAlert, loginAsAdmin } from "./helpers/appHelpers";
 import { holdAnswersUntilClock, tickUntil } from "./helpers/clockHelpers";
 
@@ -83,6 +84,18 @@ describe("Recording", () => {
       .should("contain", "Service account geopilot-api")
       .find("svg title")
       .should("have.text", "Machine client");
+  });
+
+  it("says why the name of a machine client is no link once machine delivery is turned off", () => {
+    stubCapabilities({ machineDeliveryEnabled: false, hasMachineClients: true });
+    cy.visit(`/admin/recordings/${jobId}`);
+
+    cy.dataCy("summary-processedBy")
+      .find('[data-cy="userOrClient-machineClient"]')
+      .should("contain", "Service account geopilot-api (machine delivery turned off)")
+      .find("svg title")
+      .should("have.text", "Machine client");
+    cy.dataCy("summary-processedBy").find("a").should("not.exist");
   });
 
   it("offers the reactions while they wait and shows their events once there are", () => {
