@@ -39,7 +39,8 @@ export const DeliveryDetail: FC = () => {
   // Each retry loads the delivery again.
   const [retryCount, setRetryCount] = useState(0);
 
-  // Back shows the list with the filters and page it was left with; opened from anywhere else, the whole list.
+  // Back shows the list with the filters and page it was left with, also by way of the precursor; opened from anywhere
+  // else, the whole list.
   const listQuery = listQueryOf(location.state);
   const goToList = () => navigate({ pathname: overviewPath, search: listQuery });
 
@@ -143,7 +144,10 @@ export const DeliveryDetail: FC = () => {
           </SummaryField>
           {delivery.precursorDelivery && (
             <SummaryField label="precursor">
-              <Link component={RouterLink} to={`${overviewPath}/${delivery.precursorDelivery.id}`}>
+              <Link
+                component={RouterLink}
+                to={`${overviewPath}/${delivery.precursorDelivery.id}`}
+                state={location.state}>
                 {`${delivery.precursorDelivery.id} (${formatTime(delivery.precursorDelivery.date)})`}
               </Link>
             </SummaryField>

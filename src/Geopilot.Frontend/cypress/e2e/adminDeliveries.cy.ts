@@ -271,6 +271,26 @@ describe("Admin delivery filters", () => {
     cy.location("search").should("equal", filtered);
   });
 
+  it("returns to the filtered list also by way of the precursor", () => {
+    const filtered = "?forwarding=error&id=900";
+    cy.intercept("GET", "/api/v1/delivery/9002", {
+      statusCode: 200,
+      body: { ...detail(9002), precursorDelivery: { id: 9001, date: "2026-10-20T08:00:00Z" } },
+    }).as("delivery");
+    cy.intercept("GET", "/api/v1/delivery/9001", { statusCode: 200, body: detail(9001) }).as("precursor");
+    cy.visit(`/admin/deliveries${filtered}`);
+    cy.wait("@deliveries");
+
+    getGridRowThatContains("deliveries-grid", "9002").find('[data-field="mandateName"]').click();
+    cy.wait("@delivery");
+    cy.dataCy("summary-precursor").contains("a", "9001").click();
+    cy.wait("@precursor");
+    cy.dataCy("backToDeliveries-button").click();
+
+    cy.location("pathname").should("eq", "/admin/deliveries");
+    cy.location("search").should("equal", filtered);
+  });
+
   it("shows the whole list when reached through the menu", () => {
     cy.intercept("GET", "/api/v1/delivery/9001", { statusCode: 200, body: detail(9001) }).as("delivery");
     cy.visit("/admin/deliveries?forwarding=error");
