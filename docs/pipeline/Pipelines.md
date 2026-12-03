@@ -195,6 +195,29 @@ pipelines:
 - `channels`: Optional. Liste von [Kanälen](../../GLOSSARY.md#kanal), welche in den [Reaktionen](../../GLOSSARY.md#reaktion) unter `reaction_sets` verwendet werden können, siehe [Reaktionen nach dem Abschluss](#reaktionen-nach-dem-abschluss).
 - `reaction_sets`: Optional. [Reaktions-Sätze](../../GLOSSARY.md#reaktions-satz), die laufen, sobald eine Lieferung nicht mehr zurückgezogen werden kann, siehe [Reaktionen nach dem Abschluss](#reaktionen-nach-dem-abschluss).
 
+## Schreibhilfe im Editor
+
+Für Pipeline-Definitionen gibt es das JSON-Schema [`pipeline-definition.schema.json`](pipeline-definition.schema.json). In VS Code mit der Erweiterung [YAML von Red Hat](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml) schlägt der Editor damit Schlüssel und Werte vor, zeigt beim Hovern eine Erklärung auf Englisch und markiert Fehler in der Struktur. Bei `implementation` schlägt er die Prozesse und Kanäle von geopilot vor, bei `display_name` und `message` die Sprachen `de`, `fr`, `it` und `en`. Bei den Prozessen bleiben Klassen aus Plugins erlaubt, bei `display_name` und `message` andere Sprachen.
+
+Eine Definition verweist in ihrer ersten Zeile auf das Schema. Die mitgelieferten Definitionen unter `src/Geopilot.Api/PipelineDefinitions` verweisen mit einem relativen Pfad auf die Datei. Definitionen in anderen Repos, etwa denen der Hostings, verweisen auf die URL, die keine Anmeldung braucht:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/geowerkstatt/geopilot/main/docs/pipeline/pipeline-definition.schema.json
+processes:
+```
+
+Das Schema unter `main` folgt dem aktuellen Stand von geopilot. Statt `main` kann in der URL auch der Tag einer Version stehen, wenn eine Umgebung eine ältere Version betreibt und diese das Schema schon enthält. Die Tags haben die Form `v3.2.605`.
+
+Visual Studio schlägt mit dem Verweis ebenfalls Schlüssel vor und markiert Fehler, zeigt aber keine Hover-Texte und keine Klassennamen.
+
+An drei Stellen ist der Editor strenger als geopilot und markiert Formen, die geopilot annimmt:
+
+- Actions in anderer Schreibweise oder als Zahl, etwa `delivery` oder `1`. Der Editor kennt nur `Download`, `Delivery`, `StatusMessage` und `Visualization`.
+- Texte als Zahl oder Wahrheitswert, etwa `id: 123` oder `expression: true`.
+- `message` als einfacher Text statt als Text pro Sprache. geopilot verwirft einen solchen Text ohne Meldung.
+
+Das Schema ist nur eine Schreibhilfe. Es beschreibt jede Stelle für sich und prüft deshalb keine Referenzen wie `process_id` und `channel_id` und keine doppelten IDs. Ausdrücke in Conditions sind für das Schema nur Text, und die Schlüssel unter `input` kennt es nicht. Das alles prüft geopilot beim Start, siehe [Validierungen](#validierungen). Unter `default_config` und den `..._overwrites` lässt das Schema jeden Schlüssel zu, weil sie vom gewählten Prozess oder Kanal abhängen. Wenn das Schema in einem Randfall von geopilot abweicht, gilt geopilot.
+
 ## Validierungen
 
 Zum Programmstart wird validiert, ob die [Pipeline-Definition](../../GLOSSARY.md#pipeline) korrekt ist. Dabei wird geprüft, ob die Definition den Anforderungen entspricht, und ob alle Referenzen korrekt sind. Es werden folgende Validierungen durchgeführt:
@@ -213,6 +236,7 @@ Zum Programmstart wird validiert, ob die [Pipeline-Definition](../../GLOSSARY.md
 - Ein als Literal geschriebener Input-Wert muss sich in den Typ des Zielparameters konvertieren lassen.
 - Eine Datei-Referenz `${file(pfad)}` muss einen relativen Pfad ohne `..`-Segmente verwenden, so dass sie nicht aus dem Ressourcen-Verzeichnis ausbrechen kann.
 - Der Zielparameter einer Datei-Referenz muss ein `IPipelineFile` (oder eine Liste davon) entgegennehmen, und die referenzierte Datei muss im konfigurierten Ressourcen-Verzeichnis vorhanden sein.
+- Jede Condition muss eine nicht leere `expression` haben.
 - Innerhalb der `output_actions` eines Schrittes darf dieselbe `property` nicht mehrfach vorkommen.
 - Ein Schritt darf höchstens eine Property mit der Action `StatusMessage` taggen.
 - Eine in den `output_actions` referenzierte Property muss auf dem Ergebnistyp existieren und lesbar sein, und ihr deklarierter Typ muss zur Action passen: `Download` und `Delivery` verlangen ein `IPipelineFile` oder eine Sammlung davon, `StatusMessage` einen `LocalizedText` oder ein `Dictionary<string, string>`, `Visualization` ein `IVisualization`.

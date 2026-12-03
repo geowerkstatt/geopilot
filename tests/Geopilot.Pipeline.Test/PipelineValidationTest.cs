@@ -66,6 +66,7 @@ public class PipelineValidationTest
     [DataRow("overwriteUndefinedBaseConfig", new string[] { "PipelineProcessConfig: Step 'validation' in pipeline 'ili_validation' is trying to overwrite process config parameter 'validationProfile' which is not defined in the default config." }, DisplayName = "overwrite a undefined base config parameter")]
     [DataRow("duplicateStatusMessageOutput", new string[] { "StepConfig: Step 'validation' has multiple outputs with StatusMessage action. Only one StatusMessage output is allowed per step." }, DisplayName = "Step has multiple StatusMessage outputs")]
     [DataRow("duplicateConditionId", new string[] { "StepConfig: Step 'validation' has duplicate condition ids: not-unique. A condition id must be unique within its step." }, DisplayName = "Step has duplicate condition ids")]
+    [DataRow("noConditionExpression", new string[] { "ConditionConfig (Expression): Condition Expression is required." }, DisplayName = "Condition has no expression")]
 
     public void PipelineValidation(string pipelineFile, string[] expectedErrorMessages)
     {

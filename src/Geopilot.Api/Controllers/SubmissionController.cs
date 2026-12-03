@@ -237,6 +237,11 @@ public class SubmissionController : ControllerBase
 
         try
         {
+            // The session comes before the body, so the sweep finds an owner for every file from the moment it
+            // lands, and the release in the finally covers it on every failure. Its file list stays empty until
+            // the last file is stored, so the direct upload endpoint takes nothing for it meanwhile.
+            await uploadStore.CreateUploadAsync(uploadId, ImmutableList<UploadedFileInfo>.Empty, cancellationToken);
+
             var reader = new MultipartReader(boundary, Request.Body)
             {
                 // Bound what a single part may write before it is refused: without this a file over the limit
@@ -292,7 +297,7 @@ public class SubmissionController : ControllerBase
             }
 
             var (mandate, deliveryFields) = target.Value;
-            await uploadStore.CreateUploadAsync(uploadId, storedFiles.ToImmutableList(), cancellationToken);
+            await uploadStore.SetFilesAsync(uploadId, storedFiles.ToImmutableList(), cancellationToken);
 
             var job = await processingService.StartJobAsync(uploadId, mandate.Id, supplier, deliveryFields);
             accepted = true;

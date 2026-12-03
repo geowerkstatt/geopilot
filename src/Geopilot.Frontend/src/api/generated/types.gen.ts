@@ -305,6 +305,20 @@ export type DeliveryDetailResponse = {
 };
 
 /**
+ * One page of deliveries, newest first.
+ */
+export type DeliveryPageResponse = {
+  /**
+   * How many deliveries match the filters, across all pages.
+   */
+  totalCount: number;
+  /**
+   * The deliveries on this page.
+   */
+  items: Array<DeliveryResponse>;
+};
+
+/**
  * How far a reaction to a delivery got.
  */
 export type DeliveryReactionResponse = {
@@ -1869,15 +1883,33 @@ export type GetApiV1CapabilitiesResponse = GetApiV1CapabilitiesResponses[keyof G
 export type GetApiV1DeliveryData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * The page to return, from 0 to 1,000,000, which keeps the offset of the page within a whole number.
+     */
+    Page?: number;
+    /**
+     * The number of deliveries per page, from 1 to 100.
+     */
+    PageSize?: number;
+  };
   url: "/api/v1/Delivery";
 };
 
+export type GetApiV1DeliveryErrors = {
+  /**
+   * The page is out of bounds.
+   */
+  400: ValidationProblemDetails;
+};
+
+export type GetApiV1DeliveryError = GetApiV1DeliveryErrors[keyof GetApiV1DeliveryErrors];
+
 export type GetApiV1DeliveryResponses = {
   /**
-   * A list of all deliveries.
+   * One page of deliveries, newest first.
    */
-  200: Array<DeliveryResponse>;
+  200: DeliveryPageResponse;
 };
 
 export type GetApiV1DeliveryResponse = GetApiV1DeliveryResponses[keyof GetApiV1DeliveryResponses];

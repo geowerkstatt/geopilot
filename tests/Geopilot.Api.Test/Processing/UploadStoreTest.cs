@@ -61,6 +61,33 @@ public class UploadStoreTest
     }
 
     [TestMethod]
+    public async Task SetFilesAsyncReplacesTheFilesAndKeepsCreatedAt()
+    {
+        var id = Guid.NewGuid();
+        await store.CreateUploadAsync(id, ImmutableList.Create(new UploadedFileInfo("old.xtf", $"uploads/{id}/old.xtf", 1)));
+        context.ChangeTracker.Clear();
+        var created = await store.GetUploadAsync(id);
+        var files = ImmutableList.Create(
+            new UploadedFileInfo("b.xtf", $"uploads/{id}/b.xtf", 3, "application/interlis+xml"),
+            new UploadedFileInfo("a.xtf", $"uploads/{id}/a.xtf", 1));
+
+        await store.SetFilesAsync(id, files);
+        context.ChangeTracker.Clear();
+
+        var upload = await store.GetUploadAsync(id);
+        Assert.IsNotNull(created);
+        Assert.IsNotNull(upload);
+        CollectionAssert.AreEqual(files, upload.Files, "The new files replace the old one, in the order they were given.");
+        Assert.AreEqual(created.CreatedAt, upload.CreatedAt, "The age of the session decides when it expires, so replacing its files must not reset it.");
+    }
+
+    [TestMethod]
+    public async Task SetFilesAsyncThrowsForAnUnknownUpload()
+    {
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => store.SetFilesAsync(Guid.NewGuid(), ImmutableList<UploadedFileInfo>.Empty));
+    }
+
+    [TestMethod]
     public async Task RemoveUploadAsyncDeletesTheSessionAndItsFiles()
     {
         var id = Guid.NewGuid();

@@ -14,6 +14,15 @@ public interface IUploadStore
     Task<UploadInfo> CreateUploadAsync(Guid id, ImmutableList<UploadedFileInfo> files, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Replaces the files of an existing upload; its creation time stays.
+    /// </summary>
+    /// <param name="uploadId">The id of the upload.</param>
+    /// <param name="files">The files that replace the current ones, in the order they are registered.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <exception cref="ArgumentException">No upload with the specified id exists.</exception>
+    Task SetFilesAsync(Guid uploadId, ImmutableList<UploadedFileInfo> files, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Retrieves an <see cref="UploadInfo"/> by its id, with its files in the order they were registered.
     /// </summary>
     /// <param name="uploadId">The id of the upload.</param>

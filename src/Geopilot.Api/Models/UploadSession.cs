@@ -17,7 +17,7 @@ public class UploadSession
     public DateTime CreatedAt { get; set; }
 
     /// <summary>
-    /// The files registered on initiation, in the order they were registered.
+    /// The files registered for the upload, in the order they were registered.
     /// </summary>
     public List<UploadSessionFile> Files { get; set; } = new();
 }

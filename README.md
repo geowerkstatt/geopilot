@@ -90,6 +90,20 @@ volumes:
 
 > **Wichtig:** Der Pfad in der Umgebungsvariable `Pipeline__Definition` und der Mount-Pfad in `volumes` müssen übereinstimmen. Bei einer Umbenennung oder Verschiebung der YAML-Datei müssen beide Stellen entsprechend angepasst werden.
 
+### Schema der Pipeline-Definition
+
+Das JSON-Schema [`docs/pipeline/pipeline-definition.schema.json`](./docs/pipeline/pipeline-definition.schema.json) hilft im Editor beim Schreiben einer Pipeline-Definition, siehe [Schreibhilfe im Editor](./docs/pipeline/Pipelines.md#schreibhilfe-im-editor). Der Test `PipelineDefinitionSchemaTest` erzeugt es aus den Konfigurationsklassen unter `src/Geopilot.Pipeline/Config` und aus den Prozessen und Kanälen von geopilot. Die Hover-Texte stehen in [`PipelineDefinitionHoverTexts.cs`](./tests/Geopilot.Pipeline.Test/PipelineDefinitionHoverTexts.cs).
+
+Wenn sich eine Konfigurationsklasse ändert oder ein Prozess oder Kanal dazukommt, schlägt der Test fehl, bis das Schema nachgeführt ist:
+
+1. Den Test lokal laufen lassen:
+   ```bash
+   dotnet test tests/Geopilot.Pipeline.Test --filter PipelineDefinitionSchemaTest
+   ```
+2. Wenn ein Hover-Text fehlt, nennt der Test den Schlüssel. Den Text in `PipelineDefinitionHoverTexts.cs` ergänzen und den Test wiederholen.
+3. Wenn das Schema abweicht, schreibt der Test es neu und schlägt einmal fehl. Der nächste Lauf ist grün.
+4. Das neue Schema via Git committen.
+
 ### URLs Entwicklungsumgebung 🔗
 
 | URL                    | Project                                       | Reverse Proxy                                                             |
