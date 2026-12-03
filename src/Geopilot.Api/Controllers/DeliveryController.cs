@@ -210,7 +210,9 @@ public class DeliveryController : ControllerBase
             return ValidationProblem(statusCode: StatusCodes.Status400BadRequest, modelStateDictionary: ModelState);
 
         var user = await context.GetUserByPrincipalAsync(User);
-        logger.LogInformation("User <{UserId}> accessed the list of deliveries", user.AuthIdentifier);
+
+        // Trace, because the admin pages poll this endpoint.
+        logger.LogTrace("User <{UserId}> accessed the list of deliveries", user.AuthIdentifier);
 
         var deliveries = context.Deliveries.AsNoTracking();
         var totalCount = await deliveries.CountAsync(cancellationToken);
@@ -257,7 +259,9 @@ public class DeliveryController : ControllerBase
     public async Task<IActionResult> GetById([FromRoute] int deliveryId)
     {
         var user = await context.GetUserByPrincipalAsync(User);
-        logger.LogInformation("User <{UserId}> accessed delivery <{DeliveryId}>", user.AuthIdentifier, deliveryId);
+
+        // Trace, because the admin pages poll this endpoint.
+        logger.LogTrace("User <{UserId}> accessed delivery <{DeliveryId}>", user.AuthIdentifier, deliveryId);
 
         var delivery = await context.Deliveries
             .AsNoTracking()
