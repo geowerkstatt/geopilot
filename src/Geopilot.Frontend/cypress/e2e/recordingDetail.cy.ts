@@ -98,6 +98,16 @@ describe("Recording", () => {
     cy.dataCy("summary-processedBy").find("a").should("not.exist");
   });
 
+  it("adds no hint to the name of a machine client where the capabilities could not be read", () => {
+    // What the page gets where the capabilities cannot be read.
+    stubCapabilities({ machineDeliveryEnabled: false, hasMachineClients: false });
+    cy.visit(`/admin/recordings/${jobId}`);
+
+    cy.dataCy("summary-processedBy")
+      .should("contain", "Service account geopilot-api")
+      .and("not.contain", "machine delivery turned off");
+  });
+
   it("offers the reactions while they wait and shows their events once there are", () => {
     // The first attempt starts once the test says so; the page loads the run twice when it opens in development.
     let attempted = false;

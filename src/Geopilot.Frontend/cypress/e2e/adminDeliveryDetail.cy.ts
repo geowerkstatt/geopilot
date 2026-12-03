@@ -138,6 +138,16 @@ describe("Admin delivery detail", () => {
     cy.dataCy("summary-deliveredBy").find("a").should("not.exist");
   });
 
+  it("adds no hint to the name of a machine client where the capabilities could not be read", () => {
+    // What the page gets where the capabilities cannot be read.
+    stubCapabilities({ machineDeliveryEnabled: false, hasMachineClients: false });
+    visit(delivery(9005, [], { deliveredByName: "Lieferroboter", deliveredByUserId: null, deliveredByClientId: 3 }));
+
+    cy.dataCy("summary-deliveredBy")
+      .should("contain", "Lieferroboter")
+      .and("not.contain", "machine delivery turned off");
+  });
+
   it("links neither the files nor the STAC item before the delivery is forwarded", () => {
     visit(delivery(9003, [transfer(ReactionState.Pending, { attempts: 0, nextAttemptAt: "2026-10-23T22:00:00Z" })]));
 
