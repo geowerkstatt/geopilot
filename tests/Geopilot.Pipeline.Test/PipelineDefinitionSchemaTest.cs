@@ -41,7 +41,7 @@ public class PipelineDefinitionSchemaTest
         if (schema != expected)
         {
             File.WriteAllText(path, schema);
-            Assert.Fail($"{path} did not match the definition classes and was rewritten. Commit the new file.");
+            Assert.Fail($"{path} did not match the definition classes and was rewritten. Run 'dotnet test tests/Geopilot.Pipeline.Test --filter PipelineDefinitionSchemaTest' locally and commit the new file.");
         }
     }
 
