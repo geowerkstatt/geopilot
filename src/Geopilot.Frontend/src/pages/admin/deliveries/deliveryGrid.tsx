@@ -45,6 +45,12 @@ export const DeliveryGrid: FC<DeliveryGridProps> = ({ filters, idPrefix, page, o
   // The address whose last load failed. Failing again shows no further message, so messages do not pile up while the
   // page keeps loading; after a load that succeeds, or when another page loads, a failure shows again.
   const failedUrl = useRef<string | undefined>(undefined);
+  // The list hands over a new handler whenever its address changes; the columns call the latest one, so that a new
+  // page or filter does not make new columns.
+  const onSelectRef = useRef(onSelect);
+  useEffect(() => {
+    onSelectRef.current = onSelect;
+  }, [onSelect]);
 
   const query = toDeliveryQuery(filters, idPrefix, page, Math.min(pageSize, maxPageSize));
   // Loading lasts until the answer to the current query is there, so an answer to an older query never shows.
@@ -151,14 +157,14 @@ export const DeliveryGrid: FC<DeliveryGridProps> = ({ filters, idPrefix, page, o
               onClick={event => {
                 // Otherwise the click reaches the row as well, which opens the page a second time.
                 event.stopPropagation();
-                onSelect(params.id);
+                onSelectRef.current(params.id);
               }}
             />
           </GridActionsCell>
         ),
       },
     ],
-    [t, localized, onSelect],
+    [t, localized],
   );
 
   return (
