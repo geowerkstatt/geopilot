@@ -1,0 +1,558 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "processes": {
+      "description": "The processes the steps of all pipelines can run. A step references a process by its id.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Unique id of the process. Steps reference it in process_id.",
+            "type": "string",
+            "minLength": 1
+          },
+          "implementation": {
+            "description": "Full class name of the process: one shipped with geopilot or one from a plugin loaded through Pipeline:Plugins.",
+            "type": "string",
+            "minLength": 1,
+            "anyOf": [
+              {
+                "enum": [
+                  "Geopilot.Pipeline.Processes.Gpkg.GpkgMetadataExtractorProcess",
+                  "Geopilot.Pipeline.Processes.Gpkg.Ili2GpkgDataImportProcess",
+                  "Geopilot.Pipeline.Processes.Gpkg.Ili2GpkgExportProcess",
+                  "Geopilot.Pipeline.Processes.Gpkg.Ili2GpkgSchemaImportProcess",
+                  "Geopilot.Pipeline.Processes.Gpkg.Ili2GpkgUpdateProcess",
+                  "Geopilot.Pipeline.Processes.Gpkg.Ili2GpkgValidatorProcess",
+                  "Geopilot.Pipeline.Processes.Matcher.FileMatcher.FileMatcherProcess",
+                  "Geopilot.Pipeline.Processes.Matcher.OldNewMatcher.OldNewMatcherProcess",
+                  "Geopilot.Pipeline.Processes.Matcher.XtfMatcher.XtfMatcherProcess",
+                  "Geopilot.Pipeline.Processes.Unzip.UnzipProcess",
+                  "Geopilot.Pipeline.Processes.XtfDiff.XtfDiffProcess",
+                  "Geopilot.Pipeline.Processes.XtfDiffVisualization.XtfDiffVisualizationProcess",
+                  "Geopilot.Pipeline.Processes.XtfErrorVisualization.XtfErrorVisualizationProcess",
+                  "Geopilot.Pipeline.Processes.XtfMetadata.XtfMetadataExtractorProcess",
+                  "Geopilot.Pipeline.Processes.XtfValidation.XtfValidatorProcess",
+                  "Geopilot.Pipeline.Processes.ZipPackage.ZipPackageProcess"
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "default_config": {
+            "description": "Optional default configuration of the process, keyed by the names of its constructor parameters. A step can overwrite these keys in process_config_overwrites. The documentation of the process lists its parameters.",
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "implementation"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "pipelines": {
+      "description": "The pipelines a mandate can choose. A pipeline runs its steps one after the other.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Unique id of the pipeline. A mandate references the pipeline by this id.",
+            "type": "string",
+            "minLength": 1
+          },
+          "display_name": {
+            "description": "Name of the pipeline in the user interface, one text per language code.",
+            "type": "object",
+            "properties": {
+              "de": {
+                "description": "The text in German.",
+                "type": "string"
+              },
+              "fr": {
+                "description": "The text in French.",
+                "type": "string"
+              },
+              "it": {
+                "description": "The text in Italian.",
+                "type": "string"
+              },
+              "en": {
+                "description": "The text in English.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "steps": {
+            "description": "The steps of the pipeline, run in the order listed.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "description": "Id of the step, unique within the pipeline. Inputs of later steps and conditions of this and later steps reference its outputs by it.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "display_name": {
+                  "description": "Name of the step in the user interface, one text per language code.",
+                  "type": "object",
+                  "properties": {
+                    "de": {
+                      "description": "The text in German.",
+                      "type": "string"
+                    },
+                    "fr": {
+                      "description": "The text in French.",
+                      "type": "string"
+                    },
+                    "it": {
+                      "description": "The text in Italian.",
+                      "type": "string"
+                    },
+                    "en": {
+                      "description": "The text in English.",
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "process_id": {
+                  "description": "Id of the process under processes that this step runs.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "process_config_overwrites": {
+                  "description": "Optional. Overwrites keys of the default_config of the process for this step. Only keys the default_config defines can be overwritten.",
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "input": {
+                  "description": "Optional. Maps the parameters of the run method of the process to their values: a literal, ${upload()}, ${step_output(stepId.PropertyName)} of an earlier step, ${file(path)} from the resources directory, or a list of these.",
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "output_actions": {
+                  "description": "Optional. Assigns actions such as Download or Delivery to result properties of the process. Later steps can use every result property without it being listed here.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "property": {
+                        "description": "Name of the result property of the process (PascalCase) the actions apply to.",
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "actions": {
+                        "description": "The actions for this property.",
+                        "type": "array",
+                        "items": {
+                          "enum": [
+                            "Download",
+                            "Delivery",
+                            "StatusMessage",
+                            "Visualization"
+                          ],
+                          "enumDescriptions": [
+                            "Offers the file or files for download once the step is done. The step fails if the value is null.",
+                            "Adds the file or files to the delivery at the end of the pipeline, if delivery is possible. Nothing is added if the value is null.",
+                            "Shows the value, a localized text, as the status message of the step. At most one property per step.",
+                            "Shows the value as a visualization once the step is done. Only processes shipped with geopilot provide one."
+                          ]
+                        },
+                        "minItems": 1
+                      }
+                    },
+                    "required": [
+                      "property",
+                      "actions"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "minItems": 1
+                },
+                "conditions": {
+                  "description": "Optional. Conditions evaluated before (pre) and after (post) the step runs.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "pre": {
+                      "description": "Conditions evaluated before the step runs. They can skip the step or fail it.",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "skip_conditions": {
+                          "description": "If any of these conditions is true, the step is skipped. A skipped step counts as successful and provides no outputs.",
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "description": "Optional stable id of the condition. The recording keeps it with the result of the condition. Unique within the step.",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "expression": {
+                                "description": "NCalc expression that evaluates to true or false. It references outputs of steps as [stepId.PropertyName].",
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "message": {
+                                "description": "Optional status message of the step if the condition is true, one text per language code.",
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "de": {
+                                    "description": "The text in German.",
+                                    "type": "string"
+                                  },
+                                  "fr": {
+                                    "description": "The text in French.",
+                                    "type": "string"
+                                  },
+                                  "it": {
+                                    "description": "The text in Italian.",
+                                    "type": "string"
+                                  },
+                                  "en": {
+                                    "description": "The text in English.",
+                                    "type": "string"
+                                  }
+                                },
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "expression"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "fail_conditions": {
+                          "description": "If any of these conditions is true, the step fails without running and the pipeline stops. Evaluated before skip_conditions.",
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "$ref": "#/properties/pipelines/items/properties/steps/items/properties/conditions/properties/pre/properties/skip_conditions/items"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "post": {
+                      "description": "Conditions evaluated after the step ran. They decide whether it fails, restricts delivery, warns or succeeds.",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "fail_conditions": {
+                          "description": "If any of these conditions is true, the step fails and the pipeline stops.",
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "$ref": "#/properties/pipelines/items/properties/steps/items/properties/conditions/properties/pre/properties/skip_conditions/items"
+                          }
+                        },
+                        "warn_conditions": {
+                          "description": "If no fail or restrict delivery condition is true and any of these is, the step ends with a warning. The pipeline continues and delivery stays possible.",
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "$ref": "#/properties/pipelines/items/properties/steps/items/properties/conditions/properties/pre/properties/skip_conditions/items"
+                          }
+                        },
+                        "restrict_delivery_conditions": {
+                          "description": "If no fail condition is true and any of these is, the step restricts delivery. The pipeline continues, but its data cannot be delivered.",
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "$ref": "#/properties/pipelines/items/properties/steps/items/properties/conditions/properties/pre/properties/skip_conditions/items"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "id",
+                "display_name",
+                "process_id"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "steps"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "channels": {
+      "description": "Optional. The channels the reactions under reaction_sets can use. A reaction references a channel by its id.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Unique id of the channel. Reactions reference it in channel_id.",
+            "type": "string",
+            "minLength": 1
+          },
+          "implementation": {
+            "description": "Full class name of the channel, one of the channels shipped with geopilot.",
+            "type": "string",
+            "minLength": 1,
+            "anyOf": [
+              {
+                "enum": [
+                  "Geopilot.Pipeline.Channels.FileDrop.FileDropChannel",
+                  "Geopilot.Pipeline.Channels.Mail.MailChannel"
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "default_config": {
+            "description": "Optional default configuration of the channel, keyed by the names of its constructor parameters. A reaction can overwrite these keys in channel_config_overwrites. The documentation of the channel lists its parameters.",
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "implementation"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "reaction_sets": {
+      "description": "Optional. Named sets of reactions that run once a delivery can no longer be withdrawn. A mandate chooses one set by its id.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Unique id of the reaction set, which a mandate references. Lowercase letters, digits, '_' and '-', starting with a letter or digit, at most 128 characters.",
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+          },
+          "display_name": {
+            "description": "Name under which the administration offers the set to a mandate, one text per language code.",
+            "type": "object",
+            "properties": {
+              "de": {
+                "description": "The text in German.",
+                "type": "string"
+              },
+              "fr": {
+                "description": "The text in French.",
+                "type": "string"
+              },
+              "it": {
+                "description": "The text in Italian.",
+                "type": "string"
+              },
+              "en": {
+                "description": "The text in English.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "transfers": {
+            "description": "Optional. Reactions that forward the delivery. Once all of them succeeded, the delivery counts as forwarded. A set needs at least one reaction in transfers or notifications.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "description": "Id of the reaction, unique across all reaction sets. Same rules as the id of a reaction set.",
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+                },
+                "display_name": {
+                  "description": "Name of the reaction in the administration, one text per language code.",
+                  "type": "object",
+                  "properties": {
+                    "de": {
+                      "description": "The text in German.",
+                      "type": "string"
+                    },
+                    "fr": {
+                      "description": "The text in French.",
+                      "type": "string"
+                    },
+                    "it": {
+                      "description": "The text in Italian.",
+                      "type": "string"
+                    },
+                    "en": {
+                      "description": "The text in English.",
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "channel_id": {
+                  "description": "Id of the channel under channels that runs this reaction.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "channel_config_overwrites": {
+                  "description": "Optional. Overwrites keys of the default_config of the channel for this reaction. Only keys the default_config defines can be overwritten.",
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "mandate_config": {
+                  "description": "Optional. Values the mandate supplies to the channel. Only parameters the channel offers as mandate values qualify.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "description": "Name of the channel parameter that takes the value.",
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "display_name": {
+                        "description": "Label of the field in the administration, one text per language code.",
+                        "type": "object",
+                        "properties": {
+                          "de": {
+                            "description": "The text in German.",
+                            "type": "string"
+                          },
+                          "fr": {
+                            "description": "The text in French.",
+                            "type": "string"
+                          },
+                          "it": {
+                            "description": "The text in Italian.",
+                            "type": "string"
+                          },
+                          "en": {
+                            "description": "The text in English.",
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "display_name"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "display_name",
+                "channel_id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "notifications": {
+            "description": "Optional. Reactions that report on the delivery once it is forwarded. They never change its state. A set needs at least one reaction in transfers or notifications.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/properties/reaction_sets/items/properties/transfers/items"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "processes",
+    "pipelines"
+  ],
+  "additionalProperties": false
+}

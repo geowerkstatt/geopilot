@@ -67,6 +67,7 @@
 - Uploads can go to an S3-compatible object storage instead of Azure Blob Storage. Set `Upload:Cloud:Provider` to `S3` and fill in `Upload:Cloud:S3`. Azure stays the default, and existing installations need no change. With `AllowedOrigins`, the provider must support CORS rules on the bucket. See the README.
 - `POST api/v2/upload` now returns `uploadHeaders` with each upload URL. Machine clients should send these headers with the upload, so that they work with each provider. Clients that send `x-ms-blob-type: BlockBlob` themselves keep working with Azure.
 - Delivery reactions are easier to follow in the log. The reaction worker logs its start and the start of every attempt with the channel that runs it, and every line a channel logs starts with the delivery, the reaction and the attempt, such as `[DeliveryId: 23, ReactionId: ablage, Attempt: 2]`. The file drop logs the temporary folders of earlier attempts that it removes, and warns when it cannot remove a temporary folder. The mail channel logs the Message-ID of every mail it sends, without addresses, so the mail can be found in the log of the mail server (see `docs/Reaktionen.md`).
+- A JSON schema for pipeline definitions, `docs/pipeline/pipeline-definition.schema.json`, helps while writing one: in VS Code with the YAML extension by Red Hat, the editor suggests keys, the implementations shipped with geopilot and the languages of `display_name` and `message`, shows an English explanation on hover and marks structural errors. A definition refers to the schema in its first line, as `docs/pipeline/Pipelines.md` describes. geopilot does not read the schema and still checks a definition at start.
 
 ### Changed
 
@@ -136,6 +137,7 @@
 - An upload or a machine delivery is refused with `400` when geopilot would have to change a file name to store the file: names with control or invisible formatting characters, with `\ / : * ? " < > |`, with `..`, with spaces at the start or end or with a dot at the end. Such names used to be accepted and stored under a shortened name. File names are now cleaned the same way on every operating system, and a `$` in a file name is kept.
 - A delivered file has one name: the STAC catalog, the asset download and the list of files before delivering show the name the file is stored under. A second file with the same name therefore appears with a counter, for example `data_2.xtf`, and a file a step produced, for example from a ZIP archive, appears under its cleaned name. Deliveries created before keep the names they were shown with.
 - After _Start processing_, the delivery view stays on the mandate step with a loading button until the job has been accepted, and only then opens the processing step with all its steps. If the start fails, the error shows on the mandate step, where processing can be started again.
+- A condition without `expression`, or with an empty one, prevents the application from starting, with the error `ConditionConfig (Expression): Condition Expression is required.`. geopilot used to accept such a condition at start. Pipeline definitions have to add the missing expression before the update.
 
 ### Removed
 
