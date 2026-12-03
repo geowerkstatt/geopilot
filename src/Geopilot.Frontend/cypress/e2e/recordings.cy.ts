@@ -1,4 +1,5 @@
-import { RecordingOutcomeKind } from "../../src/api/generated";
+import { CapabilitiesResponse, RecordingOutcomeKind } from "../../src/api/generated";
+import { stubCapabilities } from "./helpers/adminHelpers";
 import { closeAlert, getGridColumnWidth, loginAsAdmin, widenGridColumn } from "./helpers/appHelpers";
 import { holdAnswersUntilClock, tickUntil } from "./helpers/clockHelpers";
 
@@ -39,6 +40,37 @@ describe("Recordings", () => {
     latestRequestHasStates(["failed", "open"]);
 
     cy.location("search").should("equal", "?state=failed&state=open");
+  });
+});
+
+// The run of the fixture was started by a machine client.
+describe("Recordings of users and machine clients", () => {
+  const visitWith = (capabilities: Partial<CapabilitiesResponse>) => {
+    stubCapabilities(capabilities);
+    cy.intercept({ method: "GET", pathname: "/api/v1/recording" }, { fixture: "recordingGroups.json" }).as("runs");
+    loginAsAdmin();
+    cy.visit("/admin/recordings");
+    cy.wait("@runs");
+  };
+
+  it("shows the icons and the attempts once a machine client is registered, also without machine delivery", () => {
+    visitWith({ hasMachineClients: true, machineDeliveryEnabled: false });
+
+    cy.dataCy("recordings-grid").find('[role="columnheader"][data-field="attemptCount"]').contains("Attempts");
+    cy.dataCy("recordings-grid")
+      .find('[data-cy="userOrClient-machineClient"] svg title')
+      .should("have.text", "Machine client");
+  });
+
+  it("shows neither icons nor attempts where no machine client is registered", () => {
+    visitWith({ hasMachineClients: false, machineDeliveryEnabled: true });
+
+    cy.dataCy("recordings-grid")
+      .find('[data-cy="userOrClient-machineClient"]')
+      .should("contain", "Service account geopilot-api")
+      .find("svg")
+      .should("not.exist");
+    cy.dataCy("recordings-grid").find('[data-field="attemptCount"]').should("not.exist");
   });
 });
 

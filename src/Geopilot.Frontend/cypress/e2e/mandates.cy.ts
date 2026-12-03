@@ -740,6 +740,7 @@ describe("Mandate with a reaction set", () => {
       statusCode: 200,
       body: {
         machineDeliveryEnabled: false,
+        hasMachineClients: false,
         reactionSetsEnabled,
         refMappingEnabled: false,
       } satisfies CapabilitiesResponse,
