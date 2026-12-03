@@ -1,4 +1,4 @@
-import { FC, useCallback, useEffect, useMemo, useState } from "react";
+import { FC, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined";
@@ -32,6 +32,9 @@ export const Deliveries: FC = () => {
   // The grid fits its page to its height and reports the size once it has measured it; until then nothing is loaded.
   const [pageSize, setPageSize] = useState(0);
   const [loaded, setLoaded] = useState<{ query: string; page?: DeliveryPageResponse }>();
+  // The address whose last load failed. Failing again shows no further message, so messages do not pile up while the
+  // page keeps loading; after a load that succeeds, or when another page loads, a failure shows again.
+  const failedUrl = useRef<string | undefined>(undefined);
 
   const query = new URLSearchParams({
     page: String(page),
@@ -47,11 +50,24 @@ export const Deliveries: FC = () => {
       return;
     }
     let current = true;
-    fetchApi<DeliveryPageResponse>(`/api/v1/delivery?${query}`, { errorMessageLabel: "deliveriesLoadingError" })
-      .then(response => current && setLoaded({ query, page: response }))
-      // useFetch has shown why. Loading the shown page again keeps it, as a new object so that it loads again later;
-      // otherwise an empty page ends the loading.
-      .catch(() => current && setLoaded(previous => (previous?.query === query ? { ...previous } : { query })));
+    const url = `/api/v1/delivery?${query}`;
+    fetchApi<DeliveryPageResponse>(url, {
+      errorMessageLabel: failedUrl.current === url ? undefined : "deliveriesLoadingError",
+    })
+      .then(response => {
+        if (current) {
+          failedUrl.current = undefined;
+          setLoaded({ query, page: response });
+        }
+      })
+      // useFetch has shown why, unless it already did for the previous load (failedUrl). Loading the shown page again
+      // keeps it, as a new object so that it loads again later; otherwise an empty page ends the loading.
+      .catch(() => {
+        if (current) {
+          failedUrl.current = url;
+          setLoaded(previous => (previous?.query === query ? { ...previous } : { query }));
+        }
+      });
     return () => {
       current = false;
     };

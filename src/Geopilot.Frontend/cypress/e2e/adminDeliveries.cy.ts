@@ -1,6 +1,12 @@
 import type { DeliveryDetailResponse, DeliveryPageResponse, DeliveryResponse } from "@/api/generated";
 import { ReactionState } from "@/api/generated";
-import { getGridColumnWidth, getGridRowThatContains, loginAsAdmin, widenGridColumn } from "./helpers/appHelpers";
+import {
+  closeAlert,
+  getGridColumnWidth,
+  getGridRowThatContains,
+  loginAsAdmin,
+  widenGridColumn,
+} from "./helpers/appHelpers";
 import { holdAnswersUntilClock, tickUntil } from "./helpers/clockHelpers";
 import { handlePrompt } from "./helpers/promptHelpers";
 
@@ -163,6 +169,48 @@ describe("Admin deliveries loading again", () => {
     });
     tickUntil(() => expect(answers.more, "loads after the failed one").to.be.greaterThan(0));
     cy.dataCy("deliveries-grid").find(".MuiDataGrid-row").first().find('[data-field="id"]').should("have.text", "9006");
+  });
+
+  it("reports loads that keep failing once, until one succeeds", () => {
+    // The answer follows the test: one delivery, then loading fails, then a new delivery came.
+    let answer: "one" | "failing" | "two" = "one";
+    const answers = { one: 0, failing: 0, two: 0 };
+    const startClock = holdAnswersUntilClock({ method: "GET", pathname: "/api/v1/delivery" }, request => {
+      answers[answer]++;
+      if (answer === "failing") {
+        request.reply({
+          statusCode: 500,
+          body: { title: "An error occurred while processing your request.", status: 500 },
+        });
+      } else {
+        request.reply(answer === "one" ? pageOf([delivery(9003)]) : pageOf([delivery(9004), delivery(9003)]));
+      }
+    });
+    loginAsAdmin();
+    cy.visit("/admin/deliveries");
+    startClock();
+    getGridRowThatContains("deliveries-grid", "9003").should("exist");
+
+    cy.then(() => {
+      answer = "failing";
+    });
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(0));
+    closeAlert("An error occurred while loading the deliveries");
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(1));
+
+    cy.then(() => {
+      answer = "two";
+    });
+    tickUntil(() => expect(answers.two, "loads after the failed ones").to.be.greaterThan(0));
+    getGridRowThatContains("deliveries-grid", "9004").should("exist");
+    // The second failure in a row showed no message of its own.
+    cy.contains("An error occurred while loading the deliveries").should("not.exist");
+
+    cy.then(() => {
+      answer = "failing";
+    });
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(2));
+    cy.contains("An error occurred while loading the deliveries").should("be.visible");
   });
 
   it("keeps a column the admin widened", () => {

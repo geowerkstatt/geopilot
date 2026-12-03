@@ -1,5 +1,5 @@
 import { RecordingOutcomeKind } from "../../src/api/generated";
-import { getGridColumnWidth, loginAsAdmin, widenGridColumn } from "./helpers/appHelpers";
+import { closeAlert, getGridColumnWidth, loginAsAdmin, widenGridColumn } from "./helpers/appHelpers";
 import { holdAnswersUntilClock, tickUntil } from "./helpers/clockHelpers";
 
 // The list holds one delivery with two attempts, answered from a fixture.
@@ -89,15 +89,15 @@ describe("Recordings on a full page", () => {
 });
 
 describe("Recordings loading again", () => {
-  // The answer follows the test: the run still runs, then it succeeded.
-  let answer: "running" | "succeeded";
-  let answers: Record<"running" | "succeeded", number>;
+  // The answer follows the test: the run still runs, then it succeeded; loading may fail in between.
+  let answer: "running" | "succeeded" | "failing";
+  let answers: Record<"running" | "succeeded" | "failing", number>;
   let latestStates: string[];
   let startClock: () => void;
 
   beforeEach(() => {
     answer = "running";
-    answers = { running: 0, succeeded: 0 };
+    answers = { running: 0, succeeded: 0, failing: 0 };
     latestStates = [];
     cy.fixture("recordingGroups.json").then(groups => {
       const succeeded = groups.items[0].latest;
@@ -111,7 +111,14 @@ describe("Recordings loading again", () => {
       startClock = holdAnswersUntilClock({ method: "GET", pathname: "/api/v1/recording" }, request => {
         answers[answer]++;
         latestStates = new URL(request.url).searchParams.getAll("states");
-        request.reply(pageWith(answer === "running" ? running : succeeded));
+        if (answer === "failing") {
+          request.reply({
+            statusCode: 500,
+            body: { title: "An error occurred while processing your request.", status: 500 },
+          });
+        } else {
+          request.reply(pageWith(answer === "running" ? running : succeeded));
+        }
       });
     });
     loginAsAdmin();
@@ -169,5 +176,26 @@ describe("Recordings loading again", () => {
 
     loadOnceTheRunSucceeded();
     cy.dataCy("recordingFilter-state").find("input").should("have.value", "Fai");
+  });
+
+  it("reports loads that keep failing once, until one succeeds", () => {
+    visitWhileTheRunRuns("/admin/recordings");
+
+    cy.then(() => {
+      answer = "failing";
+    });
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(0));
+    closeAlert("An error occurred while loading the recordings");
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(1));
+
+    loadOnceTheRunSucceeded();
+    // The second failure in a row showed no message of its own.
+    cy.contains("An error occurred while loading the recordings").should("not.exist");
+
+    cy.then(() => {
+      answer = "failing";
+    });
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(2));
+    cy.contains("An error occurred while loading the recordings").should("be.visible");
   });
 });

@@ -1,4 +1,4 @@
-import { FC, Fragment, useEffect, useState } from "react";
+import { FC, Fragment, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, useNavigate, useParams } from "react-router-dom";
 import { Box, CircularProgress, Link, Stack, Typography } from "@mui/material";
@@ -31,6 +31,9 @@ export const DeliveryDetail: FC = () => {
   const { machineDeliveryEnabled } = useCapabilities();
   const confirmDelete = useDeleteDelivery();
   const [loaded, setLoaded] = useState<DeliveryDetailResponse>();
+  // The address whose last load failed. Failing again shows no further message, so messages do not pile up while the
+  // page keeps loading; after a load that succeeds, or when another delivery loads, a failure shows again.
+  const failedUrl = useRef<string | undefined>(undefined);
   // Each retry loads the delivery again.
   const [retryCount, setRetryCount] = useState(0);
 
@@ -46,13 +49,26 @@ export const DeliveryDetail: FC = () => {
   useEffect(() => {
     // An answer that arrives after the page moved on, to the precursor or a newer load, is dropped.
     let current = true;
-    fetchApi<DeliveryDetailResponse>(`/api/v1/delivery/${id}`, { errorMessageLabel: "deliveryLoadingError" })
-      .then(response => current && setLoaded(response))
+    const url = `/api/v1/delivery/${id}`;
+    fetchApi<DeliveryDetailResponse>(url, {
+      errorMessageLabel: failedUrl.current === url ? undefined : "deliveryLoadingError",
+    })
+      .then(response => {
+        if (current) {
+          failedUrl.current = undefined;
+          setLoaded(response);
+        }
+      })
       .catch((error: unknown) => {
-        // useFetch has shown why. A delivery already shown stays, as a new object so that the page loads it again
-        // later while reactions are open; a delivery deleted meanwhile is not loaded again.
+        if (!current) {
+          return;
+        }
+        // useFetch has shown why, unless it already did for the previous load (failedUrl). A delivery already shown
+        // stays, as a new object so that the page loads it again later while reactions are open; a delivery deleted
+        // meanwhile is not loaded again.
+        failedUrl.current = url;
         const deleted = error instanceof ApiError && error.status === 404;
-        if (current && !deleted) {
+        if (!deleted) {
           setLoaded(previous => previous && { ...previous });
         }
       });

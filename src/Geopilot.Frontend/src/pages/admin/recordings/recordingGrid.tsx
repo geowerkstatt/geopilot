@@ -1,4 +1,4 @@
-import { FC, useEffect, useMemo, useState } from "react";
+import { FC, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined";
 import { Tooltip } from "@mui/material";
@@ -47,6 +47,9 @@ export const RecordingGrid: FC<RecordingGridProps> = ({ filters, page, onPageCha
   // then the size is 0, as in the grid itself, and nothing is loaded, so the list does not ask twice.
   const [pageSize, setPageSize] = useState(0);
   const [loaded, setLoaded] = useState<{ query: string; page?: RecordingPageResponse }>();
+  // The address whose last load failed. Failing again shows no further message, so messages do not pile up while the
+  // page keeps loading; after a load that succeeds, or when another page loads, a failure shows again.
+  const failedUrl = useRef<string | undefined>(undefined);
 
   const query = toRecordingQuery(filters, page, Math.min(pageSize, maxPageSize));
   // Loading lasts until the answer to the current query is there, so no effect has to switch it on.
@@ -59,13 +62,24 @@ export const RecordingGrid: FC<RecordingGridProps> = ({ filters, page, onPageCha
       return;
     }
     let current = true;
-    fetchApi<RecordingPageResponse>(`/api/v1/recording?${query}`, {
-      errorMessageLabel: "recordingsLoadingError",
+    const url = `/api/v1/recording?${query}`;
+    fetchApi<RecordingPageResponse>(url, {
+      errorMessageLabel: failedUrl.current === url ? undefined : "recordingsLoadingError",
     })
-      .then(response => current && setLoaded({ query, page: response }))
-      // useFetch has shown why. Loading the shown page again keeps it, as a new object so that it loads again later;
-      // otherwise an empty page ends the loading.
-      .catch(() => current && setLoaded(previous => (previous?.query === query ? { ...previous } : { query })));
+      .then(response => {
+        if (current) {
+          failedUrl.current = undefined;
+          setLoaded({ query, page: response });
+        }
+      })
+      // useFetch has shown why, unless it already did for the previous load (failedUrl). Loading the shown page again
+      // keeps it, as a new object so that it loads again later; otherwise an empty page ends the loading.
+      .catch(() => {
+        if (current) {
+          failedUrl.current = url;
+          setLoaded(previous => (previous?.query === query ? { ...previous } : { query }));
+        }
+      });
     return () => {
       current = false;
     };

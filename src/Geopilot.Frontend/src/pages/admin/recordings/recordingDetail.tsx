@@ -1,4 +1,4 @@
-import { FC, useCallback, useEffect, useState } from "react";
+import { FC, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Box, CircularProgress, Link, Stack, SxProps, Tab, Tabs, Theme, Typography } from "@mui/material";
@@ -85,6 +85,9 @@ export const RecordingDetail: FC = () => {
   const { localized } = useLocalized();
   const { machineDeliveryEnabled } = useCapabilities();
   const [loaded, setLoaded] = useState<{ jobId: string; run?: RecordingResponse }>();
+  // The address whose last load failed. Failing again shows no further message, so messages do not pile up while the
+  // page keeps loading; after a load that succeeds, or when another run loads, a failure shows again.
+  const failedUrl = useRef<string | undefined>(undefined);
 
   // The address may spell the id in capitals or without hyphens; the API answers in one form only.
   const jobId = parseJobId(jobIdParam ?? "");
@@ -101,12 +104,25 @@ export const RecordingDetail: FC = () => {
       return;
     }
     let current = true;
-    fetchApi<RecordingResponse>(`/api/v1/recording/${jobId}`, { errorMessageLabel: "recordingLoadingError" })
-      .then(run => current && setLoaded({ jobId, run }))
-      // useFetch has shown why. A run already shown stays when loading it again fails, as a new object, so that the
-      // page loads it again later while reactions are open; otherwise the page says that there is no such run instead
-      // of waiting.
-      .catch(() => current && setLoaded(previous => (previous?.jobId === jobId ? { ...previous } : { jobId })));
+    const url = `/api/v1/recording/${jobId}`;
+    fetchApi<RecordingResponse>(url, {
+      errorMessageLabel: failedUrl.current === url ? undefined : "recordingLoadingError",
+    })
+      .then(run => {
+        if (current) {
+          failedUrl.current = undefined;
+          setLoaded({ jobId, run });
+        }
+      })
+      // useFetch has shown why, unless it already did for the previous load (failedUrl). A run already shown stays when
+      // loading it again fails, as a new object, so that the page loads it again later while reactions are open;
+      // otherwise the page says that there is no such run instead of waiting.
+      .catch(() => {
+        if (current) {
+          failedUrl.current = url;
+          setLoaded(previous => (previous?.jobId === jobId ? { ...previous } : { jobId }));
+        }
+      });
     return () => {
       current = false;
     };

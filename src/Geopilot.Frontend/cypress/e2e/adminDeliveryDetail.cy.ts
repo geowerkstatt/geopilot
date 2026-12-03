@@ -1,6 +1,6 @@
 import type { DeliveryDetailResponse, DeliveryPageResponse, DeliveryReactionResponse } from "@/api/generated";
 import { FieldEvaluationType, MetadataFieldType, ReactionKind, ReactionState } from "@/api/generated";
-import { getTableRowThatContains, loginAsAdmin } from "./helpers/appHelpers";
+import { closeAlert, getTableRowThatContains, loginAsAdmin } from "./helpers/appHelpers";
 import { holdAnswersUntilClock, tickUntil } from "./helpers/clockHelpers";
 import { handlePrompt } from "./helpers/promptHelpers";
 
@@ -310,6 +310,49 @@ describe("Admin delivery detail", () => {
     cy.clock().then(clock => clock.tick(60_000));
     cy.wait(400);
     cy.then(() => expect(loads, "loads of the deleted delivery").to.equal(loadsAfterDeletion));
+  });
+
+  it("reports loads that keep failing once, until one succeeds", () => {
+    // The answer follows the test: the transfer waits, then loading fails, then the transfer runs.
+    let answer: "waiting" | "failing" | "running" = "waiting";
+    const answers = { waiting: 0, failing: 0, running: 0 };
+    const startClock = holdAnswersUntilClock({ method: "GET", pathname: "/api/v1/delivery/9003" }, request => {
+      answers[answer]++;
+      if (answer === "failing") {
+        request.reply({
+          statusCode: 500,
+          body: { title: "An error occurred while processing your request.", status: 500 },
+        });
+      } else {
+        const state = answer === "waiting" ? ReactionState.Pending : ReactionState.Running;
+        request.reply(delivery(9003, [transfer(state, { attempts: 0 })]));
+      }
+    });
+    loginAsAdmin();
+    cy.visit("/admin/deliveries/9003");
+    startClock();
+    transferState("pending").should("exist");
+
+    cy.then(() => {
+      answer = "failing";
+    });
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(0));
+    closeAlert("An error occurred while loading the delivery");
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(1));
+
+    cy.then(() => {
+      answer = "running";
+    });
+    tickUntil(() => expect(answers.running, "loads after the failed ones").to.be.greaterThan(0));
+    transferState("running").should("exist");
+    // The second failure in a row showed no message of its own.
+    cy.contains("An error occurred while loading the delivery").should("not.exist");
+
+    cy.then(() => {
+      answer = "failing";
+    });
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(2));
+    cy.contains("An error occurred while loading the delivery").should("be.visible");
   });
 
   it("names the forwarding before a forwarded delivery is deleted", () => {

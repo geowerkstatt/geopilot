@@ -10,7 +10,7 @@ import {
   RecordingStepResponse,
   StepState,
 } from "../../src/api/generated";
-import { loginAsAdmin } from "./helpers/appHelpers";
+import { closeAlert, loginAsAdmin } from "./helpers/appHelpers";
 import { holdAnswersUntilClock, tickUntil } from "./helpers/clockHelpers";
 
 const jobId = "6f7cdfa3-c20a-44bc-bc6c-8771bfadcc8a";
@@ -321,6 +321,62 @@ describe("Recording", () => {
     tickUntil(() => expect(answers.attempted, "loads after the failed one").to.be.greaterThan(0));
 
     cy.dataCy("reactionEvent-0").should("be.visible");
+  });
+
+  it("reports loads that keep failing once, until one succeeds", () => {
+    // The answer follows the test: the transfer waits, then loading fails, then the first attempt failed and the
+    // transfer waits for the next one.
+    let answer: "waiting" | "failing" | "retrying" = "waiting";
+    const answers = { waiting: 0, failing: 0, retrying: 0 };
+    let startClock: () => void = () => undefined;
+    cy.fixture("recording.json").then(run => {
+      startClock = holdAnswersUntilClock({ method: "GET", pathname: `/api/v1/recording/${jobId}` }, request => {
+        answers[answer]++;
+        if (answer === "failing") {
+          request.reply({
+            statusCode: 500,
+            body: { title: "An error occurred while processing your request.", status: 500 },
+          });
+        } else {
+          const failedAttempt = {
+            ...transferAttempt,
+            state: ReactionState.Error,
+            message: { en: "The target did not answer." },
+          };
+          request.reply({
+            ...run,
+            forwardingState: ReactionState.Pending,
+            notificationState: null,
+            reactionEvents: answer === "retrying" ? [failedAttempt] : [],
+          });
+        }
+      });
+    });
+
+    cy.visit(`/admin/recordings/${jobId}#reactions`);
+    cy.then(() => startClock());
+    cy.dataCy("reactionEventsNone").should("be.visible");
+
+    cy.then(() => {
+      answer = "failing";
+    });
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(0));
+    closeAlert("An error occurred while loading the recording");
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(1));
+
+    cy.then(() => {
+      answer = "retrying";
+    });
+    tickUntil(() => expect(answers.retrying, "loads after the failed ones").to.be.greaterThan(0));
+    cy.dataCy("reactionEvent-0").should("be.visible");
+    // The second failure in a row showed no message of its own.
+    cy.contains("An error occurred while loading the recording").should("not.exist");
+
+    cy.then(() => {
+      answer = "failing";
+    });
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(2));
+    cy.contains("An error occurred while loading the recording").should("be.visible");
   });
 
   it("opens another attempt of the delivery on its own page and the same tab", () => {

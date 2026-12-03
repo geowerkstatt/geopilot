@@ -168,3 +168,6 @@ export const widenGridColumn = (grid: string, field: string, by: number) =>
 export const getTableRowThatContains = (table: string, text: string) => {
   return cy.dataCy(table).find("tbody tr").contains(text).parents("tr");
 };
+
+/** Closes the message with the given text with its close button, as a person does. */
+export const closeAlert = (text: string) => cy.contains(".MuiAlert-root", text).find(".MuiAlert-action button").click();
