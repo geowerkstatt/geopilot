@@ -1,7 +1,8 @@
-import { FC, Fragment, useCallback, useEffect, useState } from "react";
+import { FC, Fragment, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, useNavigate, useParams } from "react-router-dom";
 import { Box, CircularProgress, Link, Stack, Typography } from "@mui/material";
+import { ApiError } from "../../../api/apiInterfaces";
 import { DeliveryDetailResponse, DeliveryReactionResponse, ReactionKind, ReactionState } from "../../../api/generated";
 import { AdminDetailHeader } from "../../../components/adminDetailHeader.tsx";
 import { Button } from "../../../components/buttons.tsx";
@@ -12,6 +13,7 @@ import { UserOrClientLabel } from "../../../components/userOrClientLabel.tsx";
 import { useDeleteDelivery } from "../../../hooks/useDeleteDelivery.ts";
 import useFetch from "../../../hooks/useFetch.ts";
 import { useLocalized } from "../../../hooks/useLocalized.ts";
+import { useReloadCount } from "../../../hooks/useReloadCount.ts";
 import { formatMetadataValue } from "./metadataValue.ts";
 import { SummaryField } from "./summaryField.tsx";
 
@@ -29,22 +31,51 @@ export const DeliveryDetail: FC = () => {
   const { machineDeliveryEnabled } = useCapabilities();
   const confirmDelete = useDeleteDelivery();
   const [loaded, setLoaded] = useState<DeliveryDetailResponse>();
+  // The address whose last load failed. Failing again shows no further message, so messages do not pile up while the
+  // page keeps loading; after a load that succeeds, or when another delivery loads, a failure shows again.
+  const failedUrl = useRef<string | undefined>(undefined);
+  // Each retry loads the delivery again.
+  const [retryCount, setRetryCount] = useState(0);
 
   // From a delivery to its precursor the page stays mounted, so the previous delivery must not show meanwhile.
   const delivery = loaded?.id === Number(id) ? loaded : undefined;
 
-  const loadDelivery = useCallback(
-    () =>
-      fetchApi<DeliveryDetailResponse>(`/api/v1/delivery/${id}`, { errorMessageLabel: "deliveryLoadingError" }).then(
-        setLoaded,
-      ),
-    [fetchApi, id],
+  // While a reaction waits or runs, the page loads the delivery again to show how far it got.
+  const reactionsOpen = !!delivery?.reactions.some(
+    reaction => reaction.state === ReactionState.Pending || reaction.state === ReactionState.Running,
   );
+  const reloadCount = useReloadCount(reactionsOpen, loaded);
 
   useEffect(() => {
-    // useFetch has shown why the delivery could not be loaded.
-    loadDelivery().catch(() => undefined);
-  }, [loadDelivery]);
+    // An answer that arrives after the page moved on, to the precursor or a newer load, is dropped.
+    let current = true;
+    const url = `/api/v1/delivery/${id}`;
+    fetchApi<DeliveryDetailResponse>(url, {
+      errorMessageLabel: failedUrl.current === url ? undefined : "deliveryLoadingError",
+    })
+      .then(response => {
+        if (current) {
+          failedUrl.current = undefined;
+          setLoaded(response);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!current) {
+          return;
+        }
+        // useFetch has shown why, unless it already did for the previous load (failedUrl). A delivery already shown
+        // stays, as a new object so that the page loads it again later while reactions are open; a delivery deleted
+        // meanwhile is not loaded again.
+        failedUrl.current = url;
+        const deleted = error instanceof ApiError && error.status === 404;
+        if (!deleted) {
+          setLoaded(previous => previous && { ...previous });
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [fetchApi, id, reloadCount, retryCount]);
 
   const retryReaction = (reaction: DeliveryReactionResponse) =>
     fetchApi(`/api/v1/delivery/${id}/reactions/${reaction.reactionId}/reset`, {
@@ -52,7 +83,7 @@ export const DeliveryDetail: FC = () => {
       errorMessageLabel: "reactionRetryError",
     })
       // The reloaded reaction shows that the retry worked.
-      .then(() => loadDelivery())
+      .then(() => setRetryCount(count => count + 1))
       // useFetch has shown why; the retry can be repeated.
       .catch(() => undefined);
 

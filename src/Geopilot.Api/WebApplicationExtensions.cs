@@ -189,9 +189,12 @@ public static class WebApplicationExtensions
         app.MapFallback(async context =>
         {
             var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+
+            // The frontend starts no workers. Without worker-src they would fall back to script-src, whose
+            // 'strict-dynamic' does not limit where a worker is loaded from.
             context.Response.Headers.Append(
                 "Content-Security-Policy",
-                $"default-src 'self'; script-src 'strict-dynamic' 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src 'self' data: {mapBaseMapOrigin}; object-src 'none'; base-uri 'none'; connect-src {connectSrc}; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script';");
+                $"default-src 'self'; script-src 'strict-dynamic' 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src 'self' data: {mapBaseMapOrigin}; object-src 'none'; worker-src 'none'; base-uri 'none'; connect-src {connectSrc}; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script';");
             context.Response.ContentType = "text/html";
             await context.Response.WriteAsync(indexHtmlTemplate.Replace("__CSP_NONCE__", nonce));
         }).AllowAnonymous();
