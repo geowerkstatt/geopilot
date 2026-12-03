@@ -130,7 +130,30 @@ public class ReactionWorkerTest
         Assert.AreEqual(SupplierKind.User, info.Supplier.Kind);
         Assert.AreEqual("Erika Muster", info.Supplier.Name);
         Assert.AreEqual("erika.muster@example.com", info.Supplier.Email);
-        CollectionAssert.AreEqual(new[] { (FileName, FileContent) }, probe.Files.ToArray());
+        CollectionAssert.AreEqual(new[] { (FileName, FileContent) }, probe.Files.Select(file => (file.Name, file.Content)).ToArray());
+    }
+
+    [TestMethod]
+    public async Task RunNextGivesTheChannelTheHashAndTheSizeOfEveryFile()
+    {
+        const string attachmentName = "Beilage.pdf";
+        delivery.Assets.Add(new Asset { OriginalFilename = attachmentName, SanitizedFilename = attachmentName, FileHash = [4, 5, 6] });
+        context.SaveChanges();
+        using (var attachment = new StreamWriter(assetStore.CreateFile(delivery.JobId, attachmentName)))
+        {
+            attachment.Write("%PDF-1.7");
+        }
+
+        var probe = new ChannelProbe(Answer(Delivered));
+        AddReaction(Probe, ProbeSnapshot(probe));
+
+        using var worker = CreateWorker();
+        await worker.RunNextAsync(CancellationToken.None);
+
+        // The hashes are those of the assets, not of the content: the channel gets what geopilot computed on delivery.
+        CollectionAssert.AreEqual(
+            new[] { (FileName, "010203", 11L), (attachmentName, "040506", 8L) },
+            probe.Files.Select(file => (file.Name, file.Sha256, file.Size)).ToArray());
     }
 
     [TestMethod]
