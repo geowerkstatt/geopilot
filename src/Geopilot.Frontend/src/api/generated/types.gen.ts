@@ -107,13 +107,20 @@ export type BrowserAuthOptions = {
 };
 
 /**
- * The capabilities an installation offers, so the administration only shows what is configured.
+ * The capabilities an installation offers, so the administration only shows what is configured. One value comes
+ * from the data and not from the configuration: HasMachineClients.
  */
 export type CapabilitiesResponse = {
   /**
    * Whether this installation offers machine based delivery.
    */
   machineDeliveryEnabled: boolean;
+  /**
+   * Whether at least one machine client is registered, active or inactive. A client and
+   * its deliveries stay when machine based delivery is turned off, so this does not follow
+   * MachineDeliveryEnabled.
+   */
+  hasMachineClients: boolean;
   /**
    * Whether a mandate can choose a reaction set, which needs a delete window of the
    * uploaders that closes: the reactions only run once it has.
@@ -1773,6 +1780,10 @@ export type UploadedDelivery = {
    * The name of whoever delivered, the user or the machine client.
    */
   deliveredByName: string;
+  /**
+   * The machine client that delivered, null when a user did.
+   */
+  deliveredByClientId?: number | null;
   /**
    * The comment given with the delivery.
    */
