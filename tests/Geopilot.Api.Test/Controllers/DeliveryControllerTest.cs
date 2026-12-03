@@ -1145,12 +1145,12 @@ public class DeliveryControllerTest
     }
 
     [TestMethod]
-    public async Task GetFiltersByFailedForwardingOrNotifications()
+    public async Task GetFiltersByTheStatesOfForwardingAndNotifications()
     {
         var failedForwarding = AddListedDelivery(minutes: 1);
         var failedNotification = AddListedDelivery(minutes: 2);
         var failedBoth = AddListedDelivery(minutes: 3);
-        var underway = AddListedDelivery(minutes: 4);
+        var retrying = AddListedDelivery(minutes: 4);
         var forwarded = AddListedDelivery(minutes: 5);
         AddListedDelivery(minutes: 6);
         context.DeliveryReactions.AddRange(
@@ -1160,53 +1160,78 @@ public class DeliveryControllerTest
             NewReaction(failedNotification, "meldung", ReactionState.Error, ReactionKind.Notification),
             NewReaction(failedBoth, "ablage", ReactionState.Error),
             NewReaction(failedBoth, "meldung", ReactionState.Error, ReactionKind.Notification),
-            NewReaction(underway, "ablage", ReactionState.Running),
-            NewReaction(underway, "archiv", ReactionState.Pending, attempts: 3),
+            NewReaction(retrying, "ablage", ReactionState.Running, attempts: 1),
+            NewReaction(retrying, "archiv", ReactionState.Pending, attempts: 3),
             NewReaction(forwarded, "ablage", ReactionState.Done),
             NewReaction(forwarded, "meldung", ReactionState.Done, ReactionKind.Notification));
         context.SaveChanges();
 
-        var forwarding = await ListAsync(InListWindow(q => q.FailedReactionKinds = [ReactionKind.Transfer]));
-        var notifications = await ListAsync(InListWindow(q => q.FailedReactionKinds = [ReactionKind.Notification]));
-        var either = await ListAsync(InListWindow(q => q.FailedReactionKinds = [ReactionKind.Transfer, ReactionKind.Notification]));
+        var failedForwardings = await ListAsync(InListWindow(q => q.ForwardingStates = [SummedUpReactionState.Error]));
+        var failedNotifications = await ListAsync(InListWindow(q => q.NotificationStates = [SummedUpReactionState.Error]));
+        var troubledForwardings = await ListAsync(InListWindow(q => q.ForwardingStates = [SummedUpReactionState.Error, SummedUpReactionState.Retrying]));
+        var runningForwardings = await ListAsync(InListWindow(q => q.ForwardingStates = [SummedUpReactionState.Running]));
+        var forwardedButNotNotified = await ListAsync(InListWindow(q =>
+        {
+            q.ForwardingStates = [SummedUpReactionState.Done];
+            q.NotificationStates = [SummedUpReactionState.Error];
+        }));
 
-        CollectionAssert.AreEquivalent(new[] { failedForwarding.Id, failedBoth.Id }, forwarding.Ids(), "a failed notification is no failed forwarding, nor is a reaction that still tries.");
-        CollectionAssert.AreEquivalent(new[] { failedNotification.Id, failedBoth.Id }, notifications.Ids());
-        CollectionAssert.AreEquivalent(new[] { failedForwarding.Id, failedNotification.Id, failedBoth.Id }, either.Ids());
+        CollectionAssert.AreEquivalent(new[] { failedForwarding.Id, failedBoth.Id }, failedForwardings.Ids(), "a failed notification is no failed forwarding, nor is a reaction that still tries.");
+        CollectionAssert.AreEquivalent(new[] { failedNotification.Id, failedBoth.Id }, failedNotifications.Ids());
+        CollectionAssert.AreEquivalent(new[] { failedForwarding.Id, failedBoth.Id, retrying.Id }, troubledForwardings.Ids(), "a filter with several states matches each of them.");
+        Assert.AreEqual(0, runningForwardings.TotalCount, "a retry holds up the forwarding more than a running attempt, so the column shows the retry.");
+        CollectionAssert.AreEquivalent(new[] { failedNotification.Id }, forwardedButNotNotified.Ids(), "both filters narrow the list.");
     }
 
     [TestMethod]
-    public async Task GetFiltersFailedExactlyWhereTheColumnShowsIt()
+    public async Task GetFiltersByExactlyTheStateTheColumnShows()
     {
-        ReactionState[] states = [ReactionState.Pending, ReactionState.Running, ReactionState.Error, ReactionState.Done];
+        // Each way a reaction can stand, with the state it shows; a retry is pending after a failed attempt.
+        (ReactionState State, int Attempts, SummedUpReactionState Shown)[] reactions =
+        [
+            (ReactionState.Pending, 0, SummedUpReactionState.Pending),
+            (ReactionState.Pending, 2, SummedUpReactionState.Retrying),
+            (ReactionState.Running, 1, SummedUpReactionState.Running),
+            (ReactionState.Error, 7, SummedUpReactionState.Error),
+            (ReactionState.Done, 1, SummedUpReactionState.Done),
+        ];
+        SummedUpReactionState[] precedence = [SummedUpReactionState.Error, SummedUpReactionState.Retrying, SummedUpReactionState.Running, SummedUpReactionState.Pending, SummedUpReactionState.Done];
+        SummedUpReactionState? SummedUp(SummedUpReactionState[] shown) => precedence.Where(shown.Contains).Cast<SummedUpReactionState?>().FirstOrDefault();
 
-        // Every combination of the four states, none at all included, as transfers, and the states left over as
-        // notifications, so that mixing up the kinds shows.
-        var deliveries = Enumerable.Range(0, 1 << states.Length)
+        // Every combination of these, none at all included, as transfers, and the ones left over as notifications, so
+        // that mixing up the kinds shows.
+        var deliveries = Enumerable.Range(0, 1 << reactions.Length)
             .Select(combination =>
             {
-                var transfers = states.Where((_, index) => (combination & (1 << index)) != 0).ToArray();
-                var notifications = states.Except(transfers).ToArray();
+                var transfers = reactions.Where((_, index) => (combination & (1 << index)) != 0).ToArray();
+                var notifications = reactions.Except(transfers).ToArray();
                 var delivery = AddListedDelivery(minutes: combination);
-                context.DeliveryReactions.AddRange(transfers.Select(state => NewReaction(delivery, $"ablage_{state}", state)));
-                context.DeliveryReactions.AddRange(notifications.Select(state => NewReaction(delivery, $"meldung_{state}", state, ReactionKind.Notification)));
-                return (delivery.Id, Forwarding: transfers.SummedUp(), Notification: notifications.SummedUp(), Transfers: string.Join(",", transfers));
+                context.DeliveryReactions.AddRange(transfers.Select((r, index) => NewReaction(delivery, $"ablage_{index}", r.State, attempts: r.Attempts)));
+                context.DeliveryReactions.AddRange(notifications.Select((r, index) => NewReaction(delivery, $"meldung_{index}", r.State, ReactionKind.Notification, r.Attempts)));
+                return (
+                    delivery.Id,
+                    Forwarding: SummedUp(transfers.Select(r => r.Shown).ToArray()),
+                    Notification: SummedUp(notifications.Select(r => r.Shown).ToArray()),
+                    Transfers: string.Join(",", transfers.Select(r => r.Shown)));
             })
             .ToList();
         context.SaveChanges();
 
         var column = (await ListAsync(InListWindow())).Items.ToDictionary(d => d.Id);
-        var failedForwarding = await ListAsync(InListWindow(q => q.FailedReactionKinds = [ReactionKind.Transfer]));
-        var failedNotifications = await ListAsync(InListWindow(q => q.FailedReactionKinds = [ReactionKind.Notification]));
-
         foreach (var delivery in deliveries)
         {
             Assert.AreEqual(delivery.Forwarding, column[delivery.Id].ForwardingState, $"forwarding of transfers <{delivery.Transfers}>");
             Assert.AreEqual(delivery.Notification, column[delivery.Id].NotificationState, $"notifications of all but <{delivery.Transfers}>");
         }
 
-        CollectionAssert.AreEquivalent(deliveries.Where(d => d.Forwarding == ReactionState.Error).Select(d => d.Id).ToArray(), failedForwarding.Ids());
-        CollectionAssert.AreEquivalent(deliveries.Where(d => d.Notification == ReactionState.Error).Select(d => d.Id).ToArray(), failedNotifications.Ids());
+        foreach (var state in Enum.GetValues<SummedUpReactionState>())
+        {
+            var forwarding = await ListAsync(InListWindow(q => q.ForwardingStates = [state]));
+            var notifications = await ListAsync(InListWindow(q => q.NotificationStates = [state]));
+
+            CollectionAssert.AreEquivalent(deliveries.Where(d => d.Forwarding == state).Select(d => d.Id).ToArray(), forwarding.Ids(), $"forwarding {state}");
+            CollectionAssert.AreEquivalent(deliveries.Where(d => d.Notification == state).Select(d => d.Id).ToArray(), notifications.Ids(), $"notifications {state}");
+        }
     }
 
     [TestMethod]
@@ -1239,12 +1264,12 @@ public class DeliveryControllerTest
             To = ListWindow.AddMinutes(20),
             MandateIds = [mandates[0].Id],
             UserIds = [users[0].Id],
-            FailedReactionKinds = [ReactionKind.Transfer],
+            ForwardingStates = [SummedUpReactionState.Error],
         });
         var byId = await ListAsync(InListWindow(q =>
         {
             q.IdPrefix = match.Id.ToString(CultureInfo.InvariantCulture);
-            q.FailedReactionKinds = [ReactionKind.Transfer];
+            q.ForwardingStates = [SummedUpReactionState.Error];
         }));
 
         Assert.AreEqual(1, page.TotalCount);
@@ -1276,11 +1301,14 @@ public class DeliveryControllerTest
             d.DeliveredByClient = client;
         });
         var withoutReactions = AddListedDelivery(minutes: 3, d => d.DeliveredByUser = supplier);
+        var retrying = AddListedDelivery(minutes: 4, d => d.DeliveredByUser = supplier);
         context.DeliveryReactions.AddRange(
             NewReaction(forwarded, "ablage", ReactionState.Done),
             NewReaction(forwarded, "meldung", ReactionState.Pending, ReactionKind.Notification),
             NewReaction(failed, "ablage", ReactionState.Error),
-            NewReaction(failed, "archiv", ReactionState.Pending));
+            NewReaction(failed, "archiv", ReactionState.Pending, attempts: 2),
+            NewReaction(retrying, "ablage", ReactionState.Pending, attempts: 2),
+            NewReaction(retrying, "meldung", ReactionState.Pending, ReactionKind.Notification));
         context.SaveChanges();
 
         var list = (await ListAsync(InListWindow())).Items;
@@ -1290,12 +1318,14 @@ public class DeliveryControllerTest
         Assert.AreEqual(supplier.FullName, forwardedResponse.DeliveredByName);
         Assert.IsNull(forwardedResponse.DeliveredByClientId, "a delivery a user made names no client.");
         Assert.AreEqual(forwarded.Mandate.Id, forwardedResponse.Mandate.Id);
-        Assert.AreEqual(ReactionState.Done, forwardedResponse.ForwardingState, "a notification does not hold up the forwarding.");
-        Assert.AreEqual(ReactionState.Pending, forwardedResponse.NotificationState);
+        Assert.AreEqual(SummedUpReactionState.Done, forwardedResponse.ForwardingState, "a notification does not hold up the forwarding.");
+        Assert.AreEqual(SummedUpReactionState.Pending, forwardedResponse.NotificationState);
         Assert.AreEqual("SILENTHARBOR", byId[failed.Id].DeliveredByName);
         Assert.AreEqual(client.Id, byId[failed.Id].DeliveredByClientId);
-        Assert.AreEqual(ReactionState.Error, byId[failed.Id].ForwardingState);
+        Assert.AreEqual(SummedUpReactionState.Error, byId[failed.Id].ForwardingState, "a reaction that gave up holds up the forwarding more than one that retries.");
         Assert.IsNull(byId[failed.Id].NotificationState, "a delivery without notifications has none to sum up.");
+        Assert.AreEqual(SummedUpReactionState.Retrying, byId[retrying.Id].ForwardingState, "a transfer that failed an attempt and waits for the next one retries.");
+        Assert.AreEqual(SummedUpReactionState.Pending, byId[retrying.Id].NotificationState, "a notification that waits for the forwarding has not failed.");
         Assert.IsNull(byId[withoutReactions.Id].ForwardingState);
         Assert.IsNull(byId[withoutReactions.Id].NotificationState);
     }

@@ -1,5 +1,5 @@
 import type { DeliveryDetailResponse, DeliveryPageResponse, DeliveryResponse } from "@/api/generated";
-import { ReactionState } from "@/api/generated";
+import { SummedUpReactionState } from "@/api/generated";
 import {
   closeAlert,
   getGridColumnWidth,
@@ -14,7 +14,7 @@ import { handlePrompt } from "./helpers/promptHelpers";
 const pageOf = (items: DeliveryResponse[]): DeliveryPageResponse => ({ totalCount: items.length, items });
 
 // The seeded deliveries have no reactions, so most tests answer the list with deliveries in different states.
-const delivery = (id: number, forwardingState?: ReactionState, notificationState?: ReactionState) =>
+const delivery = (id: number, forwardingState?: SummedUpReactionState, notificationState?: SummedUpReactionState) =>
   ({
     id,
     date: "2026-10-23T08:00:00Z",
@@ -25,10 +25,11 @@ const delivery = (id: number, forwardingState?: ReactionState, notificationState
     notificationState,
   }) satisfies DeliveryResponse;
 const deliveries: DeliveryResponse[] = [
-  delivery(9001, ReactionState.Done, ReactionState.Done),
-  delivery(9002, ReactionState.Done, ReactionState.Error),
-  delivery(9003, ReactionState.Pending, ReactionState.Pending),
+  delivery(9001, SummedUpReactionState.Done, SummedUpReactionState.Done),
+  delivery(9002, SummedUpReactionState.Done, SummedUpReactionState.Error),
+  delivery(9003, SummedUpReactionState.Pending, SummedUpReactionState.Pending),
   delivery(9004),
+  delivery(9005, SummedUpReactionState.Retrying, SummedUpReactionState.Pending),
 ];
 const detail = (id: number): DeliveryDetailResponse => ({
   id,
@@ -100,6 +101,9 @@ describe("Admin deliveries with reactions", () => {
       .find('[data-field="forwardingState"] [data-cy="reactionState-pending"]')
       .should("exist");
     getGridRowThatContains("deliveries-grid", "9004").find('[data-cy^="reactionState-"]').should("not.exist");
+    getGridRowThatContains("deliveries-grid", "9005")
+      .find('[data-field="forwardingState"] [data-cy="reactionState-retrying"]')
+      .should("contain", "Retrying");
   });
 
   it("opens the page of a delivery without reactions by a click on its row", () => {
@@ -125,14 +129,18 @@ describe("Admin delivery filters", () => {
     cy.visit("/admin/deliveries");
     cy.wait("@deliveries");
 
-    pickOption("deliveryFilter-failed", "Forwarding");
-    pickOption("deliveryFilter-failed", "Notifications");
+    pickOption("deliveryFilter-forwarding", "Failed");
+    pickOption("deliveryFilter-forwarding", "Retrying");
+    pickOption("deliveryFilter-notifications", "Failed");
     latestQuery(query => {
-      expect(query.getAll("failedReactionKinds")).to.deep.equal(["transfer", "notification"]);
+      expect(query.getAll("forwardingStates")).to.deep.equal(["error", "retrying"]);
+      expect(query.getAll("notificationStates")).to.deep.equal(["error"]);
       expect(query.get("page")).to.equal("0");
     });
     cy.location("search").should(search => {
-      expect(new URLSearchParams(search).getAll("failed")).to.deep.equal(["transfer", "notification"]);
+      const address = new URLSearchParams(search);
+      expect(address.getAll("forwarding")).to.deep.equal(["error", "retrying"]);
+      expect(address.getAll("notifications")).to.deep.equal(["error"]);
     });
 
     searchField().type("12");
@@ -151,7 +159,27 @@ describe("Admin delivery filters", () => {
     cy.location("search").should("equal", "");
     latestQuery(query => {
       expect(query.has("idPrefix")).to.equal(false);
-      expect(query.has("failedReactionKinds")).to.equal(false);
+      expect(query.has("forwardingStates")).to.equal(false);
+      expect(query.has("notificationStates")).to.equal(false);
+    });
+  });
+
+  it("offers the states the columns show, the one that holds a delivery up the most first", () => {
+    cy.visit("/admin/deliveries");
+    cy.wait("@deliveries");
+
+    ["deliveryFilter-forwarding", "deliveryFilter-notifications"].forEach(filter => {
+      cy.dataCy(filter).click();
+      cy.get('[role="listbox"] [role="option"]').should(options => {
+        expect([...options].map(option => option.innerText.trim())).to.deep.equal([
+          "Failed",
+          "Retrying",
+          "Running",
+          "Pending",
+          "Done",
+        ]);
+      });
+      cy.get("body").type("{esc}");
     });
   });
 
@@ -195,13 +223,15 @@ describe("Admin delivery filters", () => {
 
   it("sets no filter with what it cannot read in the address", () => {
     cy.visit(
-      "/admin/deliveries?failed=transfer&failed=bogus&failed=error&mandate=abc&deliveredBy=foo" +
+      "/admin/deliveries?forwarding=error&forwarding=bogus&forwarding=transfer&notifications=Done" +
+        "&notifications=retrying&mandate=abc&deliveredBy=foo" +
         "&deliveredBy=user:7&id=1a&from=xyz&page=-1",
     );
 
     cy.wait("@deliveries").then(({ request }) => {
       const query = new URL(request.url).searchParams;
-      expect(query.getAll("failedReactionKinds")).to.deep.equal(["transfer"]);
+      expect(query.getAll("forwardingStates")).to.deep.equal(["error"]);
+      expect(query.getAll("notificationStates")).to.deep.equal(["retrying"]);
       expect(query.getAll("userIds")).to.deep.equal(["7"]);
       ["mandateIds", "machineClientIds", "idPrefix", "from"].forEach(name =>
         expect(query.has(name), name).to.equal(false),
@@ -212,7 +242,7 @@ describe("Admin delivery filters", () => {
   });
 
   it("returns from a delivery and after deleting it to the filtered list", () => {
-    const filtered = "?failed=transfer&id=900";
+    const filtered = "?forwarding=error&id=900";
     cy.intercept("GET", "/api/v1/delivery/9001", { statusCode: 200, body: detail(9001) }).as("delivery");
     cy.intercept("DELETE", "/api/v1/delivery/9001", { statusCode: 200 }).as("deleteDelivery");
     cy.visit(`/admin/deliveries${filtered}`);
@@ -226,7 +256,7 @@ describe("Admin delivery filters", () => {
     cy.location("pathname").should("eq", "/admin/deliveries");
     cy.location("search").should("equal", filtered);
     latestQuery(query => {
-      expect(query.getAll("failedReactionKinds")).to.deep.equal(["transfer"]);
+      expect(query.getAll("forwardingStates")).to.deep.equal(["error"]);
       expect(query.get("idPrefix")).to.equal("900");
     });
     searchField().should("have.value", "900");
@@ -243,7 +273,7 @@ describe("Admin delivery filters", () => {
 
   it("shows the whole list when reached through the menu", () => {
     cy.intercept("GET", "/api/v1/delivery/9001", { statusCode: 200, body: detail(9001) }).as("delivery");
-    cy.visit("/admin/deliveries?failed=transfer");
+    cy.visit("/admin/deliveries?forwarding=error");
     cy.wait("@deliveries");
     getGridRowThatContains("deliveries-grid", "9001").find('[data-field="mandateName"]').click();
     cy.wait("@delivery");
@@ -252,11 +282,11 @@ describe("Admin delivery filters", () => {
 
     cy.location("pathname").should("eq", "/admin/deliveries");
     cy.location("search").should("equal", "");
-    latestQuery(query => expect(query.has("failedReactionKinds")).to.equal(false));
+    latestQuery(query => expect(query.has("forwardingStates")).to.equal(false));
   });
 
   it("clears filters and search when the menu is chosen on the filtered list", () => {
-    cy.visit("/admin/deliveries?failed=transfer&id=900");
+    cy.visit("/admin/deliveries?forwarding=error&id=900");
     cy.wait("@deliveries");
     searchField().should("have.value", "900");
 
@@ -265,7 +295,7 @@ describe("Admin delivery filters", () => {
     cy.location("search").should("equal", "");
     searchField().should("have.value", "");
     latestQuery(query => {
-      expect(query.has("failedReactionKinds")).to.equal(false);
+      expect(query.has("forwardingStates")).to.equal(false);
       expect(query.has("idPrefix")).to.equal(false);
     });
   });
@@ -278,9 +308,9 @@ describe("Admin deliveries loading again", () => {
     let answer: "waiting" | "forwarded" | "failing" | "more" = "waiting";
     const answers = { waiting: 0, forwarded: 0, failing: 0, more: 0 };
     const pages = {
-      waiting: pageOf([delivery(9003, ReactionState.Pending)]),
-      forwarded: pageOf([delivery(9005), delivery(9003, ReactionState.Done)]),
-      more: pageOf([delivery(9006), delivery(9005), delivery(9003, ReactionState.Done)]),
+      waiting: pageOf([delivery(9003, SummedUpReactionState.Pending)]),
+      forwarded: pageOf([delivery(9005), delivery(9003, SummedUpReactionState.Done)]),
+      more: pageOf([delivery(9006), delivery(9005), delivery(9003, SummedUpReactionState.Done)]),
     };
     const startClock = holdAnswersUntilClock({ method: "GET", pathname: "/api/v1/delivery" }, request => {
       answers[answer]++;

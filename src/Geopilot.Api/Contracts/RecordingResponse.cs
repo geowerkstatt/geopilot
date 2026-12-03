@@ -60,8 +60,8 @@ public record RecordingResponse(
     RecordingStarter? StartedBy,
     MandateReference? Mandate,
     RecordingOutcome Outcome,
-    ReactionState? ForwardingState,
-    ReactionState? NotificationState,
+    SummedUpReactionState? ForwardingState,
+    SummedUpReactionState? NotificationState,
     List<RecordingSummaryResponse> Attempts);
 
 /// <summary>

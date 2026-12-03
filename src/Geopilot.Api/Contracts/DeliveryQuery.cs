@@ -1,5 +1,4 @@
-﻿using Geopilot.Api.Models;
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 
 namespace Geopilot.Api.Contracts;
 
@@ -42,12 +41,19 @@ public class DeliveryQuery
     public List<int> MachineClientIds { get; set; } = [];
 
     /// <summary>
-    /// Only deliveries with a reaction of one of these kinds that gave up (<see cref="ReactionState.Error"/>), whose
-    /// column in the list therefore shows <see cref="ReactionState.Error"/> too. Unlike the other states, a reaction stays
-    /// on it until an administrator resets it. At most 100.
+    /// Only deliveries whose transfers sum up to one of these states, as <see cref="DeliveryResponse.ForwardingState"/>
+    /// shows it. A delivery without transfers matches none. At most 100.
     /// </summary>
     [MaxLength(MaxFilterValues)]
-    public List<ReactionKind> FailedReactionKinds { get; set; } = [];
+    public List<SummedUpReactionState> ForwardingStates { get; set; } = [];
+
+    /// <summary>
+    /// Only deliveries whose notifications sum up to one of these states, as
+    /// <see cref="DeliveryResponse.NotificationState"/> shows it. A delivery without notifications matches none. At most
+    /// 100.
+    /// </summary>
+    [MaxLength(MaxFilterValues)]
+    public List<SummedUpReactionState> NotificationStates { get; set; } = [];
 
     /// <summary>
     /// Only deliveries whose id, written out, begins with these 1 to 9 digits: <c>12</c> matches 12, 120 and 1234, but

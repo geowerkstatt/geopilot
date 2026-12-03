@@ -83,19 +83,15 @@ internal static class RecordingOutcomes
     /// Loads the summed up states of the transfers and of the notifications of the <paramref name="delivery"/>, each
     /// <see langword="null"/> without delivery, without reactions of its kind or once the delivery is deleted.
     /// </summary>
-    internal static async Task<(ReactionState? Forwarding, ReactionState? Notification)> LoadReactionStatesAsync(Context context, RecordingDelivery? delivery, CancellationToken cancellationToken)
+    internal static async Task<(SummedUpReactionState? Forwarding, SummedUpReactionState? Notification)> LoadReactionStatesAsync(Context context, RecordingDelivery? delivery, CancellationToken cancellationToken)
     {
         if (delivery is null || delivery.Deleted)
             return (null, null);
 
-        var reactions = await context.DeliveryReactions
-            .AsNoTracking()
-            .Where(r => r.DeliveryId == delivery.Id)
-            .Select(r => new { r.Kind, r.State })
-            .ToListAsync(cancellationToken);
+        var reactions = context.DeliveryReactions.AsNoTracking().Where(r => r.DeliveryId == delivery.Id);
         return (
-            reactions.Where(r => r.Kind == ReactionKind.Transfer).Select(r => r.State).SummedUp(),
-            reactions.Where(r => r.Kind == ReactionKind.Notification).Select(r => r.State).SummedUp());
+            await reactions.Where(r => r.Kind == ReactionKind.Transfer).SummedUpAsync(cancellationToken),
+            await reactions.Where(r => r.Kind == ReactionKind.Notification).SummedUpAsync(cancellationToken));
     }
 
     private static RecordingOutcome Outcome(RecordingOutcomeKind kind) => new(kind, null, [], PreflightFailed: false);

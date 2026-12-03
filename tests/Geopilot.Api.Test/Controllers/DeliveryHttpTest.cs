@@ -12,8 +12,8 @@ namespace Geopilot.Api.Controllers;
 public class DeliveryHttpTest
 {
     [TestMethod]
-    [DataRow("failedReactionKinds=transfer")]
-    [DataRow("failedReactionKinds=transfer&failedReactionKinds=notification")]
+    [DataRow("forwardingStates=error")]
+    [DataRow("forwardingStates=error&forwardingStates=retrying&notificationStates=done")]
     [DataRow("idPrefix=123456789")]
     [DataRow("from=2026-10-28T00:00:00Z&to=2026-10-28T00:00:00Z")]
     public async Task ListTakesWhatTheAdministrationSends(string query)
@@ -56,21 +56,22 @@ public class DeliveryHttpTest
     }
 
     [TestMethod]
-    public async Task ListRejectsAnUnknownReactionKind()
+    public async Task ListRejectsAnUnknownReactionState()
     {
-        var response = await GetListAsync("failedReactionKinds=notAKind&page=0&pageSize=25");
+        var response = await GetListAsync("forwardingStates=notAState&page=0&pageSize=25");
 
-        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode, "A kind the binder does not know must not be dropped silently.");
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode, "A state the binder does not know must not be dropped silently.");
     }
 
     [TestMethod]
     [DataRow("mandateIds")]
     [DataRow("userIds")]
     [DataRow("machineClientIds")]
-    [DataRow("failedReactionKinds")]
+    [DataRow("forwardingStates")]
+    [DataRow("notificationStates")]
     public async Task ListTakesAHundredValuesOfAFilterAndNoMore(string filter)
     {
-        var value = filter == "failedReactionKinds" ? "transfer" : "1";
+        var value = filter.EndsWith("States", StringComparison.Ordinal) ? "retrying" : "1";
         string Values(int count) => string.Join("&", Enumerable.Repeat($"{filter}={value}", count));
 
         var hundred = await GetListAsync($"{Values(100)}&page=0&pageSize=25");

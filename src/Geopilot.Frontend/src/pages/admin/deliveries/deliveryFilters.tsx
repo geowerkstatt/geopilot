@@ -1,10 +1,11 @@
 import { FC, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Theme, useMediaQuery } from "@mui/material";
-import { ReactionKind } from "../../../api/generated";
+import { SummedUpReactionState } from "../../../api/generated";
 import { TranslationKey } from "../../../appInterfaces";
 import { FilterBar } from "../../../components/filterBar.tsx";
 import { FormAutocomplete, FormInput, FormValueType } from "../../../components/form/form.ts";
+import { reactionStateLabelKey } from "../../../components/grids/reactionState.ts";
 import { FilterOption, toFilterOptions, useFilterOptions } from "../../../hooks/useFilterOptions.ts";
 import { parseAsId } from "../listQuery.ts";
 import { DeliveryFilterValues, emptyDeliveryFilters } from "./deliveryQuery.ts";
@@ -16,9 +17,12 @@ interface DeliveryFiltersProps {
   onChange: (values: DeliveryFilterValues, idPrefix: string) => void;
 }
 
-type ListField = "deliveredBy" | "mandateIds" | "failed";
+type ListField = "deliveredBy" | "mandateIds" | "forwarding" | "notifications";
 
-/** The filters of the list of deliveries: period, who delivered, mandate and failed reactions, plus a search by id. */
+/**
+ * The filters of the list of deliveries: period, who delivered, mandate and the states of the forwarding and of the
+ * notifications, plus a search by id.
+ */
 export const DeliveryFilters: FC<DeliveryFiltersProps> = ({ values, idPrefix, onChange }) => {
   const { t } = useTranslation();
   const { userOrClientOptions, mandateOptions } = useFilterOptions();
@@ -28,11 +32,10 @@ export const DeliveryFilters: FC<DeliveryFiltersProps> = ({ values, idPrefix, on
   const searchText = typed.idPrefix === idPrefix ? typed.text : idPrefix;
   const narrow = useMediaQuery((theme: Theme) => theme.breakpoints.down("md"), { noSsr: true });
 
-  // Named like the columns that show the failure.
-  const failedOptions = toFilterOptions([
-    { value: ReactionKind.Transfer, name: t("forwarding") },
-    { value: ReactionKind.Notification, name: t("notifications") },
-  ]);
+  // The states as the columns show them, in the order of what holds the reactions up the most.
+  const stateOptions = toFilterOptions(
+    Object.values(SummedUpReactionState).map(state => ({ value: state, name: t(reactionStateLabelKey[state]) })),
+  );
 
   const changeSearch = (text: string) => {
     // An empty field shows all ids again; other text that is no id leaves the list as it is.
@@ -70,7 +73,7 @@ export const DeliveryFilters: FC<DeliveryFiltersProps> = ({ values, idPrefix, on
       activeFilterCount={Object.values(values).filter(value => value.length > 0).length}
       onClearFilters={clearFilters}
       collapsible={narrow}
-      columns={5}
+      columns={6}
       dataCy="deliveryFilters">
       <FormInput
         type={FormValueType.DateTime}
@@ -88,7 +91,8 @@ export const DeliveryFilters: FC<DeliveryFiltersProps> = ({ values, idPrefix, on
       />
       {listFilter("deliveredBy", "deliveredBy", userOrClientOptions, "deliveryFilter-deliveredBy")}
       {listFilter("mandateIds", "mandate", mandateOptions, "deliveryFilter-mandate")}
-      {listFilter("failed", "failedReactions", failedOptions, "deliveryFilter-failed")}
+      {listFilter("forwarding", "forwarding", stateOptions, "deliveryFilter-forwarding")}
+      {listFilter("notifications", "notifications", stateOptions, "deliveryFilter-notifications")}
     </FilterBar>
   );
 };

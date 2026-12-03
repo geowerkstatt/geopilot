@@ -2,7 +2,7 @@ import { FC, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Box, CircularProgress, Link, Stack, SxProps, Tab, Tabs, Theme, Typography } from "@mui/material";
-import { ReactionState, RecordingOutcomeKind, RecordingResponse } from "../../../api/generated";
+import { RecordingOutcomeKind, RecordingResponse, SummedUpReactionState } from "../../../api/generated";
 import { NEOGEO_FONTWEIGHT_BOLD, NEOGEO_FONTWEIGHT_REGULAR, px2rem } from "../../../appTheme.ts";
 import { AdminDetailHeader } from "../../../components/adminDetailHeader.tsx";
 import { useCapabilities } from "../../../components/capabilities/capabilitiesInterface.ts";
@@ -96,7 +96,10 @@ export const RecordingDetail: FC = () => {
   // shortcut: polls the whole protocol; a call for the states of the reactions alone if the steps make it slow.
   const shownRun = loaded?.jobId === jobId ? loaded?.run : undefined;
   const reactionsOpen = [shownRun?.forwardingState, shownRun?.notificationState].some(
-    state => state === ReactionState.Pending || state === ReactionState.Running,
+    state =>
+      state === SummedUpReactionState.Retrying ||
+      state === SummedUpReactionState.Running ||
+      state === SummedUpReactionState.Pending,
   );
   const loadCount = useReloadCount(reactionsOpen, loaded);
 

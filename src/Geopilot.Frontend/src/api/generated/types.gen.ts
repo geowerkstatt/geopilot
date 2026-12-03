@@ -410,8 +410,8 @@ export type DeliveryResponse = {
    * The machine client that delivered, null when a user did.
    */
   deliveredByClientId?: number | null;
-  forwardingState?: ReactionState;
-  notificationState?: ReactionState;
+  forwardingState?: SummedUpReactionState;
+  notificationState?: SummedUpReactionState;
 };
 
 /**
@@ -1273,8 +1273,8 @@ export type RecordingResponse = {
   startedBy?: RecordingStarter;
   mandate?: MandateReference;
   outcome: RecordingOutcome;
-  forwardingState?: ReactionState;
-  notificationState?: ReactionState;
+  forwardingState?: SummedUpReactionState;
+  notificationState?: SummedUpReactionState;
   /**
    * The attempts of the delivery the run belongs to, newest first and this run among them. A run without Geopilot.Api.Contracts.RecordingResponse.ClientReference is the only attempt of its delivery.
    */
@@ -1746,6 +1746,26 @@ export const SubmissionState = {
 export type SubmissionState = (typeof SubmissionState)[keyof typeof SubmissionState];
 
 /**
+ * The reactions of one kind of a delivery summed up, as the administration shows and filters them. For the transfers
+ * this is the state of the forwarding. The values come in the order of what holds the reactions up the most, so the
+ * first value any of them has is their summed up state.
+ */
+export const SummedUpReactionState = {
+  Error: "error",
+  Retrying: "retrying",
+  Running: "running",
+  Pending: "pending",
+  Done: "done",
+} as const;
+
+/**
+ * The reactions of one kind of a delivery summed up, as the administration shows and filters them. For the transfers
+ * this is the state of the forwarding. The values come in the order of what holds the reactions up the most, so the
+ * first value any of them has is their summed up state.
+ */
+export type SummedUpReactionState = (typeof SummedUpReactionState)[keyof typeof SummedUpReactionState];
+
+/**
  * The upload settings response schema.
  */
 export type UploadSettingsResponse = {
@@ -1905,11 +1925,16 @@ export type GetApiV1DeliveryData = {
      */
     MachineClientIds?: Array<number>;
     /**
-     * Only deliveries with a reaction of one of these kinds that gave up (Geopilot.Api.Models.ReactionState.Error), whose
-     * column in the list therefore shows Geopilot.Api.Models.ReactionState.Error too. Unlike the other states, a reaction stays
-     * on it until an administrator resets it. At most 100.
+     * Only deliveries whose transfers sum up to one of these states, as Geopilot.Api.Contracts.DeliveryResponse.ForwardingState
+     * shows it. A delivery without transfers matches none. At most 100.
      */
-    FailedReactionKinds?: Array<ReactionKind>;
+    ForwardingStates?: Array<SummedUpReactionState>;
+    /**
+     * Only deliveries whose notifications sum up to one of these states, as
+     * Geopilot.Api.Contracts.DeliveryResponse.NotificationState shows it. A delivery without notifications matches none. At most
+     * 100.
+     */
+    NotificationStates?: Array<SummedUpReactionState>;
     /**
      * Only deliveries whose id, written out, begins with these 1 to 9 digits: `12` matches 12, 120 and 1234, but
      * not 312.

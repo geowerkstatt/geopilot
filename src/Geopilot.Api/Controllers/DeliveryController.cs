@@ -217,45 +217,53 @@ public class DeliveryController : ControllerBase
         // Trace, because the admin pages poll this endpoint.
         logger.LogTrace("User <{UserId}> accessed the list of deliveries", user.AuthIdentifier);
 
-        var deliveries = FilterDeliveries(context.Deliveries.AsNoTracking(), context.DeliveryReactions, query);
-        var totalCount = await deliveries.CountAsync(cancellationToken);
-        var pageDeliveries = await deliveries
-            .OrderByDescending(d => d.Date)
-            .ThenByDescending(d => d.Id)
-            .Skip(query.Page * query.PageSize)
-            .Take(query.PageSize)
+        // The database sums up the reactions of each kind, so that the list filters by the very states it shows.
+        var deliveries = FilterDeliveries(context.Deliveries.AsNoTracking(), query)
             .Select(d => new
             {
-                d.Id,
-                d.Date,
-                Mandate = new MandateReference(d.Mandate.Id, d.Mandate.Name),
-                DeliveredByName = d.DeliveredByUser != null ? d.DeliveredByUser.FullName : (d.DeliveredByClient != null ? d.DeliveredByClient.Name : string.Empty),
-                d.DeliveredByClientId,
-                Reactions = context.DeliveryReactions
-                    .Where(r => r.DeliveryId == d.Id)
-                    .Select(r => new { r.Kind, r.State })
-                    .ToList(),
-            })
+                Delivery = d,
+                ForwardingState = context.DeliveryReactions
+                    .Where(r => r.DeliveryId == d.Id && r.Kind == ReactionKind.Transfer)
+                    .Select(ReactionExtensions.ShownState)
+                    .Select(state => (SummedUpReactionState?)state)
+                    .Min(),
+                NotificationState = context.DeliveryReactions
+                    .Where(r => r.DeliveryId == d.Id && r.Kind == ReactionKind.Notification)
+                    .Select(ReactionExtensions.ShownState)
+                    .Select(state => (SummedUpReactionState?)state)
+                    .Min(),
+            });
+        var forwardingStates = query.ForwardingStates;
+        var notificationStates = query.NotificationStates;
+        if (forwardingStates.Count > 0)
+            deliveries = deliveries.Where(d => d.ForwardingState != null && forwardingStates.Contains(d.ForwardingState.Value));
+        if (notificationStates.Count > 0)
+            deliveries = deliveries.Where(d => d.NotificationState != null && notificationStates.Contains(d.NotificationState.Value));
+
+        var totalCount = await deliveries.CountAsync(cancellationToken);
+        var pageDeliveries = await deliveries
+            .OrderByDescending(d => d.Delivery.Date)
+            .ThenByDescending(d => d.Delivery.Id)
+            .Skip(query.Page * query.PageSize)
+            .Take(query.PageSize)
+            .Select(d => new DeliveryResponse(
+                d.Delivery.Id,
+                d.Delivery.Date,
+                new MandateReference(d.Delivery.Mandate.Id, d.Delivery.Mandate.Name),
+                d.Delivery.DeliveredByUser != null ? d.Delivery.DeliveredByUser.FullName : (d.Delivery.DeliveredByClient != null ? d.Delivery.DeliveredByClient.Name : string.Empty),
+                d.Delivery.DeliveredByClientId,
+                d.ForwardingState,
+                d.NotificationState))
             .ToListAsync(cancellationToken);
 
-        return Ok(new DeliveryPageResponse(totalCount, pageDeliveries
-            .Select(d => new DeliveryResponse(
-                d.Id,
-                d.Date,
-                d.Mandate,
-                d.DeliveredByName,
-                d.DeliveredByClientId,
-                d.Reactions.Where(r => r.Kind == ReactionKind.Transfer).Select(r => r.State).SummedUp(),
-                d.Reactions.Where(r => r.Kind == ReactionKind.Notification).Select(r => r.State).SummedUp()))
-            .ToList()));
+        return Ok(new DeliveryPageResponse(totalCount, pageDeliveries));
     }
 
-    private static IQueryable<Delivery> FilterDeliveries(IQueryable<Delivery> deliveries, IQueryable<DeliveryReaction> reactions, DeliveryQuery query)
+    private static IQueryable<Delivery> FilterDeliveries(IQueryable<Delivery> deliveries, DeliveryQuery query)
     {
         var mandateIds = query.MandateIds;
         var userIds = query.UserIds;
         var machineClientIds = query.MachineClientIds;
-        var failedReactionKinds = query.FailedReactionKinds;
 
         if (query.From?.AsUtc() is { } from)
             deliveries = deliveries.Where(d => d.Date >= from);
@@ -268,16 +276,6 @@ public class DeliveryController : ControllerBase
             deliveries = deliveries.Where(d =>
                 (d.DeliveredByUserId != null && userIds.Contains(d.DeliveredByUserId.Value))
                 || (d.DeliveredByClientId != null && machineClientIds.Contains(d.DeliveredByClientId.Value)));
-        }
-
-        // Error comes first when the column sums the reactions of a kind up, so a delivery matches exactly when the
-        // column of a chosen kind shows Error.
-        if (failedReactionKinds.Count > 0)
-        {
-            var failed = reactions
-                .Where(r => r.State == ReactionState.Error && failedReactionKinds.Contains(r.Kind))
-                .Select(r => r.DeliveryId);
-            deliveries = deliveries.Where(d => failed.Contains(d.Id));
         }
 
         // The id as text, by concatenation, since ToString with a culture does not translate to SQL. The prefix holds
@@ -343,7 +341,7 @@ public class DeliveryController : ControllerBase
             .ToListAsync();
 
         // The STAC catalog shows a delivery once its uploader can no longer delete it and all its transfers are done.
-        var forwarded = reactions.Where(r => r.Kind == ReactionKind.Transfer).Select(r => r.State).SummedUp() is null or ReactionState.Done;
+        var forwarded = !reactions.Exists(r => r.Kind == ReactionKind.Transfer && r.State != ReactionState.Done);
         var inStac = forwarded && deliveryOptions.Value.GetDeleteWindowEnd(delivery.Date) <= DateTime.UtcNow;
         var stacItem = inStac ? new StacItemReference(StacConverter.CollectionId(delivery.Mandate.Id), StacConverter.ItemId(delivery.Id)) : null;
 

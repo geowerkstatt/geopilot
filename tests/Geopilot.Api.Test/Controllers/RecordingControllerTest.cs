@@ -234,8 +234,8 @@ public sealed class RecordingControllerTest
 
         var response = ActionResultAssert.IsOkObjectResult<RecordingResponse>(await controller.Get(run.JobId, CancellationToken.None));
 
-        Assert.AreEqual(ReactionState.Pending, response.ForwardingState);
-        Assert.AreEqual(ReactionState.Error, response.NotificationState);
+        Assert.AreEqual(SummedUpReactionState.Pending, response.ForwardingState);
+        Assert.AreEqual(SummedUpReactionState.Error, response.NotificationState);
     }
 
     [TestMethod]
