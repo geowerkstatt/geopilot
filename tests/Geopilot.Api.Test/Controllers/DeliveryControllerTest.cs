@@ -26,7 +26,8 @@ namespace Geopilot.Api.Controllers;
 [TestClass]
 public class DeliveryControllerTest
 {
-    private Mock<IProcessingService> processingServiceMock;
+    private static readonly DateTime ListWindow = new(2100, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
     private Mock<IMandateService> mandateServiceMock;
     private Mock<IAssetHandler> assetHandlerMock;
     private Mock<ILogger<DeliveryController>> loggerMock;
@@ -43,7 +44,6 @@ public class DeliveryControllerTest
     {
         loggerMock = new Mock<ILogger<DeliveryController>>();
         creationLoggerMock = new Mock<ILogger<DeliveryCreationService>>();
-        processingServiceMock = new Mock<IProcessingService>(MockBehavior.Strict);
         mandateServiceMock = new Mock<IMandateService>(MockBehavior.Strict);
         assetHandlerMock = new Mock<IAssetHandler>(MockBehavior.Strict);
         context = AssemblyInitialize.DbFixture.GetTestContext();
@@ -52,7 +52,7 @@ public class DeliveryControllerTest
 
         // The creation service is wired up for real, not mocked: these tests cover the delivery rules, which
         // moved into it, and mocking it here would leave those rules untested.
-        var creationService = new DeliveryCreationService(creationLoggerMock.Object, context, processingServiceMock.Object, mandateServiceMock.Object, assetHandlerMock.Object, Mock.Of<IPipelineFactory>(), deliveryOptionsMock.Object);
+        var creationService = new DeliveryCreationService(creationLoggerMock.Object, context, mandateServiceMock.Object, assetHandlerMock.Object, Mock.Of<IPipelineFactory>(), deliveryOptionsMock.Object, Options.Create(new ProcessingOptions { JobTimeout = TimeSpan.FromMinutes(5), JobRetention = TimeSpan.FromHours(1) }));
         authorizationServiceMock = new Mock<IAuthorizationService>();
         authorizationServiceMock
             .Setup(s => s.AuthorizeAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<object?>(), GeopilotPolicies.Admin))
@@ -70,7 +70,6 @@ public class DeliveryControllerTest
         // Dispose first: a failing VerifyAll would otherwise leave the test transaction open, and its uncommitted
         // rows block every parallel test that inserts the same unique key until that test times out.
         context.Dispose();
-        processingServiceMock.VerifyAll();
         mandateServiceMock.VerifyAll();
         assetHandlerMock.VerifyAll();
         loggerMock.VerifyAll();
@@ -129,9 +128,6 @@ public class DeliveryControllerTest
     public async Task CreateFailsJobNotFound()
     {
         var guid = Guid.NewGuid();
-        processingServiceMock
-            .Setup(s => s.GetJob(guid))
-            .Returns(default(ProcessingJob?));
         deliveryController.SetupTestUser(context.Users.First());
 
         var deliveriesCount = context.Deliveries.Count();
@@ -564,9 +560,10 @@ public class DeliveryControllerTest
     public async Task CreateRecordsAnUnexpectedErrorAndRethrowsIt()
     {
         deliveryController.SetupTestUser(context.Users.First());
-        var jobId = Guid.NewGuid();
-        var failure = new InvalidOperationException("The job store went away.");
-        processingServiceMock.Setup(s => s.GetJob(jobId)).Throws(failure);
+        var failure = new InvalidOperationException("The mandate lookup went away.");
+        var mandateId = context.Mandates.First().Id;
+        var jobId = context.AddRun(mandateId);
+        mandateServiceMock.Setup(s => s.MayDeliverAsync(mandateId, It.IsAny<Supplier>())).ThrowsAsync(failure);
 
         var thrown = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => deliveryController.Create(new DeliveryRequest { JobId = jobId }));
 
@@ -611,10 +608,10 @@ public class DeliveryControllerTest
     }
 
     private void AssertDeliveryFailureRecorded(Guid jobId, string reason)
-        => recorderMock.Verify(r => r.RecordDeliveryFailedAsync(jobId, reason), Times.Once());
+        => recorderMock.Verify(r => r.RecordDeliveryFailedAsync(jobId, reason, It.IsAny<CancellationToken>()), Times.Once());
 
     private void AssertNoDeliveryFailureRecorded()
-        => recorderMock.Verify(r => r.RecordDeliveryFailedAsync(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never());
+        => recorderMock.Verify(r => r.RecordDeliveryFailedAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never());
 
     private void SetupJobPersistence(Guid jobId)
     {
@@ -626,26 +623,9 @@ public class DeliveryControllerTest
 
     private Guid SetupProcessingJob(int? mandateId = null, ProcessingState jobState = ProcessingState.Success, bool mayDeliver = true)
     {
-        var guid = Guid.NewGuid();
-
-        // The pipeline always reports Success, so a refused delivery shows that the gate reads the job state:
-        // the job only becomes deliverable once its delivery files are staged.
-        var pipelineMock = new Mock<IPipeline>();
-        pipelineMock.SetupGet(p => p.State).Returns(ProcessingState.Success);
-        pipelineMock.SetupGet(p => p.Steps).Returns(new List<IPipelineStep>());
-        pipelineMock.SetupGet(p => p.DisplayName).Returns(LocalizedText.Empty);
-
-        var job = new ProcessingJob(guid, Guid.NewGuid(), mandateId, DateTime.Now)
-        {
-            Pipeline = pipelineMock.Object,
-            State = jobState,
-            MayDeliver = mayDeliver,
-        };
-
-        processingServiceMock
-            .Setup(s => s.GetJob(guid))
-            .Returns(job);
-        return guid;
+        // Pending and Running are runs that have not settled: the protocol holds no terminal state for them.
+        ProcessingState? terminalState = jobState is ProcessingState.Pending or ProcessingState.Running ? null : jobState;
+        return context.AddRun(mandateId, terminalState, mayDeliver ? PermissionToDeliver.Permitted : PermissionToDeliver.NotPermitted);
     }
 
     [TestMethod]
@@ -1049,28 +1029,46 @@ public class DeliveryControllerTest
     }
 
     [TestMethod]
-    public async Task GetAsAdminReturnsList()
+    public async Task GetCountsAllDeliveries()
     {
-        var admin = context.Users.First(u => u.IsAdmin);
-        deliveryController.SetupTestUser(admin);
+        var page = await ListAsync(new DeliveryQuery());
 
-        var response = (await deliveryController.Get()) as ObjectResult;
-        var list = response?.Value as List<DeliveryResponse>;
+        Assert.AreEqual(context.Deliveries.Count(), page.TotalCount);
+        Assert.HasCount(Math.Min(page.TotalCount, 25), page.Items, "without a page size the list takes 25 a page.");
+    }
 
-        Assert.IsNotNull(list);
-        Assert.HasCount(context.Deliveries.Count(), list);
+    [TestMethod]
+    public async Task GetReturnsTheNewestDeliveriesFirstOnePageAtATime()
+    {
+        var oldest = AddListedDelivery(minutes: 1);
+        var sameTimeFirst = AddListedDelivery(minutes: 2);
+        var sameTimeSecond = AddListedDelivery(minutes: 2);
+        var newest = AddListedDelivery(minutes: 3);
+
+        var first = await ListAsync(new DeliveryQuery { PageSize = 3 });
+        var second = await ListAsync(new DeliveryQuery { PageSize = 3, Page = 1 });
+
+        Assert.AreEqual(context.Deliveries.Count(), first.TotalCount);
+        Assert.AreEqual(context.Deliveries.Count(), second.TotalCount);
+        CollectionAssert.AreEqual(
+            new[] { newest.Id, sameTimeSecond.Id, sameTimeFirst.Id },
+            first.Ids(),
+            "deliveries made at the same time come with the higher id first.");
+        Assert.AreEqual(oldest.Id, second.Ids()[0]);
     }
 
     [TestMethod]
     public async Task GetListsEachDeliveryWithTheStatesOfItsForwardingAndNotifications()
     {
-        deliveryController.SetupTestUser(context.Users.First(u => u.IsAdmin));
         var supplier = context.Users.First(u => !u.IsAdmin);
         var client = context.MachineClients.Add(new MachineClient { AuthIdentifier = Guid.NewGuid().ToString(), Name = "SILENTHARBOR" }).Entity;
-        var forwarded = new Delivery { JobId = Guid.NewGuid(), Mandate = context.Mandates.First(), DeliveredByUser = supplier };
-        var failed = new Delivery { JobId = Guid.NewGuid(), Mandate = context.Mandates.First(), DeliveredByClient = client };
-        var withoutReactions = new Delivery { JobId = Guid.NewGuid(), Mandate = context.Mandates.First(), DeliveredByUser = supplier };
-        context.Deliveries.AddRange(forwarded, failed, withoutReactions);
+        var forwarded = AddListedDelivery(minutes: 1, d => d.DeliveredByUser = supplier);
+        var failed = AddListedDelivery(minutes: 2, d =>
+        {
+            d.DeliveredByUser = null;
+            d.DeliveredByClient = client;
+        });
+        var withoutReactions = AddListedDelivery(minutes: 3, d => d.DeliveredByUser = supplier);
         context.DeliveryReactions.AddRange(
             NewReaction(forwarded, "ablage", ReactionState.Done),
             NewReaction(forwarded, "meldung", ReactionState.Pending, ReactionKind.Notification),
@@ -1078,9 +1076,8 @@ public class DeliveryControllerTest
             NewReaction(failed, "archiv", ReactionState.Pending));
         context.SaveChanges();
 
-        var list = ((await deliveryController.Get()) as ObjectResult)?.Value as List<DeliveryResponse>;
+        var list = (await ListAsync(new DeliveryQuery { PageSize = 100 })).Items;
 
-        Assert.IsNotNull(list);
         var byId = list.ToDictionary(d => d.Id);
         var forwardedResponse = byId[forwarded.Id];
         Assert.AreEqual(supplier.FullName, forwardedResponse.DeliveredByName);
@@ -1356,6 +1353,22 @@ public class DeliveryControllerTest
         Assert.AreEqual(StatusCodes.Status404NotFound, result?.StatusCode);
     }
 
+    private async Task<DeliveryPageResponse> ListAsync(DeliveryQuery query)
+    {
+        deliveryController.SetupTestUser(context.Users.First(u => u.IsAdmin));
+        return ActionResultAssert.IsOkObjectResult<DeliveryPageResponse>(await deliveryController.Get(query, CancellationToken.None));
+    }
+
+    // The deliveries of the list tests lie in the future, so they come before the seeded ones, newest first.
+    private Delivery AddListedDelivery(int minutes, Action<Delivery>? setup = null)
+    {
+        var delivery = new Delivery { JobId = Guid.NewGuid(), Mandate = context.Mandates.First(), DeliveredByUser = context.Users.First(u => !u.IsAdmin), Date = ListWindow.AddMinutes(minutes) };
+        setup?.Invoke(delivery);
+        context.Deliveries.Add(delivery);
+        context.SaveChanges();
+        return delivery;
+    }
+
     private Delivery AddDeliveryWithReactions(params (string ReactionId, ReactionState State)[] reactions)
     {
         var delivery = new Delivery { JobId = Guid.NewGuid(), Mandate = context.Mandates.First(), DeliveredByUser = context.Users.First(u => !u.IsAdmin) };
@@ -1603,4 +1616,10 @@ public class DeliveryControllerTest
             .Setup(s => s.GetMandateForDeliveryAsync(mandateId, Supplier.ForUser(user.Id)))
             .ReturnsAsync(detachedMandate);
     }
+}
+
+// The ids on a page of the list, in their order.
+file static class DeliveryPageResponseExtensions
+{
+    internal static int[] Ids(this DeliveryPageResponse page) => page.Items.Select(d => d.Id).ToArray();
 }

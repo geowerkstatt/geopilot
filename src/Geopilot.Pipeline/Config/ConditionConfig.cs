@@ -1,4 +1,5 @@
 ﻿using Geopilot.PipelineCore.Pipeline;
+using System.ComponentModel.DataAnnotations;
 using YamlDotNet.Serialization;
 
 namespace Geopilot.Pipeline.Config;
@@ -21,6 +22,7 @@ public class ConditionConfig
     /// Gets or sets the boolean expression that is evaluated at runtime.
     /// </summary>
     [YamlMember(Alias = "expression")]
+    [Required(AllowEmptyStrings = false, ErrorMessage = "Condition Expression is required.")]
     public required string Expression { get; set; }
 
     /// <summary>

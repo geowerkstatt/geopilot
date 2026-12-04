@@ -1,4 +1,4 @@
-import { FC, useEffect, useState } from "react";
+import { FC, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Box, CircularProgress, Link, Stack, SxProps, Tab, Tabs, Theme, Typography } from "@mui/material";
@@ -10,6 +10,7 @@ import { GeopilotBox } from "../../../components/styledComponents.ts";
 import { UserOrClientLabel } from "../../../components/userOrClientLabel.tsx";
 import useFetch from "../../../hooks/useFetch.ts";
 import { useLocalized } from "../../../hooks/useLocalized.ts";
+import { useReloadCount } from "../../../hooks/useReloadCount.ts";
 import { SummaryField } from "../deliveries/summaryField.tsx";
 import { PipelineSnapshot } from "./pipelineSnapshot.tsx";
 import { ProcessingStateLabel } from "./processingStateLabel.tsx";
@@ -70,8 +71,6 @@ const folderTabsSx: SxProps<Theme> = theme => ({
 
 const listPath = "/admin/recordings";
 const panelId = "recordingPanel";
-// How often the page loads the recording again while a reaction of its delivery is pending or running.
-const reactionRefreshInterval = 15_000;
 
 /**
  * One recording: who started its job, the other attempts of its delivery, what became of it, its preparation with the
@@ -86,46 +85,67 @@ export const RecordingDetail: FC = () => {
   const { localized } = useLocalized();
   const { machineDeliveryEnabled } = useCapabilities();
   const [loaded, setLoaded] = useState<{ jobId: string; run?: RecordingResponse }>();
+  // The address whose last load failed. Failing again shows no further message, so messages do not pile up while the
+  // page keeps loading; after a load that succeeds, or when another run loads, a failure shows again.
+  const failedUrl = useRef<string | undefined>(undefined);
 
   // The address may spell the id in capitals or without hyphens; the API answers in one form only.
   const jobId = parseJobId(jobIdParam ?? "");
-
-  const [loadCount, setLoadCount] = useState(0);
-
-  useEffect(() => {
-    if (!jobId) {
-      return;
-    }
-    let current = true;
-    fetchApi<RecordingResponse>(`/api/v1/recording/${jobId}`, { errorMessageLabel: "recordingLoadingError" })
-      .then(run => current && setLoaded({ jobId, run }))
-      // useFetch has shown why. A run already shown stays when loading it again fails, as a new object, so that the
-      // page loads it again later while reactions are open; otherwise the page says that there is no such run instead
-      // of waiting.
-      .catch(() => current && setLoaded(previous => (previous?.jobId === jobId ? { ...previous } : { jobId })));
-    return () => {
-      current = false;
-    };
-  }, [fetchApi, jobId, loadCount]);
 
   // shortcut: polls the whole protocol; a call for the states of the reactions alone if the steps make it slow.
   const shownRun = loaded?.jobId === jobId ? loaded?.run : undefined;
   const reactionsOpen = [shownRun?.forwardingState, shownRun?.notificationState].some(
     state => state === ReactionState.Pending || state === ReactionState.Running,
   );
+  const loadCount = useReloadCount(reactionsOpen, loaded);
+
   useEffect(() => {
-    if (!reactionsOpen) {
+    if (!jobId) {
       return;
     }
-    const timer = setTimeout(() => setLoadCount(count => count + 1), reactionRefreshInterval);
-    return () => clearTimeout(timer);
-  }, [reactionsOpen, loaded]);
+    let current = true;
+    const url = `/api/v1/recording/${jobId}`;
+    fetchApi<RecordingResponse>(url, {
+      errorMessageLabel: failedUrl.current === url ? undefined : "recordingLoadingError",
+    })
+      .then(run => {
+        if (current) {
+          failedUrl.current = undefined;
+          setLoaded({ jobId, run });
+        }
+      })
+      // useFetch has shown why, unless it already did for the previous load (failedUrl). A run already shown stays when
+      // loading it again fails, as a new object, so that the page loads it again later while reactions are open;
+      // otherwise the page says that there is no such run instead of waiting.
+      .catch(() => {
+        if (current) {
+          failedUrl.current = url;
+          setLoaded(previous => (previous?.jobId === jobId ? { ...previous } : { jobId }));
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [fetchApi, jobId, loadCount]);
 
   const tab = tabFromHash(location.hash);
   // Switching tabs replaces the entry, so the new entry keeps the query of the list the run was opened from.
   const listQuery = listQueryOf(location.state);
-  const showTab = (value: RecordingTab) =>
-    navigate({ hash: value }, { replace: true, state: listQueryState(listQuery) });
+  const showTab = useCallback(
+    (value: RecordingTab) => navigate({ hash: value }, { replace: true, state: listQueryState(listQuery) }),
+    [navigate, listQuery],
+  );
+  // Reactions wait without events until their first attempt, so a delivery with reactions offers the tab from the start.
+  const hasReactions =
+    !!shownRun && (shownRun.reactionEvents.length > 0 || !!shownRun.forwardingState || !!shownRun.notificationState);
+  // A run without reactions offers no tab for them, so the page must not stay on it.
+  const visibleTab = tab === "reactions" && !hasReactions ? "steps" : tab;
+  // The address always names the tab shown, so a link to another attempt opens that attempt on the same tab.
+  useEffect(() => {
+    if (shownRun && location.hash !== `#${visibleTab}`) {
+      showTab(visibleTab);
+    }
+  }, [shownRun, location.hash, visibleTab, showTab]);
 
   // Back shows the list with the filters and page it was left with; opened from anywhere else, the whole list.
   const goBack = () => navigate({ pathname: listPath, search: listQuery });
@@ -167,10 +187,6 @@ export const RecordingDetail: FC = () => {
       : run.startedBy?.machineClientId != null && machineDeliveryEnabled
         ? `/admin/machine-clients/${run.startedBy.machineClientId}`
         : undefined;
-  // Reactions wait without events until their first attempt, so a delivery with reactions offers the tab from the start.
-  const hasReactions = run.reactionEvents.length > 0 || !!run.forwardingState || !!run.notificationState;
-  // A run without reactions offers no tab for them, so the page must not stay on it.
-  const visibleTab = tab === "reactions" && !hasReactions ? "steps" : tab;
   const tabProps = (value: RecordingTab, label: string) => ({
     value,
     label,

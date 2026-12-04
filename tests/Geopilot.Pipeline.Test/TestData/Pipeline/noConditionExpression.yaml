@@ -1,0 +1,19 @@
+processes:
+  - id: xtf_validator
+    implementation: Geopilot.Pipeline.Processes.XtfValidation.XtfValidatorProcess
+pipelines:
+  - id: ili_validation
+    display_name:
+      en: XTF Validation
+    steps:
+      - id: validation
+        display_name:
+          en: XTF Validation
+        process_id: xtf_validator
+        conditions:
+          post:
+            fail_conditions:
+              - message:
+                  en: Validation failed.
+        input:
+          transferFile: "${upload()}"

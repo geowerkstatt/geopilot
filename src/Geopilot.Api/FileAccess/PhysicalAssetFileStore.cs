@@ -25,4 +25,8 @@ public class PhysicalAssetFileStore : PhysicalJobFileStore, IAssetFileStore
         // directory appears in the asset directory as a whole or not at all.
         Directory.Move(stagedDirectory, directoryProvider.GetAssetDirectoryPath(jobId));
     }
+
+    /// <inheritdoc/>
+    public Task<long> GetSizeAsync(Guid jobId, string fileName, CancellationToken cancellationToken)
+        => Task.FromResult(new FileInfo(GetPath(jobId, fileName)).Length);
 }

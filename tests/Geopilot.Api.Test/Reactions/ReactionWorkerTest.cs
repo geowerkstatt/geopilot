@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Npgsql;
@@ -129,7 +130,54 @@ public class ReactionWorkerTest
         Assert.AreEqual(SupplierKind.User, info.Supplier.Kind);
         Assert.AreEqual("Erika Muster", info.Supplier.Name);
         Assert.AreEqual("erika.muster@example.com", info.Supplier.Email);
-        CollectionAssert.AreEqual(new[] { (FileName, FileContent) }, probe.Files.ToArray());
+        CollectionAssert.AreEqual(new[] { (FileName, FileContent) }, probe.Files.Select(file => (file.Name, file.Content)).ToArray());
+    }
+
+    [TestMethod]
+    public async Task RunNextGivesTheChannelTheHashAndTheSizeOfEveryFile()
+    {
+        const string attachmentName = "Beilage.pdf";
+        delivery.Assets.Add(new Asset { OriginalFilename = attachmentName, SanitizedFilename = attachmentName, FileHash = [4, 5, 6] });
+        context.SaveChanges();
+        using (var attachment = new StreamWriter(assetStore.CreateFile(delivery.JobId, attachmentName)))
+        {
+            attachment.Write("%PDF-1.7");
+        }
+
+        var probe = new ChannelProbe(Answer(Delivered));
+        AddReaction(Probe, ProbeSnapshot(probe));
+
+        using var worker = CreateWorker();
+        await worker.RunNextAsync(CancellationToken.None);
+
+        // The hashes are those of the assets, not of the content: the channel gets what geopilot computed on delivery.
+        CollectionAssert.AreEqual(
+            new[] { (FileName, "010203", 11L), (attachmentName, "040506", 8L) },
+            probe.Files.Select(file => (file.Name, file.Sha256, file.Size)).ToArray());
+    }
+
+    [TestMethod]
+    public async Task RunNextGivesTheChannelALoggerThatNamesTheAttempt()
+    {
+        var probe = new ChannelProbe(Answer(Delivered));
+        AddReaction(Probe, ProbeSnapshot(probe));
+        var channelLoggerMock = new Mock<ILogger>();
+        channelLoggerMock.Setup(logger => logger.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        var loggerFactoryMock = new Mock<ILoggerFactory>();
+        loggerFactoryMock.Setup(factory => factory.CreateLogger(Probe)).Returns(channelLoggerMock.Object);
+
+        using var worker = CreateWorker(loggerFactory: loggerFactoryMock.Object);
+        await worker.RunNextAsync(CancellationToken.None);
+        probe.Logger?.LogInformation("Probe was here.");
+
+        channelLoggerMock.Verify(
+            logger => logger.Log(
+                LogLevel.Information,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((state, _) => state.ToString() == $"[DeliveryId: {delivery.Id}, ReactionId: weitergabe, Attempt: 1] Probe was here."),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
     }
 
     [TestMethod]
@@ -523,7 +571,7 @@ public class ReactionWorkerTest
         return count;
     }
 
-    private ReactionWorker CreateWorker(IServiceScopeFactory? scopeFactory = null)
+    private ReactionWorker CreateWorker(IServiceScopeFactory? scopeFactory = null, ILoggerFactory? loggerFactory = null)
     {
         var options = Options.Create(reactionOptions);
         var pipelineOptionsMock = new Mock<IOptionsMonitor<PipelineOptions>>();
@@ -535,6 +583,7 @@ public class ReactionWorkerTest
             options,
             pipelineOptionsMock.Object,
             Mock.Of<IDirectoryProvider>(),
+            loggerFactory ?? NullLoggerFactory.Instance,
             loggerMock.Object);
     }
 

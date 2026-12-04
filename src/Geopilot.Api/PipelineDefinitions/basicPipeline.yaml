@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../../../docs/pipeline/pipeline-definition.schema.json
 # Beispiel einer Pipeline-Definition. Format, Prozessoren und Plugin-System sind
 # unter docs/pipeline/Pipelines.md dokumentiert.
 processes:
@@ -73,8 +74,8 @@ pipelines:
     display_name:
       en: XTF Validation
       de: XTF Validierung
-      fr: XTF Validation
-      it: XTF Validazione
+      fr: Validation XTF
+      it: Validazione XTF
     steps:
       - id: xtf_matching
         display_name:

@@ -37,7 +37,7 @@ Schritte ohne `refMappingFromPortal` laufen unverändert weiter, mit und ohne Sc
 
 ## Lokal
 
-Das lokale `docker-compose.yml` enthält den Dienst `refdata-update` im Profil `dmav`, zusammen mit der [DMAV-Testwelt](../TestData/Dmav/README.md), und die Testwelt ist gleich aufgebaut wie ein Hosting: Die Dateien aus [`config/refdata-sources.yaml`](../config/refdata-sources.yaml) sind nicht eingecheckt, der Dienst holt sie beim Start nach `TestData/Dmav/repository/`, das der Wrapper als `%REPOSITORIES/dmav@0.1.1` anbietet. Ohne diesen Lauf fehlen sie, und die DMAV-Validierung scheitert. Das Mapping kommt lokal aus dem Admin-Portal: `RefMapping:Enabled` ist in `appsettings.Development.json` gesetzt, der Seed legt den Eintrag der Testwelt an und die DMAV-Pipeline in `basicPipeline_02.yaml` verwendet ihn mit `refMappingFromPortal: true`.
+Das lokale `docker-compose.yml` enthält den Dienst `refdata-update` im Profil `dmav`, zusammen mit der [DMAV-Testwelt](../TestData/Dmav/README.md), und die Testwelt ist gleich aufgebaut wie ein Hosting: Die Dateien aus [`config/refdata-sources.yaml`](../config/refdata-sources.yaml) sind nicht eingecheckt, der Dienst holt sie beim Start nach `TestData/Dmav/repository/`, das der Wrapper als `%REPOSITORIES/dmav@0.1.1` anbietet. Ohne diesen Lauf fehlen sie, und die DMAV-Validierung scheitert. Das Mapping kommt lokal aus dem Admin-Portal: `RefMapping:Enabled` ist in `appsettings.Development.json` gesetzt, der Seed legt den Eintrag der Testwelt an und die DMAV-Pipeline in `basicPipeline.yaml` verwendet ihn mit `refMappingFromPortal: true`.
 
 ```bash
 docker compose --profile dmav up -d

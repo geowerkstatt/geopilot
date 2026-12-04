@@ -10,7 +10,8 @@ import {
   RecordingStepResponse,
   StepState,
 } from "../../src/api/generated";
-import { loginAsAdmin } from "./helpers/appHelpers";
+import { closeAlert, loginAsAdmin } from "./helpers/appHelpers";
+import { holdAnswersUntilClock, tickUntil } from "./helpers/clockHelpers";
 
 const jobId = "6f7cdfa3-c20a-44bc-bc6c-8771bfadcc8a";
 
@@ -27,16 +28,6 @@ const transferAttempt = {
   state: ReactionState.Done,
   message: { en: "Delivered to the target." },
 };
-
-// Moves the clock of the page on by the time between two loads until the check passes. The page sets its timer a
-// moment after an answer arrived, so a single tick could come before it.
-const tickUntil = (check: () => void) =>
-  cy.clock().then(clock =>
-    cy.wrap(null).should(() => {
-      clock.tick(15_000);
-      check();
-    }),
-  );
 
 // The seeded database holds no runs, so the run is answered from a fixture.
 describe("Recording", () => {
@@ -289,16 +280,9 @@ describe("Recording", () => {
     // The answer follows the test: the transfer waits, then loading fails, then the first attempt went through.
     let answer: "waiting" | "failing" | "attempted" = "waiting";
     const answers = { waiting: 0, failing: 0, attempted: 0 };
-    // The first answer waits for the test, so that the page sets its timer on the clock the test moves.
-    let requested = false;
-    let answerFirst: () => void = () => undefined;
-    const firstAnswerDue = new Promise<void>(resolve => {
-      answerFirst = resolve;
-    });
+    let startClock: () => void = () => undefined;
     cy.fixture("recording.json").then(run => {
-      cy.intercept({ method: "GET", pathname: `/api/v1/recording/${jobId}` }, async request => {
-        requested = true;
-        await firstAnswerDue;
+      startClock = holdAnswersUntilClock({ method: "GET", pathname: `/api/v1/recording/${jobId}` }, request => {
         answers[answer]++;
         if (answer === "failing") {
           request.reply({
@@ -324,9 +308,7 @@ describe("Recording", () => {
     });
 
     cy.visit(`/admin/recordings/${jobId}#reactions`);
-    cy.wrap(null).should(() => expect(requested, "run requested").to.equal(true));
-    cy.clock(Date.now(), ["setTimeout", "clearTimeout"]);
-    cy.then(() => answerFirst());
+    cy.then(() => startClock());
     cy.dataCy("reactionEventsNone").should("be.visible");
 
     cy.then(() => {
@@ -339,6 +321,62 @@ describe("Recording", () => {
     tickUntil(() => expect(answers.attempted, "loads after the failed one").to.be.greaterThan(0));
 
     cy.dataCy("reactionEvent-0").should("be.visible");
+  });
+
+  it("reports loads that keep failing once, until one succeeds", () => {
+    // The answer follows the test: the transfer waits, then loading fails, then the first attempt failed and the
+    // transfer waits for the next one.
+    let answer: "waiting" | "failing" | "retrying" = "waiting";
+    const answers = { waiting: 0, failing: 0, retrying: 0 };
+    let startClock: () => void = () => undefined;
+    cy.fixture("recording.json").then(run => {
+      startClock = holdAnswersUntilClock({ method: "GET", pathname: `/api/v1/recording/${jobId}` }, request => {
+        answers[answer]++;
+        if (answer === "failing") {
+          request.reply({
+            statusCode: 500,
+            body: { title: "An error occurred while processing your request.", status: 500 },
+          });
+        } else {
+          const failedAttempt = {
+            ...transferAttempt,
+            state: ReactionState.Error,
+            message: { en: "The target did not answer." },
+          };
+          request.reply({
+            ...run,
+            forwardingState: ReactionState.Pending,
+            notificationState: null,
+            reactionEvents: answer === "retrying" ? [failedAttempt] : [],
+          });
+        }
+      });
+    });
+
+    cy.visit(`/admin/recordings/${jobId}#reactions`);
+    cy.then(() => startClock());
+    cy.dataCy("reactionEventsNone").should("be.visible");
+
+    cy.then(() => {
+      answer = "failing";
+    });
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(0));
+    closeAlert("An error occurred while loading the recording");
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(1));
+
+    cy.then(() => {
+      answer = "retrying";
+    });
+    tickUntil(() => expect(answers.retrying, "loads after the failed ones").to.be.greaterThan(0));
+    cy.dataCy("reactionEvent-0").should("be.visible");
+    // The second failure in a row showed no message of its own.
+    cy.contains("An error occurred while loading the recording").should("not.exist");
+
+    cy.then(() => {
+      answer = "failing";
+    });
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(2));
+    cy.contains("An error occurred while loading the recording").should("be.visible");
   });
 
   it("opens another attempt of the delivery on its own page and the same tab", () => {
@@ -361,6 +399,39 @@ describe("Recording", () => {
       .find('[data-cy="processingState-failed"]')
       .should("contain", "XTF Validierung");
     cy.dataCy("recordingTab-reactions").should("have.attr", "aria-selected", "true");
+  });
+
+  it("names the tab shown in the address", () => {
+    cy.visit(`/admin/recordings/${jobId}`);
+
+    cy.location("hash").should("eq", "#steps");
+  });
+
+  it("opens an attempt without reactions on the steps and the next attempt on the tab chosen there", () => {
+    const earlierJobId = "3d0e7b52-9a41-4c8e-b6f3-2f5a1c9d7e80";
+    cy.fixture("recording.json").then(run => {
+      cy.intercept(
+        { method: "GET", pathname: `/api/v1/recording/${earlierJobId}` },
+        { ...run, ...run.attempts[1], forwardingState: null, notificationState: null, reactionEvents: [] },
+      );
+    });
+    cy.visit(`/admin/recordings/${jobId}#reactions`);
+    cy.dataCy("recordingTab-reactions").should("have.attr", "aria-selected", "true");
+
+    cy.dataCy(`recordingAttempt-${earlierJobId}`).click();
+
+    cy.location("hash").should("eq", "#steps");
+    cy.dataCy("recordingTab-reactions").should("not.exist");
+    cy.dataCy("recordingTab-steps").should("have.attr", "aria-selected", "true");
+
+    // The pipeline, unlike the steps, is no fallback, so it shows that the next attempt opens on the tab chosen last.
+    cy.dataCy("recordingTab-pipeline").click();
+    cy.location("hash").should("eq", "#pipeline");
+    cy.dataCy(`recordingAttempt-${jobId}`).click();
+
+    cy.location("pathname").should("eq", `/admin/recordings/${jobId}`);
+    cy.location("hash").should("eq", "#pipeline");
+    cy.dataCy("recordingTab-pipeline").should("have.attr", "aria-selected", "true");
   });
 
   it("names the preparation where the preflight failed and says why within it", () => {

@@ -65,6 +65,7 @@ public class ReactionWorker : BackgroundService
     private readonly DeliveryReactionOptions options;
     private readonly IOptionsMonitor<PipelineOptions> pipelineOptions;
     private readonly string resourcesDirectory;
+    private readonly ILoggerFactory loggerFactory;
     private readonly ILogger<ReactionWorker> logger;
 
     /// <summary>
@@ -76,6 +77,7 @@ public class ReactionWorker : BackgroundService
         IOptions<DeliveryReactionOptions> options,
         IOptionsMonitor<PipelineOptions> pipelineOptions,
         IDirectoryProvider directoryProvider,
+        ILoggerFactory loggerFactory,
         ILogger<ReactionWorker> logger)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -86,12 +88,15 @@ public class ReactionWorker : BackgroundService
         this.options = options.Value;
         this.pipelineOptions = pipelineOptions;
         this.resourcesDirectory = directoryProvider.ResourcesDirectory;
+        this.loggerFactory = loggerFactory;
         this.logger = logger;
     }
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        logger.LogInformation("ReactionWorker started. Poll interval: {PollInterval}, time limit: {TimeLimit}.", options.PollInterval, options.TimeLimit);
+
         // shortcut: one attempt at a time per instance, so a channel that uses up its time limit holds up the others
         // that long. Run attempts side by side once an installation needs it.
         using var timer = new PeriodicTimer(options.PollInterval);
@@ -133,6 +138,8 @@ public class ReactionWorker : BackgroundService
         var reaction = await store.ClaimNextAsync(context, stoppingToken);
         if (reaction is null)
             return false;
+
+        logger.LogInformation("Attempt {Attempt} of the delivery reaction {ReactionId} of delivery {DeliveryId} starts with the channel {Implementation}.", reaction.Attempts, reaction.ReactionId, reaction.DeliveryId, reaction.Implementation);
 
         // The time limit runs from the claim like the lock, so the lock outlasts the attempt by its margin however long
         // the database takes before the channel starts. Kept until the report, so a channel that ignores its token
@@ -187,8 +194,8 @@ public class ReactionWorker : BackgroundService
             if (!TryCreateChannel(channelFactory, reaction, out var channel, out var refusal))
                 return ChannelResult.Failure(refusal);
 
-            var files = delivery.FileNames
-                .Select(name => (IDeliveryFile)new AssetFile(assetStore, delivery.Info.JobId, name))
+            var files = delivery.Files
+                .Select(file => (IDeliveryFile)new AssetFile(assetStore, delivery.Info.JobId, file.Name, file.Sha256))
                 .ToList();
 
             // WaitAsync gives up on a channel that does not honour its token.
@@ -236,13 +243,21 @@ public class ReactionWorker : BackgroundService
     }
 
     /// <summary>
-    /// Creates the channel of a reaction from its snapshot and the base configuration the factory reads.
+    /// Creates the channel of a reaction from its snapshot and the base configuration the factory reads, with a logger
+    /// that names the attempt.
     /// </summary>
-    private static bool TryCreateChannel(DeliveryChannelFactory channelFactory, DeliveryReaction reaction, [NotNullWhen(true)] out IDeliveryChannel? channel, [NotNullWhen(false)] out LocalizedText? refusal)
+    private bool TryCreateChannel(DeliveryChannelFactory channelFactory, DeliveryReaction reaction, [NotNullWhen(true)] out IDeliveryChannel? channel, [NotNullWhen(false)] out LocalizedText? refusal)
     {
         try
         {
-            channel = channelFactory.Create(reaction.Implementation, reaction.Config.Config, reaction.Config.Mandate.ToParameterization());
+            var channelLogger = PrefixedLogger
+                .Builder()
+                .Logger(loggerFactory.CreateLogger(reaction.Implementation))
+                .DeliveryId(reaction.DeliveryId)
+                .ReactionId(reaction.ReactionId)
+                .Attempt(reaction.Attempts)
+                .Build();
+            channel = channelFactory.Create(reaction.Implementation, reaction.Config.Config, reaction.Config.Mandate.ToParameterization(), channelLogger);
             refusal = null;
             return true;
         }
@@ -291,7 +306,7 @@ public class ReactionWorker : BackgroundService
                     .Select(u => new ResponsibleUserInfo(u.FullName, u.Email))
                     .ToList(),
                 d.Metadata,
-                FileNames = d.Assets.OrderBy(a => a.Id).Select(a => a.SanitizedFilename).ToList(),
+                Files = d.Assets.OrderBy(a => a.Id).Select(a => new { a.SanitizedFilename, a.FileHash }).ToList(),
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (delivery is null)
@@ -312,7 +327,8 @@ public class ReactionWorker : BackgroundService
                 : new SupplierInfo { Kind = SupplierKind.MachineClient, Name = delivery.ClientName ?? string.Empty, ResponsibleUsers = delivery.ResponsibleUsers },
             Metadata = ToMetadataInfo(delivery.Metadata),
         };
-        return new DeliveryToForward(info, delivery.FileNames);
+        var files = delivery.Files.Select(file => (Name: file.SanitizedFilename, Sha256: Convert.ToHexStringLower(file.FileHash))).ToList();
+        return new DeliveryToForward(info, files);
     }
 
     // Only fields with a value go to the channel; the stored value is already normalized for its type.
@@ -375,7 +391,7 @@ public class ReactionWorker : BackgroundService
         }
     }
 
-    private sealed record DeliveryToForward(DeliveryInfo Info, IReadOnlyList<string> FileNames);
+    private sealed record DeliveryToForward(DeliveryInfo Info, IReadOnlyList<(string Name, string Sha256)> Files);
 
     /// <summary>
     /// A delivered file in the asset directory of its job, which the channel can only read.
@@ -385,15 +401,20 @@ public class ReactionWorker : BackgroundService
         private readonly IAssetFileStore assetStore;
         private readonly Guid jobId;
 
-        public AssetFile(IAssetFileStore assetStore, Guid jobId, string name)
+        public AssetFile(IAssetFileStore assetStore, Guid jobId, string name, string sha256)
         {
             this.assetStore = assetStore;
             this.jobId = jobId;
             Name = name;
+            Sha256 = sha256;
         }
 
         public string Name { get; }
 
+        public string Sha256 { get; }
+
         public Task<Stream> OpenReadAsync(CancellationToken cancellationToken) => Task.FromResult(assetStore.OpenFile(jobId, Name));
+
+        public Task<long> GetSizeAsync(CancellationToken cancellationToken) => assetStore.GetSizeAsync(jobId, Name, cancellationToken);
     }
 }

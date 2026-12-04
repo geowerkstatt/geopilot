@@ -36,4 +36,4 @@ Die öffentlichen Result-Properties des Prozesses stehen den nachfolgenden Schri
 - `ErrorLog`, `XtfLog`: Text- und XTF-Log des Imports vom Typ `IPipelineFile`.
 - `StatusMessage`: Eine lokalisierte Status-Nachricht vom Typ `LocalizedText`.
 
-Ein Beispiel steht in der [Pipeline](../../../GLOSSARY.md#pipeline) `gpkg_data_import` in `src/Geopilot.Api/PipelineDefinitions/basicPipeline_02.yaml`.
+Ein Beispiel steht in der [Pipeline](../../../GLOSSARY.md#pipeline) `gpkg_data_import` in `src/Geopilot.Api/PipelineDefinitions/basicPipeline.yaml`.

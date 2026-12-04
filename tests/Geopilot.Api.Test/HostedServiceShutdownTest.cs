@@ -25,6 +25,20 @@ public sealed class HostedServiceShutdownTest
     }
 
     [TestMethod]
+    public void HeartbeatStopsAfterTheRunner()
+    {
+        using var app = new JwtTestApp();
+        var hostedServices = app.Services.GetServices<IHostedService>().Select(s => s.GetType()).ToList();
+
+        // Otherwise a run that still computes in the drain window would count as dead after Liveness.DeadAfter.
+        Assert.Contains(typeof(RecordingHeartbeatService), hostedServices);
+        Assert.IsLessThan(
+            hostedServices.IndexOf(typeof(ProcessingRunner)),
+            hostedServices.IndexOf(typeof(RecordingHeartbeatService)),
+            "The heartbeat must stop after the runner, so it keeps the runs of a draining runner alive.");
+    }
+
+    [TestMethod]
     public void ShutdownTimeoutCoversTheDrainWindow()
     {
         using var app = new JwtTestApp();
@@ -32,6 +46,7 @@ public sealed class HostedServiceShutdownTest
 
         var shutdownTimeout = drainingApp.Services.GetRequiredService<IOptions<HostOptions>>().Value.ShutdownTimeout;
 
-        Assert.IsGreaterThan(TimeSpan.FromMinutes(1), shutdownTimeout, "The host must wait longer than the drain window.");
+        // On top of the window: the protocol writes of the preflight and of the runner, then the services after the runner.
+        Assert.IsGreaterThanOrEqualTo(TimeSpan.FromSeconds(75), shutdownTimeout, "The host must wait for the drain window plus 15 s.");
     }
 }

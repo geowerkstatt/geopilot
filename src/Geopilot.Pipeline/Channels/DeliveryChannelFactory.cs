@@ -1,5 +1,7 @@
 ﻿using Geopilot.Pipeline.Config;
 using Geopilot.PipelineCore.Pipeline.Process;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Reflection;
 using System.Security.Cryptography;
 
@@ -13,7 +15,8 @@ namespace Geopilot.Pipeline.Channels;
 /// A parameter marked <see cref="BaseConfigValueAttribute"/> or <see cref="SecretConfigValueAttribute"/> comes from the
 /// base configuration only, and a secret is masked wherever the configuration is recorded. A parameter marked
 /// <see cref="ResourceFileAttribute"/> gets the text of the file its path names below the resources directory, resolved
-/// as for a process.
+/// as for a process. A parameter of type <see cref="ILogger"/> is no value: it gets the logger <see cref="Create"/> is
+/// given.
 /// </summary>
 internal sealed class DeliveryChannelFactory
 {
@@ -75,7 +78,7 @@ internal sealed class DeliveryChannelFactory
         }
 
         var parameters = constructor.GetParameters();
-        var parameterNames = parameters.Select(parameter => parameter.Name).ToHashSet(StringComparer.Ordinal);
+        var parameterNames = parameters.Where(parameter => !IsLogger(parameter)).Select(parameter => parameter.Name).ToHashSet(StringComparer.Ordinal);
         var mandateParameters = parameters.Where(IsMandateValue).Select(parameter => parameter.Name).ToHashSet(StringComparer.Ordinal);
         var baseConfig = baseConfigs is null ? null : BaseConfig(implementation);
 
@@ -104,8 +107,8 @@ internal sealed class DeliveryChannelFactory
 
         foreach (var parameter in parameters)
         {
-            // The mandate supplies a declared value; it is checked when the mandate is saved.
-            if (mandateKeys.Contains(parameter.Name ?? string.Empty))
+            // The mandate supplies a declared value; it is checked when the mandate is saved. The logger is no value.
+            if (mandateKeys.Contains(parameter.Name ?? string.Empty) || IsLogger(parameter))
                 continue;
 
             try
@@ -154,8 +157,10 @@ internal sealed class DeliveryChannelFactory
     /// the reaction's overwrites.</param>
     /// <param name="mandateValues">The values the mandate supplied; only those for parameters marked as mandate
     /// values are used.</param>
+    /// <param name="logger">The logger of the attempt, or <see langword="null"/> for a channel that is only built to
+    /// check its values.</param>
     /// <exception cref="InvalidOperationException">The channel cannot be resolved or a value is missing.</exception>
-    public IDeliveryChannel Create(string implementation, Parameterization? config, Parameterization? mandateValues)
+    public IDeliveryChannel Create(string implementation, Parameterization? config, Parameterization? mandateValues, ILogger? logger = null)
     {
         var constructor = GetConstructor(implementation);
         var baseConfig = BaseConfig(implementation);
@@ -163,7 +168,7 @@ internal sealed class DeliveryChannelFactory
         var mandate = mandateValues ?? new Parameterization();
 
         var arguments = constructor.GetParameters()
-            .Select(parameter => Bind(parameter, baseConfig, definition, mandate))
+            .Select(parameter => IsLogger(parameter) ? logger ?? NullLogger.Instance : Bind(parameter, baseConfig, definition, mandate))
             .ToArray();
         return (IDeliveryChannel)constructor.Invoke(arguments);
     }
@@ -191,7 +196,7 @@ internal sealed class DeliveryChannelFactory
         var described = new Dictionary<string, RecordedConfigValue>(StringComparer.Ordinal);
         foreach (var parameter in constructor.GetParameters())
         {
-            if (parameter.Name is not { } name || FindSource(parameter, baseConfig, definition, mandate) is not { } source)
+            if (IsLogger(parameter) || parameter.Name is not { } name || FindSource(parameter, baseConfig, definition, mandate) is not { } source)
                 continue;
 
             var value = source.Values[name];
@@ -235,6 +240,8 @@ internal sealed class DeliveryChannelFactory
                 parameter => (MandateValueTypes[parameter.ParameterType], !ConstructorBinding.IsNullable(parameter)));
 
     private static bool IsMandateValue(ParameterInfo parameter) => parameter.IsDefined(typeof(MandateValueAttribute));
+
+    private static bool IsLogger(ParameterInfo parameter) => parameter.ParameterType == typeof(ILogger);
 
     private static bool IsBaseConfigOnly(ParameterInfo parameter)
         => parameter.IsDefined(typeof(BaseConfigValueAttribute)) || SecretConfigValues.IsSecret(parameter);

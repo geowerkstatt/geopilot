@@ -1,5 +1,6 @@
 ﻿using Geopilot.Pipeline.Channels;
 using Geopilot.PipelineCore.Pipeline.Process;
+using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 
 namespace Geopilot.Api.Reactions;
@@ -14,7 +15,7 @@ internal sealed class ProbeChannel : IDeliveryChannel
 
     private readonly ChannelProbe probe;
 
-    public ProbeChannel(string probe, string? baseValue, int? port, [MandateValue] string? subfolder, [SecretConfigValue] string? secret)
+    public ProbeChannel(string probe, string? baseValue, int? port, [MandateValue] string? subfolder, [SecretConfigValue] string? secret, ILogger logger)
     {
         // A negative port stands for a value the channel refuses, as a real channel does in its constructor.
         if (port < 0)
@@ -22,7 +23,7 @@ internal sealed class ProbeChannel : IDeliveryChannel
 
         _ = secret;
         this.probe = Probes[probe];
-        this.probe.Created(baseValue, port, subfolder);
+        this.probe.Created(baseValue, port, subfolder, logger);
     }
 
     /// <summary>
@@ -61,28 +62,34 @@ internal sealed class ChannelProbe
 
     public string? Subfolder { get; private set; }
 
+    /// <summary>
+    /// The logger the last channel created for the probe was given.
+    /// </summary>
+    public ILogger? Logger { get; private set; }
+
     public DeliveryInfo? Delivery { get; private set; }
 
     /// <summary>
-    /// The name and the content of every file the channel was given.
+    /// The name, the content, the hash and the size of every file the channel was given.
     /// </summary>
-    public IReadOnlyList<(string Name, string Content)> Files { get; private set; } = [];
+    public IReadOnlyList<(string Name, string Content, string Sha256, long Size)> Files { get; private set; } = [];
 
-    internal void Created(string? baseValue, int? port, string? subfolder)
+    internal void Created(string? baseValue, int? port, string? subfolder, ILogger logger)
     {
         baseValues.Add(baseValue);
         Port = port;
         Subfolder = subfolder;
+        Logger = logger;
     }
 
     internal async Task<ChannelResult> DeliverAsync(DeliveryInfo delivery, IReadOnlyList<IDeliveryFile> files, CancellationToken cancellationToken)
     {
         Delivery = delivery;
-        var read = new List<(string Name, string Content)>();
+        var read = new List<(string Name, string Content, string Sha256, long Size)>();
         foreach (var file in files)
         {
             using var reader = new StreamReader(await file.OpenReadAsync(cancellationToken));
-            read.Add((file.Name, await reader.ReadToEndAsync(cancellationToken)));
+            read.Add((file.Name, await reader.ReadToEndAsync(cancellationToken), file.Sha256, await file.GetSizeAsync(cancellationToken)));
         }
 
         Files = read;

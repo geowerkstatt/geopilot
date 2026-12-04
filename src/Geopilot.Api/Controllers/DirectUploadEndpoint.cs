@@ -44,13 +44,15 @@ public static class DirectUploadEndpoint
     {
         var logger = loggerFactory.CreateLogger(typeof(DirectUploadEndpoint));
 
-        var upload = uploadStore.GetUpload(uploadId);
+        var upload = await uploadStore.GetUploadAsync(uploadId, cancellationToken);
         if (upload is null)
         {
             logger.LogTrace("Rejected upload for unknown upload id <{UploadId}>.", uploadId);
             return Results.NotFound();
         }
 
+        // An upload the multipart route of the machine delivery holds lists no files until they are all stored,
+        // so nothing can be written into it from here meanwhile.
         var file = upload.Files.FirstOrDefault(f => string.Equals(f.FileName, fileName, StringComparison.Ordinal));
         if (file is null)
         {

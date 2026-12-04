@@ -1,4 +1,5 @@
 ﻿using Geopilot.PipelineCore.Pipeline;
+using Microsoft.Extensions.Logging;
 using System.Globalization;
 
 namespace Geopilot.Pipeline.Channels.FileDrop;
@@ -76,18 +77,21 @@ internal sealed class FileDropChannel : IDeliveryChannel
 
     private readonly string baseDirectory;
     private readonly string mandateDirectory;
+    private readonly ILogger logger;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="FileDropChannel"/> class.
     /// </summary>
     /// <param name="baseDirectory">The directory the base configuration provides for all file drops.</param>
     /// <param name="subfolder">The folder of the deliveries, a relative path below the base directory.</param>
+    /// <param name="logger">The logger of the attempt.</param>
     /// <exception cref="ArgumentException">The subfolder does not lie below the base directory, or one of its segments
     /// consists of digits only or starts with a dot.</exception>
-    public FileDropChannel([BaseConfigValue] string baseDirectory, [MandateValue] string subfolder)
+    public FileDropChannel([BaseConfigValue] string baseDirectory, [MandateValue] string subfolder, ILogger logger)
     {
         this.baseDirectory = Path.GetFullPath(baseDirectory);
         mandateDirectory = ResolveBelow(this.baseDirectory, subfolder);
+        this.logger = logger;
     }
 
     /// <inheritdoc />
@@ -194,7 +198,10 @@ internal sealed class FileDropChannel : IDeliveryChannel
             return;
 
         foreach (var folder in Directory.EnumerateDirectories(mandateDirectory, $".{deliveryFolder}.*.partial"))
+        {
+            logger.LogInformation("Removing the temporary folder {Folder} that an earlier attempt left behind.", folder);
             RemoveTemporaryFolder(folder);
+        }
     }
 
     private static async Task<bool> HoldsTheFilesAsync(string target, IReadOnlyList<IDeliveryFile> files, CancellationToken cancellationToken)
@@ -222,7 +229,7 @@ internal sealed class FileDropChannel : IDeliveryChannel
     private static bool IsPlainFileName(string name)
         => !string.IsNullOrWhiteSpace(name) && name != "." && name != ".." && Path.GetFileName(name) == name && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
 
-    private static void RemoveTemporaryFolder(string partial)
+    private void RemoveTemporaryFolder(string partial)
     {
         try
         {
@@ -231,7 +238,8 @@ internal sealed class FileDropChannel : IDeliveryChannel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Left for the next attempt, which removes it before it writes; the failure itself is reported already.
+            // Left for the next attempt, which removes it before it writes.
+            logger.LogWarning(ex, "The temporary folder {Folder} could not be removed.", partial);
         }
     }
 }

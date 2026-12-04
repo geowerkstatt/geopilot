@@ -10,6 +10,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -26,6 +28,11 @@ namespace Geopilot.Api.Controllers;
 public class SubmissionControllerTest
 {
     private const string MandateKey = "GRUMPYFALCON";
+
+    /// <summary>
+    /// What the multipart reader of the controller buffers from the body at once (its private DefaultBufferSize).
+    /// </summary>
+    private const int MultipartReaderBufferSize = 4 * 1024;
 
     private Mock<IMandateService> mandateServiceMock;
     private Mock<IProcessingService> processingServiceMock;
@@ -300,8 +307,8 @@ public class SubmissionControllerTest
     [TestMethod]
     public async Task RefusesTheAttemptWhileTheInstallationRunsAllTheUploadsItTakes()
     {
-        var uploadStore = new UploadStore();
-        uploadStore.CreateUpload(Guid.NewGuid(), ImmutableList<UploadedFileInfo>.Empty);
+        var uploadStore = new UploadStore(context);
+        await uploadStore.CreateUploadAsync(Guid.NewGuid(), ImmutableList<UploadedFileInfo>.Empty);
         var controller = CreateController(UploadBackend.Direct, uploadStore: uploadStore, maxActiveJobs: 1);
         SetMultipartBody(controller, MandateKey, [("data.xtf", "content")]);
 
@@ -362,7 +369,8 @@ public class SubmissionControllerTest
     [TestMethod]
     public async Task RefusesAFileLargerThanTheInstallationAccepts()
     {
-        var controller = CreateController(UploadBackend.Direct, maxFileSizeMB: 0);
+        var store = new UploadStore(context);
+        var controller = CreateController(UploadBackend.Direct, uploadStore: store, maxFileSizeMB: 0);
         SetupDirectMandate();
         SetMultipartBody(controller, MandateKey, [("data.xtf", "content")]);
 
@@ -370,9 +378,7 @@ public class SubmissionControllerTest
 
         var refused = Assert.IsInstanceOfType<ObjectResult>(result);
         Assert.AreEqual(StatusCodes.Status413PayloadTooLarge, refused.StatusCode);
-        Assert.IsEmpty(
-            Directory.GetFiles(uploadRoot, "data.xtf", SearchOption.AllDirectories),
-            "The file that was too large must not stay behind.");
+        await AssertLeftNeitherSessionNorFilesAsync(store);
     }
 
     [TestMethod]
@@ -381,7 +387,8 @@ public class SubmissionControllerTest
         mandate.EvaluateComment = FieldEvaluationType.Required;
         context.SaveChanges();
 
-        var controller = CreateController(UploadBackend.Direct);
+        var store = new UploadStore(context);
+        var controller = CreateController(UploadBackend.Direct, uploadStore: store);
         SetupDirectMandate();
         SetMultipartBody(controller, MandateKey, [("data.xtf", "content")]);
 
@@ -389,9 +396,7 @@ public class SubmissionControllerTest
 
         var problem = Assert.IsInstanceOfType<ObjectResult>(result).Value as ValidationProblemDetails;
         Assert.IsNotNull(problem, "A violated field rule must be reported per field here too.");
-        Assert.IsEmpty(
-            Directory.GetFiles(uploadRoot, "*", SearchOption.AllDirectories),
-            "The fields are checked before the files, so nothing may have been written.");
+        await AssertLeftNeitherSessionNorFilesAsync(store);
     }
 
     [TestMethod]
@@ -434,22 +439,42 @@ public class SubmissionControllerTest
     public async Task EchoesTheClientReferenceInTheStatus()
     {
         var controller = CreateController();
-        var jobId = Guid.NewGuid();
-        processingServiceMock.Setup(p => p.GetJob(jobId)).Returns(NewAttemptJob(jobId, uploadId, clientReference: "AV-2026-0042"));
+        var jobId = await AddAttemptAsync(ProcessingState.Running, clientReference: "AV-2026-0042");
 
-        var result = await controller.GetSubmissionStatus(jobId);
+        var result = await controller.GetSubmissionStatus(jobId, CancellationToken.None);
 
         var response = Assert.IsInstanceOfType<SubmissionResponse>(Assert.IsInstanceOfType<OkObjectResult>(result).Value);
         Assert.AreEqual("AV-2026-0042", response.ClientReference);
     }
 
     [TestMethod]
-    public async Task HidesAnAttemptOfAnotherCaller()
+    public async Task AttemptStatusFromAnotherInstance()
+    {
+        // The strict processing service has no GetJob set up: the attempt lives only in the protocol.
+        var controller = CreateController(withUrlHelper: true);
+        var jobId = await AddAttemptAsync(null, withStep: StepState.Warning);
+
+        var result = await controller.GetSubmissionStatus(jobId, CancellationToken.None);
+
+        var response = Assert.IsInstanceOfType<SubmissionResponse>(Assert.IsInstanceOfType<OkObjectResult>(result).Value);
+        Assert.AreEqual(jobId, response.Id);
+        Assert.AreEqual(SubmissionState.Processing, response.State);
+        Assert.AreEqual(MandateKey, response.MandateKey);
+        var messages = response.Messages.Where(m => m.Step == "validation").ToList();
+        Assert.HasCount(2, messages);
+        Assert.IsTrue(messages.All(m => m.Severity == SubmissionMessageSeverity.Warning));
+        var download = response.Downloads.Single();
+        Assert.AreEqual("validation", download.Step);
+        Assert.AreEqual("errorLog.log", download.Name);
+    }
+
+    [TestMethod]
+    public async Task AttemptOfAnotherSupplierIsNotFound()
     {
         var controller = CreateController();
-        var jobId = SetupAttemptOfAnotherCaller();
+        var jobId = await AddAttemptAsync(ProcessingState.Failed, startedBy: await AddOtherSupplierAsync());
 
-        var result = await controller.GetSubmissionStatus(jobId);
+        var result = await controller.GetSubmissionStatus(jobId, CancellationToken.None);
 
         Assert.IsInstanceOfType<NotFoundObjectResult>(result, "An attempt of another caller must be indistinguishable from one that does not exist.");
     }
@@ -459,29 +484,37 @@ public class SubmissionControllerTest
     {
         var downloadStoreMock = new Mock<IDownloadFileStore>(MockBehavior.Strict);
         var controller = CreateController(downloadFileStore: downloadStoreMock.Object);
-        var jobId = SetupAttemptOfAnotherCaller();
+        var jobId = await AddAttemptAsync(ProcessingState.Failed, startedBy: await AddOtherSupplierAsync());
 
-        var result = await controller.GetDownload(jobId, "validation_errorLog.log");
+        var result = await controller.GetDownload(jobId, "validation_errorLog.log", CancellationToken.None);
 
         Assert.IsInstanceOfType<NotFoundObjectResult>(result);
         downloadStoreMock.Verify(s => s.Exists(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never, "A foreign attempt must be refused before its files are even looked for.");
     }
 
     [TestMethod]
-    public async Task HidesAJobThatIsNoAttempt()
+    public async Task WebRunIsNoAttempt()
     {
         var downloadStoreMock = new Mock<IDownloadFileStore>(MockBehavior.Strict);
         var controller = CreateController(downloadFileStore: downloadStoreMock.Object);
 
-        // A job started from the web interface carries no delivery intent, so it is no attempt of anybody.
-        var jobId = Guid.NewGuid();
-        processingServiceMock
-            .Setup(p => p.GetJob(jobId))
-            .Returns(new ProcessingJob(jobId, uploadId, mandate.Id, DateTime.UtcNow) { State = ProcessingState.Success });
+        // A run started from the web interface carries no mandate key of a delivery intent, so it is no attempt of anybody.
+        var jobId = await AddAttemptAsync(ProcessingState.Success, mandateKey: null);
 
-        Assert.IsInstanceOfType<NotFoundObjectResult>(await controller.GetSubmissionStatus(jobId));
-        Assert.IsInstanceOfType<NotFoundObjectResult>(await controller.GetDownload(jobId, "validation_errorLog.log"));
-        downloadStoreMock.Verify(s => s.Exists(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never, "A job that is no attempt must be refused before its files are even looked for.");
+        Assert.IsInstanceOfType<NotFoundObjectResult>(await controller.GetSubmissionStatus(jobId, CancellationToken.None));
+        Assert.IsInstanceOfType<NotFoundObjectResult>(await controller.GetDownload(jobId, "validation_errorLog.log", CancellationToken.None));
+        downloadStoreMock.Verify(s => s.Exists(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never, "A run that is no attempt must be refused before its files are even looked for.");
+    }
+
+    [TestMethod]
+    public async Task AttemptWhoseInstanceDiedBeforeTheDeliveryIsNotFound()
+    {
+        var controller = CreateController();
+        var jobId = await AddAttemptAsync(ProcessingState.Success, heartbeatAgo: TimeSpan.FromMinutes(4));
+
+        var result = await controller.GetSubmissionStatus(jobId, CancellationToken.None);
+
+        Assert.IsInstanceOfType<NotFoundObjectResult>(result, "Neither a delivery nor a failure was recorded and nobody is processing it any more.");
     }
 
     [TestMethod]
@@ -502,7 +535,8 @@ public class SubmissionControllerTest
     [TestMethod]
     public async Task RefusesABodyThatEndsBeforeItSaidItWould()
     {
-        var controller = CreateController(UploadBackend.Direct);
+        var store = new UploadStore(context);
+        var controller = CreateController(UploadBackend.Direct, uploadStore: store);
         SetupDirectMandate();
         SetMultipartBody(controller, MandateKey, [("data.xtf", "content")]);
 
@@ -518,12 +552,13 @@ public class SubmissionControllerTest
         Assert.IsInstanceOfType<BadRequestObjectResult>(
             result,
             "What the caller sent wrong must not be reported as a server error; a server error is for what the installation can fix.");
+        await AssertLeftNeitherSessionNorFilesAsync(store);
     }
 
     [TestMethod]
     public async Task ReleasesTheUploadWhenTheJobCannotBeStarted()
     {
-        var store = new UploadStore();
+        var store = new UploadStore(context);
         var controller = CreateController(UploadBackend.Direct, uploadStore: store);
         SetupDirectMandate();
         processingServiceMock
@@ -533,15 +568,72 @@ public class SubmissionControllerTest
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => controller.CreateWithFiles(CancellationToken.None));
 
-        Assert.AreEqual(
-            0,
-            store.GetActiveUploadCount(),
-            "An upload session of an attempt that never started would count against MaxActiveJobs until the age based sweep runs.");
-        Assert.IsEmpty(Directory.GetFiles(uploadRoot, "*", SearchOption.AllDirectories), "The files of a failed attempt belong to nobody.");
+        await AssertLeftNeitherSessionNorFilesAsync(store);
     }
 
     [TestMethod]
-    [DataRow(ProcessingState.Running, false, null, SubmissionState.Processing, DisplayName = "Still running")]
+    public async Task KeepsTheFilesOfATransferTheSweepRunsInto()
+    {
+        var store = new UploadStore(context);
+        var controller = CreateController(UploadBackend.Direct, withUrlHelper: true, uploadStore: store);
+        SetupDirectMandate();
+        processingServiceMock
+            .Setup(p => p.StartJobAsync(It.IsAny<Guid>(), mandate.Id, supplier, It.IsAny<DeliveryFields?>()))
+            .ReturnsAsync((Guid upload, int mandateId, Supplier supplier, DeliveryFields? fields) => NewAttemptJob(Guid.NewGuid(), upload));
+
+        // The multipart reader buffers a chunk of the body at once and asks for more only once it has drained it.
+        // With a second file larger than a chunk, the first chunk holds the whole first file, so the sweep runs
+        // when the first file is stored and closed and the second is being written.
+        var first = "first";
+        var second = new string('x', 3 * MultipartReaderBufferSize);
+        SetMultipartBody(controller, MandateKey, [("first.xtf", first), ("second.xtf", second)]);
+        var request = controller.ControllerContext.HttpContext.Request;
+
+        // A file without a session, which the sweep has to delete: proof that it got past a fault it swallows. Written
+        // right before the sweep, so the capacity check at the start of the request does not count it.
+        var orphanDirectory = Path.Combine(uploadRoot, Guid.NewGuid().ToString());
+        var orphan = Path.Combine(orphanDirectory, "orphan.xtf");
+
+        // The sweep reads the sessions through the store of the controller, whose context holds the uncommitted rows of the test.
+        using var services = new ServiceCollection().AddSingleton<IUploadStore>(store).BuildServiceProvider();
+        using var cleanup = CreateCleanupService(services.GetRequiredService<IServiceScopeFactory>());
+        var body = new SweepingBody(((MemoryStream)request.Body).ToArray(), sweepAt: MultipartReaderBufferSize, async () =>
+        {
+            Directory.CreateDirectory(orphanDirectory);
+            await File.WriteAllTextAsync(orphan, "orphan");
+            await cleanup.RunCleanupAsync();
+        });
+        request.Body = body;
+
+        var result = await controller.CreateWithFiles(CancellationToken.None);
+
+        Assert.IsInstanceOfType<AcceptedResult>(result);
+        Assert.IsTrue(body.HasSwept, "The sweep has to run while the second file is being received, otherwise this proves nothing.");
+        foreach (var (fileName, content) in new[] { ("first.xtf", first), ("second.xtf", second) })
+        {
+            var stored = Directory.GetFiles(uploadRoot, fileName, SearchOption.AllDirectories).SingleOrDefault();
+            Assert.IsNotNull(stored, $"The sweep must not take <{fileName}> from a transfer that is still running.");
+            Assert.AreEqual(content, await File.ReadAllTextAsync(stored));
+        }
+
+        Assert.IsFalse(File.Exists(orphan), "The sweep has to reach the files without a session, otherwise keeping the others proves nothing.");
+
+        // The job is a mock here; the real one reads its files from the session.
+        var acceptedUploadId = (Guid)processingServiceMock.Invocations.Single(i => i.Method.Name == nameof(IProcessingService.StartJobAsync)).Arguments[0];
+        var upload = await store.GetUploadAsync(acceptedUploadId);
+        Assert.IsNotNull(upload);
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                new UploadedFileInfo("first.xtf", $"uploads/{acceptedUploadId}/first.xtf", first.Length, "application/octet-stream"),
+                new UploadedFileInfo("second.xtf", $"uploads/{acceptedUploadId}/second.xtf", second.Length, "application/octet-stream"),
+            },
+            upload.Files,
+            "The session has to list every stored file with its key and size, in the order received.");
+    }
+
+    [TestMethod]
+    [DataRow(null, false, null, SubmissionState.Processing, DisplayName = "Still running")]
     [DataRow(ProcessingState.Success, false, null, SubmissionState.Processing, DisplayName = "Run finished, delivery not written yet")]
     [DataRow(ProcessingState.Success, true, null, SubmissionState.Delivered, DisplayName = "Delivered")]
     [DataRow(ProcessingState.Warning, true, null, SubmissionState.Delivered, DisplayName = "Delivered despite warnings")]
@@ -550,12 +642,12 @@ public class SubmissionControllerTest
     [DataRow(ProcessingState.Cancelled, false, null, SubmissionState.Failed, DisplayName = "Run cancelled")]
     [DataRow(ProcessingState.Success, false, "the database went away", SubmissionState.Failed, DisplayName = "Delivery failed after a run that passed")]
     [DataRow(ProcessingState.Success, true, "the database went away", SubmissionState.Delivered, DisplayName = "Created by hand after geopilot could not")]
-    public async Task ReportsWhereTheAttemptStands(ProcessingState jobState, bool delivered, string? deliveryFailure, SubmissionState expected)
+    public async Task ReportsWhereTheAttemptStands(ProcessingState? terminalState, bool delivered, string? deliveryFailure, SubmissionState expected)
     {
         var controller = CreateController();
-        var jobId = SetupAttempt(delivered, deliveryFailure, jobState);
+        var jobId = await AddAttemptAsync(terminalState, delivered, deliveryFailure);
 
-        var result = await controller.GetSubmissionStatus(jobId);
+        var result = await controller.GetSubmissionStatus(jobId, CancellationToken.None);
 
         var response = Assert.IsInstanceOfType<SubmissionResponse>(Assert.IsInstanceOfType<OkObjectResult>(result).Value);
         Assert.AreEqual(expected, response.State);
@@ -571,9 +663,9 @@ public class SubmissionControllerTest
     public async Task SaysWhyTheDeliveryFailed()
     {
         var controller = CreateController();
-        var jobId = SetupAttempt(delivered: false, deliveryFailure: "the database went away", ProcessingState.Success);
+        var jobId = await AddAttemptAsync(ProcessingState.Success, deliveryFailure: "the database went away");
 
-        var result = await controller.GetSubmissionStatus(jobId);
+        var result = await controller.GetSubmissionStatus(jobId, CancellationToken.None);
 
         var response = Assert.IsInstanceOfType<SubmissionResponse>(Assert.IsInstanceOfType<OkObjectResult>(result).Value);
         var message = response.Messages.SingleOrDefault(m => m.Step == "delivery");
@@ -583,12 +675,30 @@ public class SubmissionControllerTest
     }
 
     [TestMethod]
+    [DataRow(0, DisplayName = "Heartbeat fresh")]
+    [DataRow(4, DisplayName = "Heartbeat stale")]
+    public async Task SaysThatNobodyMayDeliverAnAttemptWhoseStarterMayNot(int heartbeatMinutesAgo)
+    {
+        var controller = CreateController();
+        var jobId = await AddAttemptAsync(ProcessingState.Success, heartbeatAgo: TimeSpan.FromMinutes(heartbeatMinutesAgo), permission: PermissionToDeliver.NotPermitted);
+
+        var result = await controller.GetSubmissionStatus(jobId, CancellationToken.None);
+
+        // The protocol keeps no failure for such a run, so the attempt reports what the creation answers for it.
+        var response = Assert.IsInstanceOfType<SubmissionResponse>(Assert.IsInstanceOfType<OkObjectResult>(result).Value);
+        Assert.AreEqual(SubmissionState.Failed, response.State);
+        var message = Assert.ContainsSingle(response.Messages.Where(m => m.Step == "delivery"));
+        Assert.AreEqual(SubmissionMessageSeverity.Error, message.Severity);
+        Assert.AreEqual($"Job with id <{jobId}> cannot become a delivery: whoever started it may not deliver to its mandate, or the mandate takes no deliveries.", message.Text["en"]);
+    }
+
+    [TestMethod]
     public async Task DropsTheFailureOnceTheCallerCreatedTheDeliveryItself()
     {
         var controller = CreateController();
-        var jobId = SetupAttempt(delivered: true, deliveryFailure: "the database went away", ProcessingState.Success);
+        var jobId = await AddAttemptAsync(ProcessingState.Success, delivered: true, deliveryFailure: "the database went away");
 
-        var result = await controller.GetSubmissionStatus(jobId);
+        var result = await controller.GetSubmissionStatus(jobId, CancellationToken.None);
 
         var response = Assert.IsInstanceOfType<SubmissionResponse>(Assert.IsInstanceOfType<OkObjectResult>(result).Value);
         Assert.IsFalse(response.Messages.Any(m => m.Step == "delivery"), "A delivery that exists contradicts its failure.");
@@ -598,12 +708,12 @@ public class SubmissionControllerTest
     public async Task StaysDeliveredOnceItsDeliveryIsDeleted()
     {
         var controller = CreateController();
-        var jobId = SetupAttempt(delivered: true, deliveryFailure: null, ProcessingState.Success);
+        var jobId = await AddAttemptAsync(ProcessingState.Success, delivered: true);
         var delivery = context.Deliveries.Single(d => d.JobId == jobId);
         delivery.Deleted = true;
         context.SaveChanges();
 
-        var result = await controller.GetSubmissionStatus(jobId);
+        var result = await controller.GetSubmissionStatus(jobId, CancellationToken.None);
 
         var response = Assert.IsInstanceOfType<SubmissionResponse>(Assert.IsInstanceOfType<OkObjectResult>(result).Value);
         Assert.AreEqual(SubmissionState.Delivered, response.State, "A delivery deleted later must not send the attempt back to processing.");
@@ -619,9 +729,9 @@ public class SubmissionControllerTest
     public async Task ReportsWhatAStepSaidWithItsOwnSeverity(StepState stepState, SubmissionMessageSeverity expected)
     {
         var controller = CreateController(withUrlHelper: true);
-        var jobId = SetupAttempt(delivered: false, deliveryFailure: null, ProcessingState.Running, BuildStep(stepState));
+        var jobId = await AddAttemptAsync(null, withStep: stepState);
 
-        var result = await controller.GetSubmissionStatus(jobId);
+        var result = await controller.GetSubmissionStatus(jobId, CancellationToken.None);
 
         var response = Assert.IsInstanceOfType<SubmissionResponse>(Assert.IsInstanceOfType<OkObjectResult>(result).Value);
         var messages = response.Messages.Where(m => m.Step == "validation").ToList();
@@ -634,16 +744,16 @@ public class SubmissionControllerTest
     }
 
     [TestMethod]
-    public async Task ServesADownloadUnderTheNameTheStepGaveIt()
+    public async Task DownloadKeepsItsOriginalNameFromTheProtocol()
     {
         var downloadStoreMock = new Mock<IDownloadFileStore>();
         downloadStoreMock.Setup(s => s.Exists(It.IsAny<Guid>(), "validation_errorLog.log")).Returns(true);
         downloadStoreMock.Setup(s => s.OpenFile(It.IsAny<Guid>(), "validation_errorLog.log")).Returns(new MemoryStream(Encoding.UTF8.GetBytes("log")));
 
         var controller = CreateController(downloadFileStore: downloadStoreMock.Object);
-        var jobId = SetupAttempt(delivered: false, deliveryFailure: null, ProcessingState.Success, BuildStep(StepState.Error));
+        var jobId = await AddAttemptAsync(ProcessingState.Success, deliveryFailure: "no delivery", withStep: StepState.Error);
 
-        var result = await controller.GetDownload(jobId, "validation_errorLog.log");
+        var result = await controller.GetDownload(jobId, "validation_errorLog.log", CancellationToken.None);
 
         var file = Assert.IsInstanceOfType<FileStreamResult>(result);
         Assert.AreEqual(
@@ -652,58 +762,109 @@ public class SubmissionControllerTest
             "The storage name keeps two steps from colliding; what reaches the caller is the name the step gave the file.");
     }
 
-    private static Mock<IPipelineStep> BuildStep(StepState state)
+    [TestMethod]
+    public async Task CancelledDownloadLeavesNoFileOpen()
     {
-        var step = new Mock<IPipelineStep>();
-        step.SetupGet(s => s.Id).Returns("validation");
-        step.SetupGet(s => s.DisplayName).Returns(TestHelpers.Localized("Validation"));
-        step.SetupGet(s => s.State).Returns(state);
-        step.SetupGet(s => s.StatusMessage).Returns(TestHelpers.Localized("2 errors"));
-        step.SetupGet(s => s.ConditionMessage).Returns(TestHelpers.Localized("The validation was not successful."));
-        step.SetupGet(s => s.Downloads).Returns(new List<PersistedFile> { new("errorLog.log", "validation_errorLog.log") });
-        step.SetupGet(s => s.DeliveryFiles).Returns(Array.Empty<PersistedFile>());
-        step.SetupGet(s => s.Visualizations).Returns(Array.Empty<StepVisualization>());
-        return step;
+        using var request = new CancellationTokenSource();
+        var downloadStoreMock = new Mock<IDownloadFileStore>(MockBehavior.Strict);
+
+        // Cancelled once the file is found, so the lookup of its download name fails.
+        downloadStoreMock.Setup(s => s.Exists(It.IsAny<Guid>(), "validation_errorLog.log")).Callback(() => request.Cancel()).Returns(true);
+        var controller = CreateController(downloadFileStore: downloadStoreMock.Object);
+        var jobId = await AddAttemptAsync(ProcessingState.Success, deliveryFailure: "no delivery", withStep: StepState.Error);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => controller.GetDownload(jobId, "validation_errorLog.log", request.Token));
+
+        downloadStoreMock.Verify(s => s.OpenFile(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never, "A stream opened before the lookup would stay open.");
     }
 
     /// <summary>
     /// The job of an attempt, as the start returns it for a machine delivery.
     /// </summary>
-    private ProcessingJob NewAttemptJob(Guid jobId, Guid attemptUploadId, Supplier? startedBy = null, string? clientReference = null)
+    private ProcessingJob NewAttemptJob(Guid jobId, Guid attemptUploadId, string? clientReference = null)
         => new(jobId, attemptUploadId, mandate.Id, DateTime.UtcNow)
         {
             MayDeliver = true,
-            DeliveryIntent = new DeliveryIntent(startedBy ?? supplier, MandateKey, new DeliveryFields(null, null, null, ClientReference: clientReference)),
+            DeliveryIntent = new DeliveryIntent(supplier, MandateKey, new DeliveryFields(null, null, null, ClientReference: clientReference)),
         };
 
-    private Guid SetupAttemptOfAnotherCaller()
+    private async Task<Supplier> AddOtherSupplierAsync()
     {
-        var jobId = Guid.NewGuid();
-        processingServiceMock.Setup(p => p.GetJob(jobId)).Returns(NewAttemptJob(jobId, uploadId, Supplier.ForUser(user.Id + 1)));
-        return jobId;
+        var other = new User { FullName = nameof(SubmissionControllerTest), AuthIdentifier = Guid.NewGuid().ToString() };
+        context.Users.Add(other);
+        await context.SaveChangesAsync();
+        return Supplier.ForUser(other.Id);
     }
 
-    private Guid SetupAttempt(bool delivered, string? deliveryFailure, ProcessingState jobState, Mock<IPipelineStep>? step = null)
+    /// <summary>
+    /// Writes the run of an attempt into the protocol only, the in-memory job store knows nothing of it. Heartbeat and
+    /// end come from the database clock; a null <paramref name="terminalState"/> is a run still going.
+    /// </summary>
+    private async Task<Guid> AddAttemptAsync(
+        ProcessingState? terminalState,
+        bool delivered = false,
+        string? deliveryFailure = null,
+        Supplier? startedBy = null,
+        string? mandateKey = MandateKey,
+        TimeSpan? heartbeatAgo = null,
+        string? clientReference = null,
+        StepState? withStep = null,
+        PermissionToDeliver permission = PermissionToDeliver.Permitted)
     {
-        var jobId = Guid.NewGuid();
+        var starter = startedBy ?? supplier;
+        var run = new Recording
+        {
+            JobId = Guid.NewGuid(),
+            PipelineId = "pipe_a",
+            Definition = "{}",
+            AppVersion = "test",
+            MandateId = mandate.Id,
+            UserId = starter.UserId,
+            MachineClientId = starter.MachineClientId,
+            PermissionToDeliver = permission,
+            SubmissionMandateKey = mandateKey,
+            ClientReference = clientReference,
+            DeliveryFailure = deliveryFailure,
+            UploadId = uploadId,
+            UploadStorageLocation = "https://storage.example.com/uploads",
+            UploadInitiatedAt = DateTime.UtcNow,
+            StartedAt = DateTime.UtcNow,
+            QueuedAt = DateTime.UtcNow,
+            PipelineDisplayName = TestHelpers.Localized("Pipeline"),
+        };
+
+        if (withStep is { } stepState)
+        {
+            var step = new RecordingStep
+            {
+                Order = 0,
+                StepId = "validation",
+                DisplayName = TestHelpers.Localized("Validation"),
+                State = stepState,
+                StartedAt = DateTime.UtcNow,
+                StatusMessage = TestHelpers.Localized("2 errors"),
+                ConditionMessage = TestHelpers.Localized("The validation was not successful."),
+            };
+            step.Artifacts.Add(new RecordingArtifact { Kind = ArtifactKind.Download, OriginalFileName = "errorLog.log", PersistedFileName = "validation_errorLog.log" });
+            run.Steps.Add(step);
+        }
+
+        context.Recordings.Add(run);
         if (delivered)
-        {
-            context.Deliveries.Add(new Delivery { JobId = jobId, Mandate = mandate, DeliveredByUser = user });
-            context.SaveChanges();
-        }
+            context.Deliveries.Add(new Delivery { JobId = run.JobId, Mandate = mandate, DeliveredByUser = user });
 
-        IPipeline? pipeline = null;
-        if (step is not null)
-        {
-            var pipelineMock = new Mock<IPipeline>();
-            pipelineMock.SetupGet(p => p.DisplayName).Returns(TestHelpers.Localized("Pipeline"));
-            pipelineMock.SetupGet(p => p.Steps).Returns(new List<IPipelineStep> { step.Object });
-            pipeline = pipelineMock.Object;
-        }
+        await context.SaveChangesAsync();
 
-        var job = NewAttemptJob(jobId, uploadId) with { State = jobState, Pipeline = pipeline, DeliveryFailure = deliveryFailure };
-        processingServiceMock.Setup(p => p.GetJob(jobId)).Returns(job);
-        return jobId;
+        var heartbeat = heartbeatAgo ?? TimeSpan.Zero;
+        await context.Recordings
+            .Where(r => r.Id == run.Id)
+            .ExecuteUpdateAsync(setters =>
+            {
+                setters.SetProperty(r => r.HeartbeatAt, r => DateTime.UtcNow - heartbeat);
+                if (terminalState is not null)
+                    setters.SetProperty(r => r.TerminalState, terminalState).SetProperty(r => r.TerminalAt, r => DateTime.UtcNow - heartbeat);
+            });
+        return run.JobId;
     }
 
     private void SetupDirectMandate()
@@ -760,6 +921,27 @@ public class SubmissionControllerTest
             ? new DirectUploadStorage(Options.Create(new UploadDirectOptions { Directory = uploadRoot }), Mock.Of<ILogger<DirectUploadStorage>>())
             : Mock.Of<IUploadStorage>();
 
+    /// <summary>
+    /// The real sweep over the directory the controller writes to.
+    /// </summary>
+    private UploadCleanupService CreateCleanupService(IServiceScopeFactory scopeFactory)
+        => new(
+            CreateUploadStorage(UploadBackend.Direct),
+            scopeFactory,
+            Mock.Of<ILogger<UploadCleanupService>>(),
+            Options.Create(new UploadOptions { CleanupAgeHours = 24, MaxFileSizeMB = 2048, UploadUrlExpiryMinutes = 60 }),
+            Options.Create(new ProcessingOptions { JobTimeout = TimeSpan.FromMinutes(30) }));
+
+    private async Task AssertLeftNeitherSessionNorFilesAsync(UploadStore store)
+    {
+        // By id, not by count: the sessions are shared with every other test in the database.
+        var releasedUploadId = (Guid)orchestrationMock.Invocations.Single(i => i.Method.Name == nameof(IUploadOrchestrationService.ReleaseUploadAsync)).Arguments[0];
+        Assert.IsNull(
+            await store.GetUploadAsync(releasedUploadId),
+            "The session of an attempt that never started would count against MaxActiveJobs until the sweep expires it.");
+        Assert.IsEmpty(Directory.GetFiles(uploadRoot, "*", SearchOption.AllDirectories), "The files of a refused or failed attempt belong to nobody.");
+    }
+
     private SubmissionRequest NewRequest(string? clientReference = null)
         => new() { MandateKey = MandateKey, UploadId = uploadId, ClientReference = clientReference };
 
@@ -784,7 +966,7 @@ public class SubmissionControllerTest
         int maxGlobalActiveSizeMB = 10240)
     {
         var storage = CreateUploadStorage(backend);
-        var store = uploadStore ?? new UploadStore();
+        var store = uploadStore ?? new UploadStore(context);
 
         // Stands in for the real release: deletes the files and forgets the session, so a test can tell that a
         // refused attempt left neither behind.
@@ -794,7 +976,7 @@ public class SubmissionControllerTest
             .Returns<Guid>(async id =>
             {
                 await storage.DeletePrefixAsync($"uploads/{id}/");
-                store.RemoveUpload(id);
+                await store.RemoveUploadAsync(id);
             });
 
         var controller = new SubmissionController(
@@ -815,7 +997,8 @@ public class SubmissionControllerTest
                 MaxJobSizeMB = 10240,
                 MaxActiveJobs = maxActiveJobs,
                 MaxGlobalActiveSizeMB = maxGlobalActiveSizeMB,
-            }));
+            }),
+            Options.Create(new ProcessingOptions { JobTimeout = TimeSpan.FromMinutes(5), JobRetention = TimeSpan.FromHours(1) }));
 
         controller.ControllerContext.HttpContext = new DefaultHttpContext { User = TestHelpers.CreateClaimsPrincipal(user) };
 
@@ -830,5 +1013,73 @@ public class SubmissionControllerTest
         }
 
         return controller;
+    }
+
+    /// <summary>
+    /// A request body that runs the sweep when the reader asks for bytes at or beyond <c>sweepAt</c>, that is,
+    /// once it has consumed everything before that offset.
+    /// </summary>
+    private sealed class SweepingBody : Stream
+    {
+        private readonly MemoryStream inner;
+        private readonly long sweepAt;
+        private readonly Func<Task> sweep;
+
+        public SweepingBody(byte[] body, long sweepAt, Func<Task> sweep)
+        {
+            inner = new MemoryStream(body);
+            this.sweepAt = sweepAt;
+            this.sweep = sweep;
+        }
+
+        public bool HasSwept { get; private set; }
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (!HasSwept && inner.Position >= sweepAt)
+            {
+                HasSwept = true;
+                await sweep();
+            }
+
+            return await inner.ReadAsync(buffer, cancellationToken);
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                inner.Dispose();
+
+            base.Dispose(disposing);
+        }
     }
 }

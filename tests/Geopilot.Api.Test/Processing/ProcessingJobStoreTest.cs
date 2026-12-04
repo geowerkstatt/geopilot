@@ -1,5 +1,4 @@
-﻿using Geopilot.Api.Exceptions;
-using Geopilot.Pipeline;
+﻿using Geopilot.Pipeline;
 using Geopilot.PipelineCore.Pipeline;
 using Moq;
 
@@ -51,26 +50,14 @@ public class ProcessingJobStoreTest
     }
 
     [TestMethod]
-    public void CreateJobAdmitsOneOfConcurrentStartsForTheSameUpload()
+    public void CreateJobCreatesAJobForEveryConcurrentStart()
     {
         var uploadId = Guid.NewGuid();
-        var admitted = 0;
 
-        Parallel.For(0, 16, _ =>
-        {
-            try
-            {
-                store.CreateJob(uploadId, mayDeliver: false);
-                Interlocked.Increment(ref admitted);
-            }
-            catch (JobAlreadyActiveException)
-            {
-                // The expected answer for every start but one.
-            }
-        });
+        // Whether the upload may get another job is for JobLifecycle.StartAsync to decide, against the database.
+        Parallel.For(0, 16, _ => store.CreateJob(uploadId, mayDeliver: false));
 
-        Assert.AreEqual(1, admitted);
-        Assert.HasCount(1, store.GetJobIds());
+        Assert.HasCount(16, store.GetJobIds());
     }
 
     [TestMethod]
@@ -202,6 +189,16 @@ public class ProcessingJobStoreTest
 
         Assert.IsFalse(store.TryPipelineFinished(job.Id, ProcessingState.Success));
         Assert.AreEqual(ProcessingState.Pending, store.GetJob(job.Id)!.State, "A rejected transition must leave the job untouched.");
+    }
+
+    [TestMethod]
+    public void TryPipelineFinishedCancelsAPendingJob()
+    {
+        var job = store.CreateJob(Guid.NewGuid(), mayDeliver: false);
+
+        Assert.IsTrue(store.TryPipelineFinished(job.Id, ProcessingState.Cancelled), "A host shutdown also ends a job whose run has not begun.");
+        Assert.AreEqual(ProcessingState.Cancelled, store.GetJob(job.Id)!.State);
+        Assert.IsNotNull(store.GetJob(job.Id)!.FinishedAt);
     }
 
     [TestMethod]

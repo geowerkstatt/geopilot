@@ -1,5 +1,4 @@
-﻿using Geopilot.Api.Exceptions;
-using Geopilot.Pipeline;
+﻿using Geopilot.Pipeline;
 using Geopilot.PipelineCore.Pipeline;
 using System.Collections.Concurrent;
 using System.Threading.Channels;
@@ -10,19 +9,13 @@ namespace Geopilot.Api.Processing;
 /// Stores, retrieves and updates <see cref="ProcessingJob"/> instances in memory in a thread-safe manner.
 /// </summary>
 /// <remarks>
-/// Jobs and the processing queue are process-local, so the API has to run as exactly one instance. A second
-/// instance does not see the jobs of the first one: a status request routed to the wrong instance answers 404,
-/// so jobs appear to vanish at random while their pipeline runs where nobody asks for it. The state is not
-/// persisted because a running <see cref="IPipeline"/> owns processor instances and temporary directories that
-/// cannot be serialized, so recovery would mean re-running a job from its uploaded files rather than resuming
-/// it. Running more than one instance therefore requires a persisted job store and shared file storage first.
+/// Holds what belongs to executing a job on this instance: the live <see cref="IPipeline"/>, the processing queue
+/// and the <see cref="DeliveryIntent"/> with its delivery fields. Status, downloads and the delivery creation read
+/// the execution protocol instead, so every instance answers for every job.
 /// </remarks>
 public class ProcessingJobStore : IProcessingJobStore
 {
     private readonly ConcurrentDictionary<Guid, ProcessingJob> jobs = new();
-
-    // Makes checking for an active job of the upload and adding the new one a single step.
-    private readonly object createLock = new();
 
     // Unbounded on purpose: every queued job still holds its upload, so Upload:MaxActiveJobs already caps the queue
     // at initiation, with a clear answer to the client, and a bounded channel would only make enqueueing block.
@@ -40,35 +33,27 @@ public class ProcessingJobStore : IProcessingJobStore
     /// <inheritdoc/>
     public ProcessingJob CreateJob(Guid uploadId, bool mayDeliver, DeliveryIntent? deliveryIntent = null)
     {
-        // State changes happen outside the lock, which is safe: they only ever make a job less active, so only
-        // two starts at once could admit a second active job.
-        // shortcut: one lock and a scan over all jobs, index them by upload if their number ever gets large.
-        lock (createLock)
+        var newJob = new ProcessingJob(
+            Id: Guid.NewGuid(),
+            UploadId: uploadId,
+            MandateId: null,
+            CreatedAt: DateTime.UtcNow)
         {
-            // A job counts as ended once its terminal state is set, but its upload is only released after the
-            // delivery is created and the protocol written. A start in between is accepted and then fails in its
-            // preflight; after a cancelled run, the one case where a restart makes sense, nothing is released.
-            if (jobs.Values.Any(job => job.UploadId == uploadId && !IsTerminal(job.State)))
-                throw new JobAlreadyActiveException(uploadId);
+            MayDeliver = mayDeliver,
+            DeliveryIntent = deliveryIntent,
+        };
 
-            var newJob = new ProcessingJob(
-                Id: Guid.NewGuid(),
-                UploadId: uploadId,
-                MandateId: null,
-                CreatedAt: DateTime.UtcNow)
-            {
-                MayDeliver = mayDeliver,
-                DeliveryIntent = deliveryIntent,
-            };
-
-            jobs[newJob.Id] = newJob;
-            return newJob;
-        }
+        jobs[newJob.Id] = newJob;
+        return newJob;
     }
 
     /// <inheritdoc/>
     public bool TryMarkAsFailed(Guid jobId) =>
-        TryTransition(jobId, CanMarkAsFailed, ProcessingState.Failed);
+        TryTransition(jobId, HasNotEnded, ProcessingState.Failed);
+
+    /// <inheritdoc/>
+    public bool TryMarkAsCancelled(Guid jobId) =>
+        TryTransition(jobId, HasNotEnded, ProcessingState.Cancelled);
 
     /// <inheritdoc/>
     public bool TryPipelineFinished(Guid jobId, ProcessingState pipelineState)
@@ -77,7 +62,7 @@ public class ProcessingJobStore : IProcessingJobStore
         // it still throws. What this operation tolerates is a job that moved on, not a wrong argument.
         EnsureStateIsTerminal(pipelineState);
 
-        return TryTransition(jobId, CanCompletePipeline, pipelineState);
+        return TryTransition(jobId, job => CanCompletePipeline(job, pipelineState), pipelineState);
     }
 
     /// <inheritdoc/>
@@ -146,11 +131,12 @@ public class ProcessingJobStore : IProcessingJobStore
         }
     }
 
-    private static bool CanMarkAsFailed(ProcessingJob job) =>
+    private static bool HasNotEnded(ProcessingJob job) =>
         job.State is ProcessingState.Pending or ProcessingState.Running;
 
-    private static bool CanCompletePipeline(ProcessingJob job) =>
-        job.State == ProcessingState.Running;
+    // A pending job only ends Cancelled: a host shutdown ended it before its run began.
+    private static bool CanCompletePipeline(ProcessingJob job, ProcessingState pipelineState) =>
+        job.State == ProcessingState.Running || (job.State == ProcessingState.Pending && pipelineState == ProcessingState.Cancelled);
 
     /// <summary>
     /// Applies the terminal <paramref name="newState"/> when <paramref name="isAllowed"/> accepts the job's

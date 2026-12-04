@@ -23,6 +23,13 @@ public record DeliveryCreationResult(
     public const string UnexpectedFailureDescription = "The delivery could not be created because of an unexpected error.";
 
     /// <summary>
+    /// Why the delivery of a job nobody may deliver is refused (<see cref="DeliveryCreationStatus.JobNotPermitted"/>).
+    /// </summary>
+    /// <param name="jobId">The job whose delivery is refused.</param>
+    public static string DescribeNotPermitted(Guid jobId)
+        => $"Job with id <{jobId}> cannot become a delivery: whoever started it may not deliver to its mandate, or the mandate takes no deliveries.";
+
+    /// <summary>
     /// Turns a refused creation into the one sentence the execution protocol keeps, and the caller of a machine delivery
     /// attempt reads. Violated field rules carry their detail in <see cref="FieldErrors"/> rather than in the message,
     /// and the status alone would not say which field has to be corrected.

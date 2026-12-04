@@ -1,5 +1,6 @@
 ﻿using Geopilot.Pipeline.Channels;
 using Geopilot.Pipeline.Channels.FileDrop;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -168,7 +169,7 @@ public class FileDropChannelTest
         CreateLinkOrSkip(linkedBase, baseDirectory);
         try
         {
-            var result = await new FileDropChannel(linkedBase, "mandate-a").DeliverAsync(Delivery, [Content("data.xtf", "x")], CancellationToken.None);
+            var result = await new FileDropChannel(linkedBase, "mandate-a", NullLogger.Instance).DeliverAsync(Delivery, [Content("data.xtf", "x")], CancellationToken.None);
 
             Assert.IsTrue(result.Delivered, result.Message["en"]);
             Assert.IsTrue(File.Exists(Path.Combine(target, "data.xtf")));
@@ -184,7 +185,7 @@ public class FileDropChannelTest
     {
         var missing = Path.Combine(baseDirectory, "missing");
 
-        var result = await new FileDropChannel(missing, "mandate-a").DeliverAsync(Delivery, [Content("data.xtf", "x")], CancellationToken.None);
+        var result = await new FileDropChannel(missing, "mandate-a", NullLogger.Instance).DeliverAsync(Delivery, [Content("data.xtf", "x")], CancellationToken.None);
 
         Assert.IsFalse(result.Delivered);
         Assert.IsFalse(Directory.Exists(missing));
@@ -231,7 +232,7 @@ public class FileDropChannelTest
     [DataRow("kanton-be/av.2024")]
     public void ConstructorAcceptsASubfolderBelowTheBaseDirectory(string subfolder)
     {
-        _ = new FileDropChannel(baseDirectory, subfolder);
+        _ = new FileDropChannel(baseDirectory, subfolder, NullLogger.Instance);
     }
 
     [TestMethod]
@@ -240,7 +241,7 @@ public class FileDropChannelTest
     [DataRow("007\\mandate-a")]
     public void ConstructorRejectsASubfolderWithASegmentOfDigitsOnly(string subfolder)
     {
-        var exception = Assert.ThrowsExactly<ArgumentException>(() => new FileDropChannel(baseDirectory, subfolder));
+        var exception = Assert.ThrowsExactly<ArgumentException>(() => new FileDropChannel(baseDirectory, subfolder, NullLogger.Instance));
 
         Assert.Contains("digits only", exception.Message);
     }
@@ -252,7 +253,7 @@ public class FileDropChannelTest
     [DataRow("./kanton-be")]
     public void ConstructorRejectsASubfolderWithASegmentStartingWithADot(string subfolder)
     {
-        var exception = Assert.ThrowsExactly<ArgumentException>(() => new FileDropChannel(baseDirectory, subfolder));
+        var exception = Assert.ThrowsExactly<ArgumentException>(() => new FileDropChannel(baseDirectory, subfolder, NullLogger.Instance));
 
         Assert.Contains("starting with a dot", exception.Message);
     }
@@ -266,13 +267,13 @@ public class FileDropChannelTest
     [DataRow("a/../b")]
     public void ConstructorRejectsASubfolderThatIsNotBelowTheBaseDirectory(string subfolder)
     {
-        Assert.ThrowsExactly<ArgumentException>(() => new FileDropChannel(baseDirectory, subfolder));
+        Assert.ThrowsExactly<ArgumentException>(() => new FileDropChannel(baseDirectory, subfolder, NullLogger.Instance));
     }
 
     [TestMethod]
     public void ConstructorRejectsARootedSubfolder()
     {
-        Assert.ThrowsExactly<ArgumentException>(() => new FileDropChannel(baseDirectory, Path.GetTempPath()));
+        Assert.ThrowsExactly<ArgumentException>(() => new FileDropChannel(baseDirectory, Path.GetTempPath(), NullLogger.Instance));
     }
 
     private static InMemoryFile Content(string name, string content) => new(name, content);
@@ -290,11 +291,16 @@ public class FileDropChannelTest
         }
     }
 
-    private FileDropChannel Channel() => new(baseDirectory, "mandate-a");
+    private FileDropChannel Channel() => new(baseDirectory, "mandate-a", NullLogger.Instance);
 
     private sealed class InMemoryFile(string name, string content) : IDeliveryFile
     {
         public string Name => name;
+
+        public string Sha256 => string.Empty;
+
+        public Task<long> GetSizeAsync(CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The file drop reads no size.");
 
         public Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
             => Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes(content)));
@@ -304,7 +310,12 @@ public class FileDropChannelTest
     {
         public string Name => name;
 
+        public string Sha256 => string.Empty;
+
         public string TemporaryFolder { get; private set; } = string.Empty;
+
+        public Task<long> GetSizeAsync(CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The file drop reads no size.");
 
         public Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
         {
@@ -317,6 +328,11 @@ public class FileDropChannelTest
     {
         public string Name => name;
 
+        public string Sha256 => string.Empty;
+
+        public Task<long> GetSizeAsync(CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The file drop reads no size.");
+
         public Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
             => throw new IOException($"{name} is gone.");
     }
@@ -324,6 +340,11 @@ public class FileDropChannelTest
     private sealed class CancellingFile(string name, CancellationTokenSource cancellation) : IDeliveryFile
     {
         public string Name => name;
+
+        public string Sha256 => string.Empty;
+
+        public Task<long> GetSizeAsync(CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The file drop reads no size.");
 
         public async Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
         {

@@ -7,7 +7,6 @@ namespace Geopilot.Api.Processing;
 /// </summary>
 public class ProcessingService : IProcessingService
 {
-    private readonly IProcessingJobStore jobStore;
     private readonly IUploadStore uploadStore;
     private readonly IMandateService mandateService;
     private readonly JobLifecycle lifecycle;
@@ -15,9 +14,8 @@ public class ProcessingService : IProcessingService
     /// <summary>
     /// Initializes a new instance of the <see cref="ProcessingService"/> class.
     /// </summary>
-    public ProcessingService(IProcessingJobStore jobStore, IUploadStore uploadStore, IMandateService mandateService, JobLifecycle lifecycle)
+    public ProcessingService(IUploadStore uploadStore, IMandateService mandateService, JobLifecycle lifecycle)
     {
-        this.jobStore = jobStore;
         this.uploadStore = uploadStore;
         this.mandateService = mandateService;
         this.lifecycle = lifecycle;
@@ -26,7 +24,7 @@ public class ProcessingService : IProcessingService
     /// <inheritdoc/>
     public async Task<ProcessingJob> StartJobAsync(Guid uploadId, int mandateId, Supplier? supplier, DeliveryFields? deliveryFields)
     {
-        var upload = uploadStore.GetUpload(uploadId)
+        var upload = await uploadStore.GetUploadAsync(uploadId)
             ?? throw new ArgumentException($"Upload with id <{uploadId}> not found.", nameof(uploadId));
 
         var mandate = await mandateService.GetMandateForSupplierAsync(mandateId, supplier);
@@ -36,9 +34,6 @@ public class ProcessingService : IProcessingService
         var mayDeliver = await mandateService.MayDeliverAsync(mandateId, supplier);
         return await lifecycle.StartAsync(upload, mandate, mandate.PipelineId, supplier, mayDeliver, deliveryFields);
     }
-
-    /// <inheritdoc/>
-    public ProcessingJob? GetJob(Guid jobId) => jobStore.GetJob(jobId);
 
     /// <inheritdoc/>
     public async Task<ICollection<string>> GetSupportedFileExtensionsAsync()

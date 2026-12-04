@@ -136,7 +136,7 @@ public sealed class PipelineFactory : IPipelineFactory
                 .Id(pipelineConfig.Id)
                 .DisplayName(pipelineConfig.DisplayName)
                 .Steps(CreateSteps(pipelineConfig, jobPipelineDirectory, jobId, bindings))
-                .Logger(PipelineLogger
+                .Logger(PrefixedLogger
                     .Builder()
                     .Logger(loggerFactory.CreateLogger<Geopilot.Pipeline.Pipeline>())
                     .PipelineId(id)
@@ -383,7 +383,7 @@ public sealed class PipelineFactory : IPipelineFactory
 
             // Only the runtime's own builder knows which constructor parameters it bound to files of the configuration.
             .ConfiguredFiles((processBuilder as PipelineProcessFactory.PipelineProcessBuilder)?.ConfiguredFiles ?? [])
-            .Logger(PipelineLogger
+            .Logger(PrefixedLogger
                     .Builder()
                     .Logger(loggerFactory.CreateLogger<PipelineStep>())
                     .StepId(stepConfig.Id)
