@@ -469,6 +469,38 @@ public class PipelineProcessFactoryValidateTest
     }
 
     [TestMethod]
+    public void RejectsUnknownErrorViewInInclude()
+    {
+        using var factory = CreateFactory();
+
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            factory.Builder()
+                .StepConfig(VisualizationStep())
+                .Processes(VisualizationProcesses(new Parameterization
+                {
+                    ["include"] = new List<object> { "maps" },
+                }))
+                .Validate());
+
+        Assert.Contains("include", exception.Message);
+        Assert.Contains("maps", exception.Message);
+    }
+
+    [TestMethod]
+    public void AcceptsErrorViewsInIncludeIgnoringCase()
+    {
+        using var factory = CreateFactory();
+
+        factory.Builder()
+            .StepConfig(VisualizationStep())
+            .Processes(VisualizationProcesses(new Parameterization
+            {
+                ["include"] = new List<object> { "map", "TREE" },
+            }))
+            .Validate();
+    }
+
+    [TestMethod]
     public void AcceptsProcessWithInjectedIlitoolsClients()
     {
         using var factory = CreateFactoryWithTestProcesses();
