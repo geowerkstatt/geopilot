@@ -102,6 +102,21 @@ public class UploadStoreTest
     }
 
     [TestMethod]
+    public async Task LockUploadAsyncReturnsTrueForAnExistingUpload()
+    {
+        var id = Guid.NewGuid();
+        await store.CreateUploadAsync(id, ImmutableList<UploadedFileInfo>.Empty);
+
+        Assert.IsTrue(await store.LockUploadAsync(id));
+    }
+
+    [TestMethod]
+    public async Task LockUploadAsyncReturnsFalseForAnUnknownUpload()
+    {
+        Assert.IsFalse(await store.LockUploadAsync(Guid.NewGuid()));
+    }
+
+    [TestMethod]
     public async Task GetUploadIdsCreatedBeforeAsyncReturnsOnlyOlderUploads()
     {
         var id = Guid.NewGuid();

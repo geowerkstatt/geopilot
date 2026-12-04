@@ -31,6 +31,16 @@ public interface IUploadStore
     Task<UploadInfo?> GetUploadAsync(Guid uploadId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Locks the upload until the current transaction of the database ends: another caller that locks or removes it
+    /// waits until then, on every instance. Outside a transaction the lock ends with the statement.
+    /// </summary>
+    /// <param name="uploadId">The id of the upload.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><see langword="true"/> when the upload exists and is locked; <see langword="false"/> when no upload with
+    /// the specified id exists.</returns>
+    Task<bool> LockUploadAsync(Guid uploadId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Removes the upload from the store.
     /// </summary>
     /// <param name="uploadId">The id of the upload to remove.</param>

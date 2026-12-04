@@ -1,13 +1,13 @@
 ﻿namespace Geopilot.Api.Exceptions;
 
 /// <summary>
-/// The exception that is thrown when an upload is started while a job for it is still pending or running.
+/// The exception that is thrown when an upload is started while a run of it is still alive, on whichever instance.
 /// </summary>
 public class JobAlreadyActiveException : Exception
 {
     /// <summary>
-    /// Initializes a new instance of the <see cref="JobAlreadyActiveException"/> class for the upload that
-    /// already has an active job.
+    /// Initializes a new instance of the <see cref="JobAlreadyActiveException"/> class for the upload whose run is
+    /// still alive.
     /// </summary>
     /// <param name="uploadId">The upload that was started again.</param>
     public JobAlreadyActiveException(Guid uploadId)
