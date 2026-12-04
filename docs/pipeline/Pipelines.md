@@ -139,8 +139,8 @@ pipelines:
     display_name:
       en: XTF Validation
       de: XTF Validierung
-      fr: XTF Validation
-      it: XTF Validazione
+      fr: Validation XTF
+      it: Validazione XTF
     steps:
       - id: xtf_matching
         display_name:
