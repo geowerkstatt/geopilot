@@ -9,6 +9,7 @@
 /// <param name="Date">The date the delivery was created.</param>
 /// <param name="Mandate">The mandate the delivery fulfils.</param>
 /// <param name="DeliveredByName">The name of whoever delivered, the user or the machine client.</param>
+/// <param name="DeliveredByClientId">The machine client that delivered, <see langword="null"/> when a user did.</param>
 /// <param name="Comment">The comment given with the delivery.</param>
 /// <param name="CanDelete">Whether the user may still delete the delivery.</param>
-public record UploadedDelivery(int Id, DateTime Date, MandateReference Mandate, string DeliveredByName, string Comment, bool CanDelete);
+public record UploadedDelivery(int Id, DateTime Date, MandateReference Mandate, string DeliveredByName, int? DeliveredByClientId, string Comment, bool CanDelete);

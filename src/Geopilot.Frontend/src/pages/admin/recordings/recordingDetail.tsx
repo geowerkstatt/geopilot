@@ -83,7 +83,7 @@ export const RecordingDetail: FC = () => {
   const location = useLocation();
   const { fetchApi } = useFetch();
   const { localized } = useLocalized();
-  const { machineDeliveryEnabled } = useCapabilities();
+  const { machineDeliveryEnabled, hasMachineClients } = useCapabilities();
   const [loaded, setLoaded] = useState<{ jobId: string; run?: RecordingResponse }>();
   // The address whose last load failed. Failing again shows no further message, so messages do not pile up while the
   // page keeps loading; after a load that succeeds, or when another run loads, a failure shows again.
@@ -180,13 +180,18 @@ export const RecordingDetail: FC = () => {
   }
 
   const duration = formatDuration(run.startedAt, run.terminalAt);
-  // Without machine delivery the pages of the machine clients are not routed.
+  // Without machine delivery the pages of the machine clients are not routed, so the name of a client says that
+  // in place of a link. Not where hasMachineClients is false: then the capabilities could not be read.
   const startedByPath =
     run.startedBy?.userId != null
       ? `/admin/users/${run.startedBy.userId}`
       : run.startedBy?.machineClientId != null && machineDeliveryEnabled
         ? `/admin/machine-clients/${run.startedBy.machineClientId}`
         : undefined;
+  const startedBy =
+    run.startedBy?.machineClientId != null && hasMachineClients && !machineDeliveryEnabled
+      ? { ...run.startedBy, name: t("machineClientWithoutMachineDelivery", { name: run.startedBy.name }) }
+      : run.startedBy;
   const tabProps = (value: RecordingTab, label: string) => ({
     value,
     label,
@@ -223,7 +228,7 @@ export const RecordingDetail: FC = () => {
             />
           </SummaryField>
           <SummaryField label="processedBy">
-            <UserOrClientLabel userOrClient={run.startedBy} path={startedByPath} />
+            <UserOrClientLabel userOrClient={startedBy} path={startedByPath} />
           </SummaryField>
           {run.clientReference && <SummaryField label="clientReference">{run.clientReference}</SummaryField>}
           <SummaryField label="delivery">

@@ -28,7 +28,7 @@ export const DeliveryDetail: FC = () => {
   const navigate = useNavigate();
   const { fetchApi } = useFetch();
   const { localized } = useLocalized();
-  const { machineDeliveryEnabled } = useCapabilities();
+  const { machineDeliveryEnabled, hasMachineClients } = useCapabilities();
   const confirmDelete = useDeleteDelivery();
   const [loaded, setLoaded] = useState<DeliveryDetailResponse>();
   // The address whose last load failed. Failing again shows no further message, so messages do not pile up while the
@@ -104,13 +104,18 @@ export const DeliveryDetail: FC = () => {
     .filter(reaction => reaction.kind === ReactionKind.Transfer && reaction.state === ReactionState.Done)
     .map(reaction => localized(reaction.displayName ?? undefined, reaction.reactionId));
 
-  // Without machine delivery the pages of the machine clients are not routed.
+  // Without machine delivery the pages of the machine clients are not routed, so the name of a client says that
+  // in place of a link. Not where hasMachineClients is false: then the capabilities could not be read.
   const supplierPath =
     delivery.deliveredByUserId != null
       ? `/admin/users/${delivery.deliveredByUserId}`
       : delivery.deliveredByClientId != null && machineDeliveryEnabled
         ? `/admin/machine-clients/${delivery.deliveredByClientId}`
         : undefined;
+  const supplierName =
+    delivery.deliveredByClientId != null && hasMachineClients && !machineDeliveryEnabled
+      ? t("machineClientWithoutMachineDelivery", { name: delivery.deliveredByName })
+      : delivery.deliveredByName;
 
   return (
     <Stack>
@@ -125,7 +130,7 @@ export const DeliveryDetail: FC = () => {
             <UserOrClientLabel
               userOrClient={{
                 machineClientId: delivery.deliveredByClientId,
-                name: delivery.deliveredByName,
+                name: supplierName,
               }}
               path={supplierPath}
             />
