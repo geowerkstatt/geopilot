@@ -6,6 +6,7 @@ import { DeliveryReactionResponse, ReactionKind, ReactionState } from "../api/ge
 import { useLocalized } from "../hooks/useLocalized.ts";
 import { IconButton } from "./buttons.tsx";
 import { DetailTable } from "./detailTable.tsx";
+import { shownReactionState } from "./grids/reactionState.ts";
 import { ReactionStateLabel } from "./grids/reactionStateLabel.tsx";
 
 interface ReactionsTableProps {
@@ -66,7 +67,7 @@ export const ReactionsTable: FC<ReactionsTableProps> = ({ reactions, forwarded, 
             {t(reaction.kind === ReactionKind.Transfer ? "reactionKindTransfer" : "reactionKindNotification")}
           </TableCell>
           <TableCell>
-            <ReactionStateLabel state={reaction.state} />
+            <ReactionStateLabel state={shownReactionState(reaction)} />
           </TableCell>
           <TableCell>{reaction.attempts}</TableCell>
           <TableCell>{describeTime(reaction)}</TableCell>

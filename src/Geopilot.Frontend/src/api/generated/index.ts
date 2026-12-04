@@ -282,6 +282,7 @@ export {
   type SubmissionRequest,
   type SubmissionResponse,
   SubmissionState,
+  SummedUpReactionState,
   type UploadedDelivery,
   type UploadSettingsResponse,
   type User,

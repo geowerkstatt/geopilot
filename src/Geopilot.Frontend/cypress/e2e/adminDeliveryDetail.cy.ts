@@ -133,6 +133,24 @@ describe("Admin delivery detail", () => {
     cy.dataCy("summary-precursor").should("not.exist");
     cy.dataCy("summary-partialDelivery").should("not.exist");
     getTableRowThatContains("reactions-table", "ablage").should("contain", "Waits until");
+    transferState("pending").should("contain", "Pending");
+  });
+
+  it("shows a reaction whose attempt failed as retrying until its next attempt", () => {
+    visit(
+      delivery(9003, [
+        transfer(ReactionState.Pending, {
+          attempts: 2,
+          nextAttemptAt: "2026-10-23T08:30:00Z",
+          message: { en: "The target did not answer." },
+        }),
+      ]),
+    );
+
+    transferState("retrying").should("contain", "Retrying");
+    getTableRowThatContains("reactions-table", "ablage")
+      .should("contain", "Next attempt")
+      .and("contain", "The target did not answer.");
   });
 
   it("shows that the notifications wait for the forwarding", () => {
@@ -179,7 +197,8 @@ describe("Admin delivery detail", () => {
     const states = { failed: ReactionState.Error, waiting: ReactionState.Pending, done: ReactionState.Done };
     const startClock = holdAnswersUntilClock({ method: "GET", pathname: "/api/v1/delivery/9002" }, request => {
       answers[answer]++;
-      request.reply(delivery(9002, [transfer(states[answer])]));
+      // A reset starts the count of attempts over.
+      request.reply(delivery(9002, [transfer(states[answer], answer === "waiting" ? { attempts: 0 } : {})]));
     });
     cy.intercept("POST", "/api/v1/delivery/9002/reactions/ablage/reset", { statusCode: 204 }).as("retry");
     // Any further load would now show the transfer waiting, so a minute without one shows that none happened.
@@ -373,6 +392,26 @@ describe("Admin delivery detail", () => {
 
     cy.wait("@deleteDelivery");
     cy.location("pathname").should("eq", "/admin/deliveries");
+    // Opened without the list, the delivery leads back to the whole list.
+    cy.location("search").should("equal", "");
+    cy.wait("@deliveries");
+  });
+
+  it("leads back to the whole list when it was not opened from the list", () => {
+    visit(delivery(9004, []));
+    cy.intercept(
+      { method: "GET", pathname: "/api/v1/delivery" },
+      { statusCode: 200, body: { totalCount: 0, items: [] } satisfies DeliveryPageResponse },
+    ).as("deliveries");
+
+    cy.dataCy("backToDeliveries-button").click();
+
+    cy.location("pathname").should("eq", "/admin/deliveries");
+    cy.location("search").should("equal", "");
+    cy.wait("@deliveries").then(({ request }) => {
+      const query = new URL(request.url).searchParams;
+      expect([...query.keys()]).to.deep.equal(["page", "pageSize"]);
+    });
   });
 
   it("shows the metadata of the delivery", () => {
