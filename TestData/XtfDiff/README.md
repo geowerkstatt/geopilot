@@ -1,6 +1,6 @@
 # XTF-Diff-Testdaten
 
-Zwei Stände einer kleinen DMAV-Lieferung für die Pipeline `xtf_diff` (`basicPipeline_02.yaml`), mit denen sich jeder Fall der Differenzvisualisierung von Auge prüfen lässt. Die Wörter `alt` und `neu` im Dateinamen ordnen die Stände über den Alt/Neu Matcher zu.
+Zwei Stände einer kleinen DMAV-Lieferung für die Pipeline `xtf_diff` (`basicPipeline.yaml`), mit denen sich jeder Fall der Differenzvisualisierung von Auge prüfen lässt. Die Wörter `alt` und `neu` im Dateinamen ordnen die Stände über den Alt/Neu Matcher zu.
 
 | Datei | Inhalt |
 | --- | --- |

@@ -14,7 +14,7 @@ internal abstract class GeopilotTestApp : WebApplicationFactory<Context>
 
         builder.ConfigureAppConfiguration((ctx, config) =>
         {
-            var pipelineDefinition = Path.Combine(ctx.HostingEnvironment.ContentRootPath, "PipelineDefinitions", "basicPipeline_01.yaml");
+            var pipelineDefinition = Path.Combine(ctx.HostingEnvironment.ContentRootPath, "PipelineDefinitions", "basicPipeline.yaml");
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:Context"] = TestDatabaseFixture.ConnectionString,

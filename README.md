@@ -70,7 +70,7 @@ Startet der Container ohne root (z.B. `docker run --user 1654` oder in OpenShift
 
 ### Pipeline-Konfiguration
 
-geopilot verwendet eine YAML-Konfigurationsdatei, um den Validierungs- und Lieferprozess als [Pipeline](./GLOSSARY.md#pipeline) zu definieren. Diese Datei beschreibt die verfügbaren Prozesse (z.B. INTERLIS-Validierung), deren Konfiguration sowie die Schritte, die bei einer Datenlieferung ausgeführt werden. Ein Beispiel befindet sich unter [`src/Geopilot.Api/PipelineDefinitions/basicPipeline_01.yaml`](./src/Geopilot.Api/PipelineDefinitions/basicPipeline_01.yaml).
+geopilot verwendet eine YAML-Konfigurationsdatei, um den Validierungs- und Lieferprozess als [Pipeline](./GLOSSARY.md#pipeline) zu definieren. Diese Datei beschreibt die verfügbaren Prozesse (z.B. INTERLIS-Validierung), deren Konfiguration sowie die Schritte, die bei einer Datenlieferung ausgeführt werden. Ein Beispiel befindet sich unter [`src/Geopilot.Api/PipelineDefinitions/basicPipeline.yaml`](./src/Geopilot.Api/PipelineDefinitions/basicPipeline.yaml).
 
 Das Format der Definition, die mitgelieferten Prozessoren und das Plugin-System sind in der [Pipeline-Dokumentation](./docs/pipeline/Pipelines.md) beschrieben.
 
@@ -85,7 +85,7 @@ Beim Start mit Docker Compose wird die YAML-Datei als Volume in den Container ge
 environment:
   Pipeline__Definition: /pipelines/pipelines.yaml
 volumes:
-  - ./src/Geopilot.Api/PipelineDefinitions/basicPipeline_01.yaml:/pipelines/pipelines.yaml:ro
+  - ./src/Geopilot.Api/PipelineDefinitions/basicPipeline.yaml:/pipelines/pipelines.yaml:ro
 ```
 
 > **Wichtig:** Der Pfad in der Umgebungsvariable `Pipeline__Definition` und der Mount-Pfad in `volumes` müssen übereinstimmen. Bei einer Umbenennung oder Verschiebung der YAML-Datei müssen beide Stellen entsprechend angepasst werden.
