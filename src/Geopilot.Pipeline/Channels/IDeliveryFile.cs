@@ -1,7 +1,8 @@
 ﻿namespace Geopilot.Pipeline.Channels;
 
 /// <summary>
-/// A delivered file as a channel sees it: a name and its content, never a path the channel could write to.
+/// A delivered file as a channel sees it: a name, what geopilot knows about it and its content, never a path the
+/// channel could write to.
 /// </summary>
 internal interface IDeliveryFile
 {
@@ -11,7 +12,17 @@ internal interface IDeliveryFile
     string Name { get; }
 
     /// <summary>
+    /// The SHA-256 of the content as geopilot computed it on delivery, hexadecimal in lower case.
+    /// </summary>
+    string Sha256 { get; }
+
+    /// <summary>
     /// Opens the content of the file for reading.
     /// </summary>
     Task<Stream> OpenReadAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets the size of the content in bytes from where the file is stored, anew on every call.
+    /// </summary>
+    Task<long> GetSizeAsync(CancellationToken cancellationToken);
 }

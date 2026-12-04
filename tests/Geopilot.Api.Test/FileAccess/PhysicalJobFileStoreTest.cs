@@ -104,4 +104,22 @@ public sealed class PhysicalJobFileStoreTest
 
         Assert.IsTrue(assetStore.Exists(jobId, "delivery.xtf"));
     }
+
+    [TestMethod]
+    public async Task GetSizeAsyncReturnsTheLengthOfTheFile()
+    {
+        var assetStore = new PhysicalAssetFileStore(AssemblyInitialize.TestDirectoryProvider);
+        var jobId = Guid.NewGuid();
+        using (var stream = assetStore.CreateFile(jobId, "delivery.xtf")) stream.Write([1, 2, 3]);
+
+        Assert.AreEqual(3L, await assetStore.GetSizeAsync(jobId, "delivery.xtf", CancellationToken.None));
+    }
+
+    [TestMethod]
+    public async Task GetSizeAsyncThrowsForAMissingFile()
+    {
+        var assetStore = new PhysicalAssetFileStore(AssemblyInitialize.TestDirectoryProvider);
+
+        await Assert.ThrowsExactlyAsync<FileNotFoundException>(() => assetStore.GetSizeAsync(Guid.NewGuid(), "missing.xtf", CancellationToken.None));
+    }
 }

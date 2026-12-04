@@ -135,6 +135,11 @@ public class MailChannelIntegrationTest
     {
         public string Name => name;
 
+        public string Sha256 => string.Empty;
+
+        public Task<long> GetSizeAsync(CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The mail channel reads no size.");
+
         public Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
             => throw new InvalidOperationException("The mail channel reads no file.");
     }

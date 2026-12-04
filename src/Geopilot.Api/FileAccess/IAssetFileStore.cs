@@ -15,4 +15,10 @@ public interface IAssetFileStore : IJobFileStore
     /// already exists in the asset directory.
     /// </summary>
     void PromoteStagedFiles(Guid jobId);
+
+    /// <summary>
+    /// Gets the size in bytes of the file with the given <paramref name="fileName"/> in the job's directory.
+    /// </summary>
+    /// <exception cref="FileNotFoundException">If the file does not exist.</exception>
+    Task<long> GetSizeAsync(Guid jobId, string fileName, CancellationToken cancellationToken);
 }
