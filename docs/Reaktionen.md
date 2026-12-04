@@ -79,7 +79,7 @@ Im Log schreibt geopilot unter den Kategorien `Geopilot.Api.Reactions.ReactionWo
 
 Ein Alarm auf die Meldungen der Stufe Error dieser beiden Kategorien meldet jede Lieferung, deren Weitergabe endgültig scheitert, und jedes Mal, wenn der Dienst die fälligen Reaktionen nicht holen oder ein Ergebnis nicht speichern kann.
 
-Die Kanäle loggen unter ihrer Implementierung als Kategorie, etwa `Geopilot.Pipeline.Channels.Mail.MailChannel`. Jede ihrer Zeilen beginnt mit dem Versuch, zu dem sie gehört, etwa `[DeliveryId: 23, ReactionId: ablage, Attempt: 2]`. Was ein Kanal loggt, steht auf seiner Seite ([Ablage](pipeline/Kanaele/ablage.md), [Mail](pipeline/Kanaele/mail.md)).
+Die Kanäle loggen unter ihrer Implementierung als Kategorie, etwa `Geopilot.Pipeline.Channels.Mail.MailChannel`. Jede ihrer Zeilen beginnt mit dem Versuch, zu dem sie gehört, etwa `[DeliveryId: 23, ReactionId: ablage, Attempt: 2]`. Was ein Kanal loggt, steht auf seiner Seite ([Ablage](pipeline/Kanaele/ablage.md), [Mail](pipeline/Kanaele/mail.md), [Kafka](pipeline/Kanaele/kafka.md)).
 
 ## Zurücksetzen
 

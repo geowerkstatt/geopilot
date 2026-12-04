@@ -36,6 +36,7 @@ public class DeliveryControllerTest
     private Mock<IAuthorizationService> authorizationServiceMock;
     private Mock<IRecorder> recorderMock;
     private Mock<IPipelineFactory> pipelineFactoryMock;
+    private MachineDeliveryOptions machineDeliveryOptions;
     private DeliveryController deliveryController;
     private Context context;
 
@@ -61,7 +62,8 @@ public class DeliveryControllerTest
         var reactionStore = new ReactionStore(Options.Create(new DeliveryReactionOptions()), NullLogger<ReactionStore>.Instance);
         pipelineFactoryMock = new Mock<IPipelineFactory>();
         pipelineFactoryMock.SetupGet(factory => factory.ReactionSets).Returns([]);
-        deliveryController = new DeliveryController(loggerMock.Object, context, creationService, mandateServiceMock.Object, assetHandlerMock.Object, deliveryOptionsMock.Object, authorizationServiceMock.Object, reactionStore, recorderMock.Object, pipelineFactoryMock.Object);
+        machineDeliveryOptions = new MachineDeliveryOptions { Enabled = true };
+        deliveryController = new DeliveryController(loggerMock.Object, context, creationService, mandateServiceMock.Object, assetHandlerMock.Object, deliveryOptionsMock.Object, authorizationServiceMock.Object, reactionStore, recorderMock.Object, pipelineFactoryMock.Object, Options.Create(machineDeliveryOptions));
     }
 
     [TestCleanup]
@@ -1005,6 +1007,80 @@ public class DeliveryControllerTest
         var result = await deliveryController.DownloadAsync(delivery.Assets[0].Id) as FileContentResult;
 
         Assert.AreEqual("Test.xml", result?.FileDownloadName);
+    }
+
+    [TestMethod]
+    public async Task DownloadByAConsumerDoesNotWaitForTheTransfers()
+    {
+        WithoutDeleteWindow();
+        assetHandlerMock.Setup(p => p.DownloadAssetAsync(It.IsAny<Guid>(), It.IsAny<string>())).ReturnsAsync((Encoding.UTF8.GetBytes("Test"), "text/xml"));
+        var mandate = context.Mandates.First(m => m.StacAccess == StacAccess.AdminsOnly);
+        var consumer = AddConsumer(mandate, MachineClientState.Active);
+        var delivery = CreateDeliveryWithAsset(mandate);
+        context.DeliveryReactions.Add(NewReaction(delivery, "kafka", ReactionState.Running));
+        context.SaveChanges();
+        deliveryController.SetupTestUser(new User { AuthIdentifier = consumer.AuthIdentifier });
+
+        var result = await deliveryController.DownloadAsync(delivery.Assets[0].Id) as FileContentResult;
+
+        Assert.AreEqual("Test.xml", result?.FileDownloadName);
+    }
+
+    [TestMethod]
+    public async Task DownloadByAConsumerIsNotFoundWhileTheDeleteWindowIsOpen()
+    {
+        deliveryOptionsMock.Setup(o => o.Value).Returns(new DeliveryOptions { UploaderDeleteEnabled = true, DeleteDuration = TimeSpan.FromHours(1) });
+        var mandate = context.Mandates.First(m => m.StacAccess == StacAccess.AdminsOnly);
+        var consumer = AddConsumer(mandate, MachineClientState.Active);
+        var delivery = CreateDeliveryWithAsset(mandate);
+        deliveryController.SetupTestUser(new User { AuthIdentifier = consumer.AuthIdentifier });
+
+        var result = await deliveryController.DownloadAsync(delivery.Assets[0].Id) as ObjectResult;
+
+        Assert.AreEqual(StatusCodes.Status404NotFound, result?.StatusCode);
+        assetHandlerMock.Verify(p => p.DownloadAssetAsync(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [TestMethod]
+    [DataRow(MachineClientState.Inactive, true, DisplayName = "Deactivated consumer")]
+    [DataRow(MachineClientState.Active, false, DisplayName = "Consumer of another mandate")]
+    public async Task DownloadByAClientIsNotFoundUnlessItIsAnActiveConsumerOfTheMandate(MachineClientState state, bool consumesTheMandate)
+    {
+        WithoutDeleteWindow();
+        var mandate = context.Mandates.First(m => m.StacAccess == StacAccess.AdminsOnly);
+        var client = AddConsumer(consumesTheMandate ? mandate : context.Mandates.Single(m => m.StacAccess == StacAccess.Public), state);
+        var delivery = CreateDeliveryWithAsset(mandate);
+        deliveryController.SetupTestUser(new User { AuthIdentifier = client.AuthIdentifier });
+
+        var result = await deliveryController.DownloadAsync(delivery.Assets[0].Id) as ObjectResult;
+
+        Assert.AreEqual(StatusCodes.Status404NotFound, result?.StatusCode);
+        assetHandlerMock.Verify(p => p.DownloadAssetAsync(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [TestMethod]
+    public async Task DownloadByAConsumerIsNotFoundWhileMachineDeliveryIsDisabled()
+    {
+        // The stored consumers survive the capability being switched off, but nobody can see or change them then.
+        WithoutDeleteWindow();
+        machineDeliveryOptions.Enabled = false;
+        var mandate = context.Mandates.First(m => m.StacAccess == StacAccess.AdminsOnly);
+        var consumer = AddConsumer(mandate, MachineClientState.Active);
+        var delivery = CreateDeliveryWithAsset(mandate);
+        deliveryController.SetupTestUser(new User { AuthIdentifier = consumer.AuthIdentifier });
+
+        var result = await deliveryController.DownloadAsync(delivery.Assets[0].Id) as ObjectResult;
+
+        Assert.AreEqual(StatusCodes.Status404NotFound, result?.StatusCode);
+        assetHandlerMock.Verify(p => p.DownloadAssetAsync(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never);
+    }
+
+    private MachineClient AddConsumer(Mandate mandate, MachineClientState state)
+    {
+        var client = new MachineClient { AuthIdentifier = Guid.NewGuid().ToString(), Name = "QUIETLANTERN", State = state };
+        mandate.Consumers.Add(client);
+        context.SaveChanges();
+        return client;
     }
 
     // Without uploader deletion there is no delete window, so a delivery is published as soon as its transfers are done.

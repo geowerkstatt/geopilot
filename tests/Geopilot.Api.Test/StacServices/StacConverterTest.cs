@@ -91,6 +91,12 @@ public class StacConverterTest
     }
 
     [TestMethod]
+    public void ItemPathPointsBelowTheStacApi()
+    {
+        Assert.AreEqual("api/stac/collections/coll_7/items/item_42", StacConverter.ItemPath(7, 42));
+    }
+
+    [TestMethod]
     public void ConvertToStacCollectionWithoutItems()
     {
         var collection = converter.ToStacCollection(mandate, includePersonalData: true);

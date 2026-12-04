@@ -360,6 +360,7 @@
               {
                 "enum": [
                   "Geopilot.Pipeline.Channels.FileDrop.FileDropChannel",
+                  "Geopilot.Pipeline.Channels.Kafka.KafkaChannel",
                   "Geopilot.Pipeline.Channels.Mail.MailChannel"
                 ]
               },

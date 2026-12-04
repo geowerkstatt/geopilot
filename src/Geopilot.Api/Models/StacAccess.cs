@@ -1,7 +1,8 @@
 ﻿namespace Geopilot.Api.Models;
 
 /// <summary>
-/// Who may see the deliveries of a <see cref="Mandate"/> in the STAC catalog and download their assets.
+/// Who may see the deliveries of a <see cref="Mandate"/> in the STAC catalog and download their assets through it.
+/// The consumers of the mandate download them without the catalog.
 /// </summary>
 public enum StacAccess
 {

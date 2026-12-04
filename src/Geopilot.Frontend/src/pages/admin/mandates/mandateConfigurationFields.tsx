@@ -2,7 +2,7 @@ import { FC, useEffect, useState } from "react";
 import { useFormContext } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { MandateFormValues } from "../../../api/apiInterfaces.ts";
-import { Organisation, PipelineSummary } from "../../../api/generated";
+import { MachineClient, Organisation, PipelineSummary } from "../../../api/generated";
 import { useCapabilities } from "../../../components/capabilities/capabilitiesInterface.ts";
 import {
   FormAutocomplete,
@@ -41,13 +41,18 @@ const MandateConfigurationFields: FC<MandateConfigurationFieldsProps> = ({ manda
   const { trigger } = useFormContext();
   const { machineDeliveryEnabled } = useCapabilities();
   const [usedKeys, setUsedKeys] = useState<string[]>();
+  const [machineClients, setMachineClients] = useState<MachineClient[]>();
 
+  // Keys and machine clients belong to machine delivery: without it their endpoints do not exist.
   useEffect(() => {
     if (!machineDeliveryEnabled) return;
 
     fetchApi<string[]>("/api/v1/mandate/keys", { errorMessageLabel: "mandateKeysLoadingError" })
       .then(setUsedKeys)
       .catch(() => setUsedKeys([]));
+    fetchApi<MachineClient[]>("/api/v1/machineclient", { errorMessageLabel: "machineClientsLoadingError" })
+      .then(setMachineClients)
+      .catch(() => setMachineClients([]));
   }, [fetchApi, machineDeliveryEnabled]);
 
   // The keys arrive after the first render, so a key typed in the meantime was checked against nothing.
@@ -85,6 +90,22 @@ const MandateConfigurationFields: FC<MandateConfigurationFieldsProps> = ({ manda
               detailText: `${org.name} (ID: ${org.id})`,
             })}
           />
+          {/* Consumers are machine clients, so the field goes with machine delivery; the server keeps the stored ones. */}
+          {machineDeliveryEnabled && (
+            <FormAutocomplete<MachineClient>
+              fieldName={"consumers"}
+              label={"consumers"}
+              required={false}
+              values={machineClients}
+              selected={mandate?.consumers}
+              linkTo={id => `/admin/machine-clients/${id}`}
+              valueFormatter={client => ({
+                id: client.id,
+                primaryText: client.name,
+                detailText: `${client.name} (ID: ${client.id})`,
+              })}
+            />
+          )}
         </FormColumnHalfWidth>
         <FormColumnHalfWidth>
           <FormChipInput

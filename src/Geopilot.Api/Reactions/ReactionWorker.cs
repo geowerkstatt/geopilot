@@ -1,6 +1,7 @@
 ﻿using Geopilot.Api.FileAccess;
 using Geopilot.Api.Models;
 using Geopilot.Api.Processing;
+using Geopilot.Api.StacServices;
 using Geopilot.Pipeline;
 using Geopilot.Pipeline.Channels;
 using Geopilot.PipelineCore.Pipeline;
@@ -195,7 +196,7 @@ public class ReactionWorker : BackgroundService
                 return ChannelResult.Failure(refusal);
 
             var files = delivery.Files
-                .Select(file => (IDeliveryFile)new AssetFile(assetStore, delivery.Info.JobId, file.Name, file.Sha256))
+                .Select(file => (IDeliveryFile)new AssetFile(assetStore, delivery.Info.JobId, file.Name, file.Sha256, file.DownloadPath))
                 .ToList();
 
             // WaitAsync gives up on a channel that does not honour its token.
@@ -306,7 +307,7 @@ public class ReactionWorker : BackgroundService
                     .Select(u => new ResponsibleUserInfo(u.FullName, u.Email))
                     .ToList(),
                 d.Metadata,
-                Files = d.Assets.OrderBy(a => a.Id).Select(a => new { a.SanitizedFilename, a.FileHash }).ToList(),
+                Files = d.Assets.OrderBy(a => a.Id).Select(a => new { a.Id, a.SanitizedFilename, a.FileHash }).ToList(),
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (delivery is null)
@@ -326,8 +327,9 @@ public class ReactionWorker : BackgroundService
                 ? new SupplierInfo { Kind = SupplierKind.User, Name = delivery.UserName, Email = string.IsNullOrEmpty(delivery.UserEmail) ? null : delivery.UserEmail }
                 : new SupplierInfo { Kind = SupplierKind.MachineClient, Name = delivery.ClientName ?? string.Empty, ResponsibleUsers = delivery.ResponsibleUsers },
             Metadata = ToMetadataInfo(delivery.Metadata),
+            StacItemPath = StacConverter.ItemPath(delivery.MandateId, delivery.Id),
         };
-        var files = delivery.Files.Select(file => (Name: file.SanitizedFilename, Sha256: Convert.ToHexStringLower(file.FileHash))).ToList();
+        var files = delivery.Files.Select(file => (Name: file.SanitizedFilename, Sha256: Convert.ToHexStringLower(file.FileHash), DownloadPath: StacConverter.AssetPath(file.Id))).ToList();
         return new DeliveryToForward(info, files);
     }
 
@@ -391,7 +393,7 @@ public class ReactionWorker : BackgroundService
         }
     }
 
-    private sealed record DeliveryToForward(DeliveryInfo Info, IReadOnlyList<(string Name, string Sha256)> Files);
+    private sealed record DeliveryToForward(DeliveryInfo Info, IReadOnlyList<(string Name, string Sha256, string DownloadPath)> Files);
 
     /// <summary>
     /// A delivered file in the asset directory of its job, which the channel can only read.
@@ -401,17 +403,20 @@ public class ReactionWorker : BackgroundService
         private readonly IAssetFileStore assetStore;
         private readonly Guid jobId;
 
-        public AssetFile(IAssetFileStore assetStore, Guid jobId, string name, string sha256)
+        public AssetFile(IAssetFileStore assetStore, Guid jobId, string name, string sha256, string downloadPath)
         {
             this.assetStore = assetStore;
             this.jobId = jobId;
             Name = name;
             Sha256 = sha256;
+            DownloadPath = downloadPath;
         }
 
         public string Name { get; }
 
         public string Sha256 { get; }
+
+        public string DownloadPath { get; }
 
         public Task<Stream> OpenReadAsync(CancellationToken cancellationToken) => Task.FromResult(assetStore.OpenFile(jobId, Name));
 

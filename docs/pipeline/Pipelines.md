@@ -716,6 +716,7 @@ Ein Reaktions-Satz lässt sich deshalb erst aus der Definition entfernen, wenn k
 Jeder Kanal, der mit geopilot ausgeliefert wird, ist in einer eigenen Datei dokumentiert:
 
 - [Ablage](Kanaele/ablage.md)
+- [Kafka](Kanaele/kafka.md)
 - [Mail](Kanaele/mail.md)
 
 ## Prozesse
