@@ -26,10 +26,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The development settings configure this archive for the XTF validation, and a configured resource has to
-         exist when the pipeline definition is validated at startup. The test host is a deployment like any other,
-         so it ships the file in the resources directory AssemblyInitialize points at. -->
-    <Content Include="..\..\src\Geopilot.Api\Resources\model-repository.zip" Link="Resources\model-repository.zip">
+    <!-- The development settings and the shipped pipeline definition name files in the resources directory (the
+         archive for the XTF validation, the mail template), and a named resource has to exist when the definition
+         is validated at startup. The test host is a deployment like any other, so it ships the whole directory. -->
+    <Content Include="..\..\src\Geopilot.Api\Resources\**\*" Link="Resources\%(RecursiveDir)%(Filename)%(Extension)">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
