@@ -842,6 +842,7 @@ export type ProcessingJobResponse = {
    */
   jobId: string;
   state: ProcessingState;
+  runOutcome?: RunOutcomeKind;
   /**
    * The id of the mandate the job is running for, or null if no mandate has been associated yet.
    */
@@ -1433,6 +1434,22 @@ export type RefMapping = {
    */
   comment?: string | null;
 };
+
+/**
+ * How the run of a processing job ended, as the execution protocol keeps it. Persisted as text.
+ */
+export const RunOutcomeKind = {
+  Completed: "completed",
+  TimedOut: "timedOut",
+  ShutDown: "shutDown",
+  Crashed: "crashed",
+  Interrupted: "interrupted",
+} as const;
+
+/**
+ * How the run of a processing job ended, as the execution protocol keeps it. Persisted as text.
+ */
+export type RunOutcomeKind = (typeof RunOutcomeKind)[keyof typeof RunOutcomeKind];
 
 /**
  * The outcome of the malware scan of a run's uploaded files. Persisted as text.

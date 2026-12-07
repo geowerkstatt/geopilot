@@ -57,6 +57,7 @@ internal static class DtoMapperExtensions
         return new ProcessingJobResponse(
             job.Id,
             job.State,
+            RunOutcome: null,
             job.MandateId,
             pipelineName,
             steps);
@@ -79,6 +80,7 @@ internal static class DtoMapperExtensions
         return new ProcessingJobResponse(
             run.JobId,
             state,
+            run.RunOutcome,
             run.MandateId,
             run.PipelineDisplayName ?? LocalizedText.Empty,
             steps);

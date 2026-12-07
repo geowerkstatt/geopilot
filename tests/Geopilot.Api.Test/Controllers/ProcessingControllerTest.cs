@@ -86,9 +86,22 @@ public sealed class ProcessingControllerTest
         Assert.AreEqual(run.JobId, response.JobId);
         Assert.AreEqual(run.MandateId, response.MandateId);
         Assert.AreEqual(ProcessingState.Pending, response.State);
+        Assert.IsNull(response.RunOutcome, "A job without a terminal state has no run outcome yet.");
         Assert.HasCount(1, response.Steps);
         Assert.AreEqual(DtoMapperExtensions.PreflightStepId, response.Steps[0].Id);
         Assert.AreEqual(StepState.Running, response.Steps[0].State);
+    }
+
+    [TestMethod]
+    public async Task StatusOfARunTheShutdownCancelled()
+    {
+        // Only the protocol knows the run, as on the instance that answers after a restart.
+        var run = await AddRunAsync(queued: true, terminalState: ProcessingState.Cancelled, runOutcome: RunOutcomeKind.ShutDown, steps: ["validation"], stepState: StepState.Cancelled);
+
+        var response = await GetStatusAsync(run.JobId);
+
+        Assert.AreEqual(ProcessingState.Cancelled, response.State);
+        Assert.AreEqual(RunOutcomeKind.ShutDown, response.RunOutcome);
     }
 
     [TestMethod]
@@ -180,6 +193,7 @@ public sealed class ProcessingControllerTest
         var response = await GetStatusAsync(run.JobId);
 
         Assert.AreEqual(LocalizedText.Empty, response.PipelineName);
+        Assert.IsNull(response.RunOutcome, "The protocol did not keep the run outcome yet.");
     }
 
     [TestMethod]
@@ -556,7 +570,8 @@ public sealed class ProcessingControllerTest
         TimeSpan? terminalAgo = null,
         bool withDisplayName = true,
         string[]? steps = null,
-        StepState? stepState = null)
+        StepState? stepState = null,
+        RunOutcomeKind? runOutcome = null)
     {
         var mandate = new Mandate { Name = TestHelpers.Localized(nameof(ProcessingControllerTest)), FileTypes = [".xtf"], PipelineId = "pipe_a" };
         context.Mandates.Add(mandate);
@@ -573,6 +588,7 @@ public sealed class ProcessingControllerTest
             StartedAt = DateTime.UtcNow,
             QueuedAt = queued ? DateTime.UtcNow : null,
             PipelineDisplayName = withDisplayName ? PipelineName : null,
+            RunOutcome = runOutcome,
         };
         var order = 0;
         var state = stepState ?? (terminalState is null ? StepState.Running : StepState.Success);
