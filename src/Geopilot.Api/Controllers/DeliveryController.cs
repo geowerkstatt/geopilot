@@ -420,12 +420,13 @@ public class DeliveryController : ControllerBase
                 d.Comment,
                 Mandate = new MandateReference(d.Mandate.Id, d.Mandate.Name),
                 DeliveredByName = d.DeliveredByUser != null ? d.DeliveredByUser.FullName : (d.DeliveredByClient != null ? d.DeliveredByClient.Name : string.Empty),
+                d.DeliveredByClientId,
                 Started = started.Contains(d.Id),
             })
             .ToListAsync();
 
         return Ok(deliveries
-            .Select(d => new UploadedDelivery(d.Id, d.Date, d.Mandate, d.DeliveredByName, d.Comment, !d.Started && IsDeleteAllowedForUploader(d.Date)))
+            .Select(d => new UploadedDelivery(d.Id, d.Date, d.Mandate, d.DeliveredByName, d.DeliveredByClientId, d.Comment, !d.Started && IsDeleteAllowedForUploader(d.Date)))
             .ToList());
     }
 

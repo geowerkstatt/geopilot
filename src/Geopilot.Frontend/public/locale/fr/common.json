@@ -195,6 +195,7 @@
   "machineClientLoadingError": "Une erreur s'est produite lors du chargement du client machine: {{error}}",
   "machineClientSaveError": "Une erreur s'est produite lors de l'enregistrement du client machine: {{error}}",
   "machineClientState": "État",
+  "machineClientWithoutMachineDelivery": "{{name}} (livraison machine désactivée)",
   "machineClients": "Clients machine",
   "machineClientsLoadingError": "Une erreur s'est produite lors du chargement des clients machine: {{error}}",
   "management": "Gestion",

@@ -42,7 +42,7 @@ export const RecordingGrid: FC<RecordingGridProps> = ({ filters, page, onPageCha
   const { t } = useTranslation();
   const { fetchApi } = useFetch();
   const { localized } = useLocalized();
-  const { machineDeliveryEnabled } = useCapabilities();
+  const { hasMachineClients } = useCapabilities();
   // The grid fits its page to its height like the other lists and reports the size once it has measured it. Until
   // then the size is 0, as in the grid itself, and nothing is loaded, so the list does not ask twice.
   const [pageSize, setPageSize] = useState(0);
@@ -136,7 +136,7 @@ export const RecordingGrid: FC<RecordingGridProps> = ({ filters, page, onPageCha
         ),
       },
       // Only a machine client sends the attempts of one delivery under one reference, so without them every run is one.
-      ...(machineDeliveryEnabled
+      ...(hasMachineClients
         ? [{ field: "attemptCount", headerName: t("attempts"), width: 100 } satisfies GridColDef<RecordingRow>]
         : []),
       {
@@ -174,7 +174,7 @@ export const RecordingGrid: FC<RecordingGridProps> = ({ filters, page, onPageCha
         ),
       },
     ],
-    [t, localized, machineDeliveryEnabled, onSelect],
+    [t, localized, hasMachineClients, onSelect],
   );
 
   return (

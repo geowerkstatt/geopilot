@@ -1733,6 +1733,23 @@ public class DeliveryControllerTest
     }
 
     [TestMethod]
+    public async Task GetUploadsNamesTheMachineClientOnlyForItsDeliveries()
+    {
+        var user = UserWithDeliveries();
+        deliveryController.SetupTestUser(user);
+        var client = AddMachineClient(MachineClientState.Active, user);
+        var clientDelivery = AddClientDelivery(client);
+
+        var response = (await deliveryController.GetUploads()) as ObjectResult;
+
+        var uploads = Assert.IsInstanceOfType<List<UploadedDelivery>>(response?.Value);
+        Assert.AreEqual(client.Id, uploads.Single(upload => upload.Id == clientDelivery.Id).DeliveredByClientId);
+        var ownUploads = uploads.Where(upload => upload.Id != clientDelivery.Id).ToList();
+        Assert.IsNotEmpty(ownUploads);
+        Assert.IsTrue(ownUploads.All(upload => upload.DeliveredByClientId is null));
+    }
+
+    [TestMethod]
     public async Task GetUploadsLeavesOutTheDeliveriesOfAClientOfTheSameOrganisation()
     {
         var user = UserWithDeliveries();

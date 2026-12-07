@@ -195,6 +195,7 @@
   "machineClientLoadingError": "Si è verificato un errore durante il caricamento del client macchina: {{error}}",
   "machineClientSaveError": "Si è verificato un errore durante il salvataggio del client macchina: {{error}}",
   "machineClientState": "Stato",
+  "machineClientWithoutMachineDelivery": "{{name}} (consegna automatica disattivata)",
   "machineClients": "Client macchina",
   "machineClientsLoadingError": "Si è verificato un errore durante il caricamento dei client macchina: {{error}}",
   "management": "Gestione",

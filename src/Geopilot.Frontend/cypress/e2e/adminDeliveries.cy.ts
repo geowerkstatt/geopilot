@@ -1,5 +1,11 @@
-import type { DeliveryDetailResponse, DeliveryPageResponse, DeliveryResponse } from "@/api/generated";
+import type {
+  CapabilitiesResponse,
+  DeliveryDetailResponse,
+  DeliveryPageResponse,
+  DeliveryResponse,
+} from "@/api/generated";
 import { SummedUpReactionState } from "@/api/generated";
+import { stubCapabilities } from "./helpers/adminHelpers";
 import {
   closeAlert,
   getGridColumnWidth,
@@ -318,6 +324,43 @@ describe("Admin delivery filters", () => {
       expect(query.has("forwardingStates")).to.equal(false);
       expect(query.has("idPrefix")).to.equal(false);
     });
+  });
+});
+
+describe("Admin deliveries of users and machine clients", () => {
+  const visitWith = (capabilities: Partial<CapabilitiesResponse>) => {
+    stubCapabilities(capabilities);
+    const deliveries = [
+      delivery(9001),
+      { ...delivery(9002), deliveredByName: "Lieferroboter", deliveredByClientId: 3 },
+    ];
+    cy.intercept({ method: "GET", pathname: "/api/v1/delivery" }, { statusCode: 200, body: pageOf(deliveries) }).as(
+      "deliveries",
+    );
+    loginAsAdmin();
+    cy.visit("/admin/deliveries");
+    cy.wait("@deliveries");
+  };
+
+  it("tells a user from a machine client once one is registered, also without machine delivery", () => {
+    visitWith({ hasMachineClients: true, machineDeliveryEnabled: false });
+
+    getGridRowThatContains("deliveries-grid", "9001")
+      .find('[data-cy="userOrClient-person"] svg title')
+      .should("have.text", "User");
+    getGridRowThatContains("deliveries-grid", "9002")
+      .find('[data-cy="userOrClient-machineClient"] svg title')
+      .should("have.text", "Machine client");
+  });
+
+  it("shows no icons where no machine client is registered", () => {
+    visitWith({ hasMachineClients: false, machineDeliveryEnabled: true });
+
+    getGridRowThatContains("deliveries-grid", "9001")
+      .find('[data-cy="userOrClient-person"]')
+      .should("contain", "Kelvin Spencer")
+      .find("svg")
+      .should("not.exist");
   });
 });
 

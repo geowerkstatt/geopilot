@@ -195,6 +195,7 @@
   "machineClientLoadingError": "Beim Laden des Maschinen-Clients ist ein Fehler aufgetreten: {{error}}",
   "machineClientSaveError": "Beim Speichern des Maschinen-Clients ist ein Fehler aufgetreten: {{error}}",
   "machineClientState": "Status",
+  "machineClientWithoutMachineDelivery": "{{name}} (maschinelle Lieferung ausgeschaltet)",
   "machineClients": "Maschinen-Clients",
   "machineClientsLoadingError": "Beim Laden der Maschinen-Clients ist ein Fehler aufgetreten: {{error}}",
   "management": "Verwaltung",
