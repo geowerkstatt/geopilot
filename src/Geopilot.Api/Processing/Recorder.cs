@@ -316,15 +316,18 @@ public class Recorder : IRecorder
             {
                 // Bypasses the change tracker, which in a request may still hold a delivery whose save failed. The
                 // recording tells whether the run allowed a delivery, which nobody checked for an expired job; a run
-                // whose terminal write failed has no terminal state and keeps the reason as well.
+                // whose terminal write failed has no terminal state and keeps the reason as well. A dead run stays
+                // dead: the reason would settle it, and the next request could deliver it.
+                var deadRuns = context.Recordings.WhereDead(context.Deliveries.IgnoreQueryFilters());
                 var updated = await context.Recordings
                     .Where(r => r.JobId == jobId
                         && r.PermissionToDeliver == PermissionToDeliver.Permitted
-                        && (r.TerminalState == null || r.TerminalState == ProcessingState.Success || r.TerminalState == ProcessingState.Warning))
+                        && (r.TerminalState == null || r.TerminalState == ProcessingState.Success || r.TerminalState == ProcessingState.Warning)
+                        && !deadRuns.Any(d => d.Id == r.Id))
                     .ExecuteUpdateAsync(setters => setters.SetProperty(r => r.DeliveryFailure, WithoutNul(reason)), cancellationToken);
 
                 if (updated == 0)
-                    logger.LogDebug("No recording of a run that allowed a delivery exists for job <{JobId}>; skipping the delivery failure.", jobId);
+                    logger.LogDebug("No recording of a run that allowed a delivery and is not dead exists for job <{JobId}>; skipping the delivery failure.", jobId);
 
                 recorded = updated > 0;
             },
