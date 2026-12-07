@@ -13,7 +13,7 @@ internal static class RawValueConverter
 {
     // Enum values arrive from YAML as strings (also inside lists), so the JSON round-trip
     // must accept enum member names; reading is case-insensitive. A number, also as a string,
-    // is refused: it would bind as an undefined value and go unnoticed.
+    // is refused: it would bind as the member with that number, or as an undefined value, and go unnoticed.
     private static readonly JsonSerializerOptions FallbackSerializerOptions = new()
     {
         Converters = { new JsonStringEnumConverter(allowIntegerValues: false) },
