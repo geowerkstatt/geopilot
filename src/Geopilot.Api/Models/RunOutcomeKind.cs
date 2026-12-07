@@ -1,7 +1,9 @@
 ﻿namespace Geopilot.Api.Models;
 
 /// <summary>
-/// How the run of a processing job ended, as the execution protocol keeps it. Persisted as text.
+/// How the run of a processing job ended, as the execution protocol keeps it. <c>shutDown</c> means a shutdown of
+/// geopilot ended the job, not its data: the job keeps its upload, and a client may start a new job with it. Persisted
+/// as text.
 /// </summary>
 public enum RunOutcomeKind
 {

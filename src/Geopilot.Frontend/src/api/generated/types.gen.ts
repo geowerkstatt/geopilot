@@ -1436,7 +1436,9 @@ export type RefMapping = {
 };
 
 /**
- * How the run of a processing job ended, as the execution protocol keeps it. Persisted as text.
+ * How the run of a processing job ended, as the execution protocol keeps it. `shutDown` means a shutdown of
+ * geopilot ended the job, not its data: the job keeps its upload, and a client may start a new job with it. Persisted
+ * as text.
  */
 export const RunOutcomeKind = {
   Completed: "completed",
@@ -1447,7 +1449,9 @@ export const RunOutcomeKind = {
 } as const;
 
 /**
- * How the run of a processing job ended, as the execution protocol keeps it. Persisted as text.
+ * How the run of a processing job ended, as the execution protocol keeps it. `shutDown` means a shutdown of
+ * geopilot ended the job, not its data: the job keeps its upload, and a client may start a new job with it. Persisted
+ * as text.
  */
 export type RunOutcomeKind = (typeof RunOutcomeKind)[keyof typeof RunOutcomeKind];
 

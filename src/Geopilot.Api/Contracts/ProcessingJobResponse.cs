@@ -11,7 +11,7 @@ namespace Geopilot.Api.Contracts;
 /// <param name="State">The aggregated state of the underlying processing pipeline.</param>
 /// <param name="RunOutcome">How the run ended, from the execution protocol. <see langword="null"/> while the job runs,
 /// after a failed preflight and for a job that ended before geopilot recorded it. <c>shutDown</c> means a shutdown of
-/// geopilot ended the job, not its data.</param>
+/// geopilot ended the job, not its data, and a client may start a new job with the same upload.</param>
 /// <param name="MandateId">The id of the mandate the job is running for, or <see langword="null"/> if no mandate has been associated yet.</param>
 /// <param name="PipelineName">The localized display name of the pipeline. Empty if no pipeline has been associated yet.</param>
 /// <param name="Steps">The result of each pipeline step, in execution order.</param>
