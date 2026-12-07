@@ -561,6 +561,8 @@ restrict_delivery_conditions:
 
 Wenn zutreffende Conditions eine `message`-Eigenschaft besitzen, werden deren Nachrichten als Statusnachricht des Schrittes bereitgestellt. Dies ermöglicht es, den Anwendern in der Benutzeroberfläche lokalisierte Hinweise anzuzeigen, warum ein Schritt übersprungen oder fehlgeschlagen ist. Bei mehreren zutreffenden Conditions werden die Nachrichten pro Sprachcode kommasepariert zusammengeführt.
 
+Hat eine zutreffende Bedingung aus `fail_conditions` keine `message`, sieht der Lieferant nur einen festen [Fehlerhinweis](../../GLOSSARY.md#fehlerhinweis) mit der Referenz für den Support, nicht den Grund. Welche Bedingung gegriffen hat, steht nur im [Ausführungsprotokoll](../Ausfuehrungsprotokoll.md).
+
 Beispiel einer Condition mit Nachricht:
 
 ```yaml

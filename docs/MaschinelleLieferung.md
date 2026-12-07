@@ -130,7 +130,7 @@ Der Unterschied zwischen `rejected` und `failed` ist der, auf den ein Client rea
 
 Ein fertiger Lauf bleibt kurz auf `processing`, bis die Lieferung erstellt ist. `delivered` ohne `deliveryId` gibt es nicht. Wird die Lieferung nach einem `failed` doch noch erstellt, etwa von Hand über `POST api/v1/delivery`, meldet der Versuch danach `delivered` mit deren `deliveryId`.
 
-`messages` sammelt, was die Schritte gemeldet haben, je mit Schritt und Gewicht (`info`, `warning`, `error`). Die Texte sind mehrsprachig, wie überall in geopilot.
+`messages` sammelt, was die Schritte gemeldet haben, je mit Schritt und Gewicht (`info`, `warning`, `error`). Die Texte sind mehrsprachig, wie überall in geopilot. Scheitert ein Schritt ohne Meldung, steht dort sein [Fehlerhinweis](../GLOSSARY.md#fehlerhinweis) mit `error`: ein fester Text mit der Id des Versuchs als Referenz für den Support. Endet auch der nächste Versuch mit `failed`, wendet sich der Client mit dieser Id an den Support.
 
 `clientReference` ist die Kennung der Lieferung, die der Versuch trug, oder `null`, wenn er keine trug.
 
@@ -175,6 +175,8 @@ Ob ungültige Daten beim Client als `rejected` oder als `failed` ankommen, entsc
 - Eine Definition, die denselben Sachverhalt über `fail_conditions` abbildet, führt zu `failed`. Der Client liest daraus "wiederhole es", obwohl seine Daten das Problem sind, und ein Serverproblem ist davon nicht mehr zu unterscheiden.
 
 Für Mandate, die maschinell bedient werden, gehören datenbedingte Ablehnungen deshalb in `restrict_delivery_conditions` (siehe [Pipelines](pipeline/Pipelines.md)).
+
+Eine Bedingung aus `fail_conditions` braucht eine `message`. Ohne sie sieht der Client in `messages` nur den festen [Fehlerhinweis](../GLOSSARY.md#fehlerhinweis) mit der Referenz für den Support, nicht den Grund.
 
 ## Wenn die Fähigkeit nicht eingeschaltet ist
 

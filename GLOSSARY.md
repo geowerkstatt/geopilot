@@ -30,6 +30,10 @@ Wie die [Pipeline](#pipeline) einer [Verarbeitung](#verarbeitung) geendet hat, g
 
 Was aus einem [Ausgang](#ausgang) für die [Verarbeitung](#verarbeitung) folgt, soweit es vom Ausgang abhängt: ihr neuer Zustand und ob der Upload freigegeben wird. Was bei jedem Ausgang geschieht, etwa die [Pipeline](#pipeline) entsorgen oder das [Protokoll](#protokoll) schreiben, gehört nicht dazu. Im Code: `JobDecision`, entschieden in `JobLifecycle.Decide`.
 
+## Fehlerhinweis
+
+Ein fester Text für den Lieferanten bei einem Schritt der [Pipeline](#pipeline), der scheitert, ohne zu sagen, warum: Der Schritt hat eine Exception ausgelöst, oder eine Bedingung aus `fail_conditions` ohne `message` hat gegriffen. Er sagt, dass der Schritt gescheitert ist, und nennt die Id der [Verarbeitung](#verarbeitung) als Referenz für den Support. Die Ursache steht nur im [Protokoll](#protokoll), das der Support im Admin-Portal unter dieser Id öffnet. Im Code: `FailureNotice`. Vermeiden: Fehlermeldung, so heisst im Code der Text der Exception (`ErrorMessage`), und der steht nur im Protokoll.
+
 ## Freigabe
 
 Das Löschen der hochgeladenen Dateien einer [Verarbeitung](#verarbeitung) aus dem Upload-Speicher. Ob sie am Laufende geschieht, entscheidet `JobLifecycle.Decide`. Ein Upload, der nicht freigegeben wird, bleibt für einen erneuten Start liegen, bis seine Session abläuft (`Upload:CleanupAgeHours`). Im Code: `IUploadOrchestrationService.ReleaseUploadAsync`.
