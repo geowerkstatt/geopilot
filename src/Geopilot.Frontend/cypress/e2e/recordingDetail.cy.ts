@@ -9,6 +9,7 @@ import {
   RecordingOutcomeKind,
   RecordingStepResponse,
   StepState,
+  SummedUpReactionState,
 } from "../../src/api/generated";
 import { stubCapabilities } from "./helpers/adminHelpers";
 import { closeAlert, loginAsAdmin } from "./helpers/appHelpers";
@@ -117,11 +118,11 @@ describe("Recording", () => {
           attempted
             ? {
                 ...run,
-                forwardingState: ReactionState.Done,
+                forwardingState: SummedUpReactionState.Done,
                 notificationState: null,
                 reactionEvents: [transferAttempt],
               }
-            : { ...run, forwardingState: ReactionState.Pending, notificationState: null, reactionEvents: [] },
+            : { ...run, forwardingState: SummedUpReactionState.Pending, notificationState: null, reactionEvents: [] },
         ),
       );
     });
@@ -207,7 +208,7 @@ describe("Recording", () => {
         { method: "GET", pathname: `/api/v1/recording/${jobId}` },
         {
           ...run,
-          forwardingState: ReactionState.Done,
+          forwardingState: SummedUpReactionState.Done,
           reactionEvents: [
             transferAttempt,
             mailAttempt,
@@ -315,14 +316,14 @@ describe("Recording", () => {
         } else if (answer === "attempted") {
           request.reply({
             ...run,
-            forwardingState: ReactionState.Done,
+            forwardingState: SummedUpReactionState.Done,
             notificationState: null,
             reactionEvents: [transferAttempt],
           });
         } else {
           request.reply({
             ...run,
-            forwardingState: ReactionState.Pending,
+            forwardingState: SummedUpReactionState.Pending,
             notificationState: null,
             reactionEvents: [],
           });
@@ -368,7 +369,7 @@ describe("Recording", () => {
           };
           request.reply({
             ...run,
-            forwardingState: ReactionState.Pending,
+            forwardingState: answer === "retrying" ? SummedUpReactionState.Retrying : SummedUpReactionState.Pending,
             notificationState: null,
             reactionEvents: answer === "retrying" ? [failedAttempt] : [],
           });

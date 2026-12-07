@@ -269,7 +269,7 @@ internal static class DtoMapperExtensions
     /// Maps a <see cref="Recording"/> including its children to a <see cref="RecordingResponse"/>.
     /// The definition snapshot is deliberately not part of the response; it is served by its own endpoint.
     /// </summary>
-    public static RecordingResponse ToResponse(this Recording run, RecordingOutcome outcome, ReactionState? forwardingState, ReactionState? notificationState, List<RecordingSummaryResponse> attempts, IReadOnlyDictionary<string, LocalizedText> reactionDisplayNames)
+    public static RecordingResponse ToResponse(this Recording run, RecordingOutcome outcome, SummedUpReactionState? forwardingState, SummedUpReactionState? notificationState, List<RecordingSummaryResponse> attempts, IReadOnlyDictionary<string, LocalizedText> reactionDisplayNames)
     {
         return new RecordingResponse(
             run.JobId,

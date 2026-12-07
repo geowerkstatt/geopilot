@@ -2,7 +2,7 @@ import { FC, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Box, CircularProgress, Link, Stack, SxProps, Tab, Tabs, Theme, Typography } from "@mui/material";
-import { ReactionState, RecordingOutcomeKind, RecordingResponse } from "../../../api/generated";
+import { RecordingOutcomeKind, RecordingResponse, SummedUpReactionState } from "../../../api/generated";
 import { NEOGEO_FONTWEIGHT_BOLD, NEOGEO_FONTWEIGHT_REGULAR, px2rem } from "../../../appTheme.ts";
 import { AdminDetailHeader } from "../../../components/adminDetailHeader.tsx";
 import { useCapabilities } from "../../../components/capabilities/capabilitiesInterface.ts";
@@ -12,12 +12,13 @@ import useFetch from "../../../hooks/useFetch.ts";
 import { useLocalized } from "../../../hooks/useLocalized.ts";
 import { useReloadCount } from "../../../hooks/useReloadCount.ts";
 import { SummaryField } from "../deliveries/summaryField.tsx";
+import { listQueryOf, listQueryState } from "../listQuery.ts";
 import { PipelineSnapshot } from "./pipelineSnapshot.tsx";
 import { ProcessingStateLabel } from "./processingStateLabel.tsx";
 import { RecordingAttemptList } from "./recordingAttemptList.tsx";
 import { RecordingDeliveryLabel } from "./recordingDeliveryLabel.tsx";
 import { formatDuration } from "./recordingFormat.ts";
-import { listQueryOf, listQueryState, parseJobId, RecordingTab, tabFromHash } from "./recordingQuery.ts";
+import { parseJobId, RecordingTab, tabFromHash } from "./recordingQuery.ts";
 import { RecordingReactionEvents } from "./recordingReactionEvents.tsx";
 import { RecordingSteps } from "./recordingSteps.tsx";
 
@@ -95,7 +96,10 @@ export const RecordingDetail: FC = () => {
   // shortcut: polls the whole protocol; a call for the states of the reactions alone if the steps make it slow.
   const shownRun = loaded?.jobId === jobId ? loaded?.run : undefined;
   const reactionsOpen = [shownRun?.forwardingState, shownRun?.notificationState].some(
-    state => state === ReactionState.Pending || state === ReactionState.Running,
+    state =>
+      state === SummedUpReactionState.Retrying ||
+      state === SummedUpReactionState.Running ||
+      state === SummedUpReactionState.Pending,
   );
   const loadCount = useReloadCount(reactionsOpen, loaded);
 

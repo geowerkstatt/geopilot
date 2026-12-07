@@ -1,4 +1,7 @@
-﻿using Geopilot.Api.Models;
+﻿using Geopilot.Api.Contracts;
+using Geopilot.Api.Models;
+using Microsoft.EntityFrameworkCore;
+using System.Linq.Expressions;
 
 namespace Geopilot.Api.Reactions;
 
@@ -9,8 +12,19 @@ namespace Geopilot.Api.Reactions;
 /// </summary>
 internal static class ReactionExtensions
 {
-    // What holds up the reactions of a delivery the most comes first.
-    private static readonly ReactionState[] Precedence = [ReactionState.Error, ReactionState.Running, ReactionState.Pending];
+    /// <summary>
+    /// The state the administration shows for one reaction: <see cref="SummedUpReactionState.Retrying"/> instead of
+    /// <see cref="ReactionState.Pending"/> once an attempt failed and another one follows. The smallest value among the
+    /// reactions of one kind is their summed up state. The database evaluates this expression, so that the list of
+    /// deliveries shows and filters the same value.
+    /// </summary>
+    // A deleted reaction counts as done, as it never runs again; only the reactions of deleted deliveries are deleted.
+    internal static readonly Expression<Func<DeliveryReaction, SummedUpReactionState>> ShownState = reaction =>
+        reaction.State == ReactionState.Error ? SummedUpReactionState.Error
+        : reaction.State == ReactionState.Pending && reaction.Attempts > 0 ? SummedUpReactionState.Retrying
+        : reaction.State == ReactionState.Running ? SummedUpReactionState.Running
+        : reaction.State == ReactionState.Pending ? SummedUpReactionState.Pending
+        : SummedUpReactionState.Done;
 
     /// <summary>
     /// The ids of the deliveries that are not forwarded yet, as a subquery to compose into another query.
@@ -26,19 +40,10 @@ internal static class ReactionExtensions
         => reactions.Where(r => r.Attempts > 0 || r.State != ReactionState.Pending).Select(r => r.DeliveryId);
 
     /// <summary>
-    /// Sums up the states of the reactions of one kind: <see cref="ReactionState.Error"/> before
-    /// <see cref="ReactionState.Running"/> before <see cref="ReactionState.Pending"/> before
-    /// <see cref="ReactionState.Done"/>, which they only are once every one is done. For the transfers of a delivery this
-    /// is the state of its forwarding.
+    /// Sums up the <paramref name="reactions"/>, which are of one kind, by their <see cref="ShownState"/>.
     /// </summary>
     /// <returns>The summed up state, or <see langword="null"/> without reactions. A delivery without transfers counts as
     /// forwarded right away, but there is no forwarding to follow.</returns>
-    internal static ReactionState? SummedUp(this IEnumerable<ReactionState> reactionStates)
-    {
-        var states = reactionStates.ToHashSet();
-        if (states.Count == 0)
-            return null;
-
-        return Precedence.FirstOrDefault(states.Contains, ReactionState.Done);
-    }
+    internal static Task<SummedUpReactionState?> SummedUpAsync(this IQueryable<DeliveryReaction> reactions, CancellationToken cancellationToken)
+        => reactions.Select(ShownState).Select(state => (SummedUpReactionState?)state).MinAsync(cancellationToken);
 }
