@@ -44,6 +44,28 @@ public class RawValueConverterTest
     }
 
     [TestMethod]
+    [DataRow("7", DisplayName = "Number as text")]
+    [DataRow(7, DisplayName = "Number")]
+    [DataRow("0", DisplayName = "Number of a member as text")]
+    public void RejectsNumberForEnum(object raw)
+    {
+        Assert.IsFalse(RawValueConverter.TryConvert(raw, typeof(TestEnum), out var converted));
+        Assert.IsNull(converted);
+    }
+
+    [TestMethod]
+    [DataRow("7", DisplayName = "Number as text")]
+    [DataRow(7, DisplayName = "Number")]
+    [DataRow("0", DisplayName = "Number of a member as text")]
+    public void RejectsEnumListWithNumber(object raw)
+    {
+        var rawList = new List<object> { "firstValue", raw };
+
+        Assert.IsFalse(RawValueConverter.TryConvert(rawList, typeof(IReadOnlyList<TestEnum>), out var converted));
+        Assert.IsNull(converted);
+    }
+
+    [TestMethod]
     public void ConvertsStringSetFromStringList()
     {
         var raw = new List<object> { "map", "tree" };
