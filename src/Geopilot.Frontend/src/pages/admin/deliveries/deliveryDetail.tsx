@@ -1,6 +1,6 @@
 import { FC, Fragment, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link as RouterLink, useNavigate, useParams } from "react-router-dom";
+import { Link as RouterLink, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Box, CircularProgress, Link, Stack, Typography } from "@mui/material";
 import { ApiError } from "../../../api/apiInterfaces";
 import { DeliveryDetailResponse, DeliveryReactionResponse, ReactionKind, ReactionState } from "../../../api/generated";
@@ -14,6 +14,7 @@ import { useDeleteDelivery } from "../../../hooks/useDeleteDelivery.ts";
 import useFetch from "../../../hooks/useFetch.ts";
 import { useLocalized } from "../../../hooks/useLocalized.ts";
 import { useReloadCount } from "../../../hooks/useReloadCount.ts";
+import { listQueryOf } from "../listQuery.ts";
 import { formatMetadataValue } from "./metadataValue.ts";
 import { SummaryField } from "./summaryField.tsx";
 
@@ -26,6 +27,7 @@ export const DeliveryDetail: FC = () => {
   const { t } = useTranslation();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const { fetchApi } = useFetch();
   const { localized } = useLocalized();
   const { machineDeliveryEnabled, hasMachineClients } = useCapabilities();
@@ -36,6 +38,11 @@ export const DeliveryDetail: FC = () => {
   const failedUrl = useRef<string | undefined>(undefined);
   // Each retry loads the delivery again.
   const [retryCount, setRetryCount] = useState(0);
+
+  // Back shows the list with the filters and page it was left with, also by way of the precursor; opened from anywhere
+  // else, the whole list.
+  const listQuery = listQueryOf(location.state);
+  const goToList = () => navigate({ pathname: overviewPath, search: listQuery });
 
   // From a delivery to its precursor the page stays mounted, so the previous delivery must not show meanwhile.
   const delivery = loaded?.id === Number(id) ? loaded : undefined;
@@ -90,7 +97,7 @@ export const DeliveryDetail: FC = () => {
   if (!delivery) {
     return (
       <Stack>
-        <AdminDetailHeader backLabel="backToDeliveries" onBack={() => navigate(overviewPath)} />
+        <AdminDetailHeader backLabel="backToDeliveries" onBack={goToList} />
         <Stack sx={{ flex: "1 0 0", justifyContent: "center", alignItems: "center", height: "100%" }}>
           <CircularProgress />
         </Stack>
@@ -119,7 +126,7 @@ export const DeliveryDetail: FC = () => {
 
   return (
     <Stack>
-      <AdminDetailHeader backLabel="backToDeliveries" onBack={() => navigate(overviewPath)} id={delivery.id} />
+      <AdminDetailHeader backLabel="backToDeliveries" onBack={goToList} id={delivery.id} />
       <GeopilotBox>
         <Typography variant="h3" sx={{ marginTop: 0, marginBottom: 0 }}>
           {t("summary")}
@@ -142,7 +149,10 @@ export const DeliveryDetail: FC = () => {
           </SummaryField>
           {delivery.precursorDelivery && (
             <SummaryField label="precursor">
-              <Link component={RouterLink} to={`${overviewPath}/${delivery.precursorDelivery.id}`}>
+              <Link
+                component={RouterLink}
+                to={`${overviewPath}/${delivery.precursorDelivery.id}`}
+                state={location.state}>
                 {`${delivery.precursorDelivery.id} (${formatTime(delivery.precursorDelivery.date)})`}
               </Link>
             </SummaryField>
@@ -218,7 +228,7 @@ export const DeliveryDetail: FC = () => {
           onClick={() =>
             confirmDelete(delivery.id, forwardedTo, deleted => {
               if (deleted) {
-                navigate(overviewPath);
+                goToList();
               }
             })
           }

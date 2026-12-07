@@ -417,8 +417,8 @@ export type DeliveryResponse = {
    * The machine client that delivered, null when a user did.
    */
   deliveredByClientId?: number | null;
-  forwardingState?: ReactionState;
-  notificationState?: ReactionState;
+  forwardingState?: SummedUpReactionState;
+  notificationState?: SummedUpReactionState;
 };
 
 /**
@@ -1280,8 +1280,8 @@ export type RecordingResponse = {
   startedBy?: RecordingStarter;
   mandate?: MandateReference;
   outcome: RecordingOutcome;
-  forwardingState?: ReactionState;
-  notificationState?: ReactionState;
+  forwardingState?: SummedUpReactionState;
+  notificationState?: SummedUpReactionState;
   /**
    * The attempts of the delivery the run belongs to, newest first and this run among them. A run without Geopilot.Api.Contracts.RecordingResponse.ClientReference is the only attempt of its delivery.
    */
@@ -1753,6 +1753,26 @@ export const SubmissionState = {
 export type SubmissionState = (typeof SubmissionState)[keyof typeof SubmissionState];
 
 /**
+ * The reactions of one kind of a delivery summed up, as the administration shows and filters them. For the transfers
+ * this is the state of the forwarding. The values come in the order of what holds the reactions up the most, so the
+ * first value any of them has is their summed up state.
+ */
+export const SummedUpReactionState = {
+  Error: "error",
+  Retrying: "retrying",
+  Running: "running",
+  Pending: "pending",
+  Done: "done",
+} as const;
+
+/**
+ * The reactions of one kind of a delivery summed up, as the administration shows and filters them. For the transfers
+ * this is the state of the forwarding. The values come in the order of what holds the reactions up the most, so the
+ * first value any of them has is their summed up state.
+ */
+export type SummedUpReactionState = (typeof SummedUpReactionState)[keyof typeof SummedUpReactionState];
+
+/**
  * The upload settings response schema.
  */
 export type UploadSettingsResponse = {
@@ -1896,6 +1916,42 @@ export type GetApiV1DeliveryData = {
   path?: never;
   query?: {
     /**
+     * Only deliveries made at or after this time (UTC), and before Geopilot.Api.Contracts.DeliveryQuery.To if set.
+     */
+    From?: string;
+    /**
+     * Only deliveries made before this time (UTC), and at or after Geopilot.Api.Contracts.DeliveryQuery.From if set.
+     */
+    To?: string;
+    /**
+     * Only deliveries for one of these mandates. At most 100.
+     */
+    MandateIds?: Array<number>;
+    /**
+     * Only deliveries made by one of these persons, or by one of the Geopilot.Api.Contracts.DeliveryQuery.MachineClientIds. At most 100.
+     */
+    UserIds?: Array<number>;
+    /**
+     * Only deliveries made by one of these machine clients, or by one of the Geopilot.Api.Contracts.DeliveryQuery.UserIds. At most 100.
+     */
+    MachineClientIds?: Array<number>;
+    /**
+     * Only deliveries whose transfers sum up to one of these states, as Geopilot.Api.Contracts.DeliveryResponse.ForwardingState
+     * shows it. A delivery without transfers matches none. At most 100.
+     */
+    ForwardingStates?: Array<SummedUpReactionState>;
+    /**
+     * Only deliveries whose notifications sum up to one of these states, as
+     * Geopilot.Api.Contracts.DeliveryResponse.NotificationState shows it. A delivery without notifications matches none. At most
+     * 100.
+     */
+    NotificationStates?: Array<SummedUpReactionState>;
+    /**
+     * Only deliveries whose id, written out, begins with these 1 to 9 digits: `12` matches 12, 120 and 1234, but
+     * not 312.
+     */
+    IdPrefix?: string;
+    /**
      * The page to return, from 0 to 1,000,000, which keeps the offset of the page within a whole number.
      */
     Page?: number;
@@ -1909,7 +1965,7 @@ export type GetApiV1DeliveryData = {
 
 export type GetApiV1DeliveryErrors = {
   /**
-   * The page is out of bounds.
+   * The period ends before it starts, or the page, a filter or the id prefix is out of bounds.
    */
   400: ValidationProblemDetails;
 };

@@ -1,30 +1,30 @@
 import { FC } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { Box, Stack } from "@mui/material";
 import { GridRowId } from "@mui/x-data-grid";
+import { useQueryStates } from "nuqs";
+import { listQueryState } from "../listQuery.ts";
 import { RecordingFilters } from "./recordingFilters.tsx";
 import { RecordingGrid } from "./recordingGrid.tsx";
 import {
-  listQueryState,
-  readRecordingSearchParams,
   RecordingFilterValues,
-  toRecordingSearchParams,
+  recordingSearchParams,
+  recordingUrlKeys,
+  serializeRecordingSearch,
 } from "./recordingQuery.ts";
 
 /** All recordings of the installation, newest first, paged and filtered on the server. */
 export const Recordings: FC = () => {
   const navigate = useNavigate();
   // Filters and page live in the address, so going back from a run shows the same runs again.
-  const [searchParams, setSearchParams] = useSearchParams();
-  const { filters, page } = readRecordingSearchParams(searchParams);
+  const [{ page, ...filters }, setSearch] = useQueryStates(recordingSearchParams, { urlKeys: recordingUrlKeys });
 
   const openRecording = (jobId: GridRowId) =>
-    navigate(`/admin/recordings/${jobId}`, { state: listQueryState(searchParams.toString()) });
+    navigate(`/admin/recordings/${jobId}`, { state: listQueryState(serializeRecordingSearch({ page, ...filters })) });
 
-  const changeFilters = (values: RecordingFilterValues) =>
-    setSearchParams(toRecordingSearchParams(values, 0), { replace: true });
+  const changeFilters = (values: RecordingFilterValues) => setSearch({ ...values, page: 0 });
 
-  const changePage = (newPage: number) => setSearchParams(toRecordingSearchParams(filters, newPage), { replace: true });
+  const changePage = (newPage: number) => setSearch({ page: newPage });
 
   return (
     <Stack sx={{ height: "100%" }}>

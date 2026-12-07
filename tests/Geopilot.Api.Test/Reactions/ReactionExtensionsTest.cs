@@ -1,4 +1,5 @@
-﻿using Geopilot.Api.Models;
+﻿using Geopilot.Api.Contracts;
+using Geopilot.Api.Models;
 
 namespace Geopilot.Api.Reactions;
 
@@ -6,18 +7,17 @@ namespace Geopilot.Api.Reactions;
 public class ReactionExtensionsTest
 {
     [TestMethod]
-    [DataRow(new[] { ReactionState.Done, ReactionState.Done }, ReactionState.Done, DisplayName = "All done")]
-    [DataRow(new[] { ReactionState.Done, ReactionState.Pending }, ReactionState.Pending, DisplayName = "Pending before done")]
-    [DataRow(new[] { ReactionState.Pending, ReactionState.Running }, ReactionState.Running, DisplayName = "Running before pending")]
-    [DataRow(new[] { ReactionState.Running, ReactionState.Error, ReactionState.Done }, ReactionState.Error, DisplayName = "Error before running")]
-    public void SummedUpPutsWhatHoldsUpTheReactionsFirst(ReactionState[] reactionStates, ReactionState expected)
+    [DataRow(ReactionState.Pending, 0, SummedUpReactionState.Pending, DisplayName = "Pending before its first attempt")]
+    [DataRow(ReactionState.Pending, 2, SummedUpReactionState.Retrying, DisplayName = "Retrying after a failed attempt")]
+    [DataRow(ReactionState.Running, 1, SummedUpReactionState.Running, DisplayName = "Running its first attempt")]
+    [DataRow(ReactionState.Running, 3, SummedUpReactionState.Running, DisplayName = "Running a retry")]
+    [DataRow(ReactionState.Error, 7, SummedUpReactionState.Error, DisplayName = "Gave up")]
+    [DataRow(ReactionState.Done, 1, SummedUpReactionState.Done, DisplayName = "Done")]
+    [DataRow(ReactionState.Deleted, 0, SummedUpReactionState.Done, DisplayName = "Deleted, never to run again")]
+    public void ShownStateTellsARetryFromAReactionThatWaitsForItsFirstAttempt(ReactionState state, int attempts, SummedUpReactionState expected)
     {
-        Assert.AreEqual(expected, reactionStates.SummedUp());
-    }
+        var shownState = ReactionExtensions.ShownState.Compile();
 
-    [TestMethod]
-    public void SummedUpIsEmptyWithoutReactions()
-    {
-        Assert.IsNull(Array.Empty<ReactionState>().SummedUp());
+        Assert.AreEqual(expected, shownState(new DeliveryReaction { State = state, Attempts = attempts }));
     }
 }

@@ -26,7 +26,7 @@ namespace Geopilot.Api.Controllers;
 [TestClass]
 public class DeliveryControllerTest
 {
-    private static readonly DateTime ListWindow = new(2100, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime ListWindow = new(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     private Mock<IMandateService> mandateServiceMock;
     private Mock<IAssetHandler> assetHandlerMock;
@@ -1029,7 +1029,7 @@ public class DeliveryControllerTest
     }
 
     [TestMethod]
-    public async Task GetCountsAllDeliveries()
+    public async Task GetCountsAllDeliveriesWithoutFilters()
     {
         var page = await ListAsync(new DeliveryQuery());
 
@@ -1045,16 +1045,248 @@ public class DeliveryControllerTest
         var sameTimeSecond = AddListedDelivery(minutes: 2);
         var newest = AddListedDelivery(minutes: 3);
 
-        var first = await ListAsync(new DeliveryQuery { PageSize = 3 });
-        var second = await ListAsync(new DeliveryQuery { PageSize = 3, Page = 1 });
+        var first = await ListAsync(InListWindow(q => q.PageSize = 3));
+        var second = await ListAsync(InListWindow(q =>
+        {
+            q.PageSize = 3;
+            q.Page = 1;
+        }));
 
-        Assert.AreEqual(context.Deliveries.Count(), first.TotalCount);
-        Assert.AreEqual(context.Deliveries.Count(), second.TotalCount);
+        Assert.AreEqual(4, first.TotalCount);
+        Assert.AreEqual(4, second.TotalCount);
         CollectionAssert.AreEqual(
             new[] { newest.Id, sameTimeSecond.Id, sameTimeFirst.Id },
             first.Ids(),
             "deliveries made at the same time come with the higher id first.");
-        Assert.AreEqual(oldest.Id, second.Ids()[0]);
+        CollectionAssert.AreEqual(new[] { oldest.Id }, second.Ids());
+    }
+
+    [TestMethod]
+    public async Task GetFiltersByPeriodWithTheStartIncludedAndTheEndExcluded()
+    {
+        AddListedDelivery(minutes: 9);
+        var atStart = AddListedDelivery(minutes: 10);
+        var beforeEnd = AddListedDelivery(minutes: 19);
+        AddListedDelivery(minutes: 20);
+
+        var page = await ListAsync(new DeliveryQuery { From = ListWindow.AddMinutes(10), To = ListWindow.AddMinutes(20) });
+
+        CollectionAssert.AreEquivalent(new[] { atStart.Id, beforeEnd.Id }, page.Ids());
+    }
+
+    [TestMethod]
+    public async Task GetReadsAPeriodWithoutOffsetAsUtc()
+    {
+        var delivery = AddListedDelivery(minutes: 10);
+        var unspecified = DateTime.SpecifyKind(ListWindow.AddMinutes(10), DateTimeKind.Unspecified);
+
+        var page = await ListAsync(new DeliveryQuery { From = unspecified, To = unspecified.AddMinutes(1) });
+
+        CollectionAssert.AreEqual(new[] { delivery.Id }, page.Ids());
+    }
+
+    [TestMethod]
+    public async Task GetFiltersByEveryChosenMandate()
+    {
+        var mandates = context.Mandates.OrderBy(m => m.Id).Take(3).ToList();
+        var first = AddListedDelivery(minutes: 1, d => d.Mandate = mandates[0]);
+        AddListedDelivery(minutes: 2, d => d.Mandate = mandates[1]);
+        var third = AddListedDelivery(minutes: 3, d => d.Mandate = mandates[2]);
+
+        var page = await ListAsync(InListWindow(q => q.MandateIds = [mandates[0].Id, mandates[2].Id]));
+
+        CollectionAssert.AreEquivalent(new[] { first.Id, third.Id }, page.Ids());
+    }
+
+    [TestMethod]
+    public async Task GetFiltersBySupplierAsPersonAndAsMachineClient()
+    {
+        var users = context.Users.Where(u => !u.IsAdmin).OrderBy(u => u.Id).Take(2).ToList();
+        var chosenClient = AddMachineClient(MachineClientState.Active);
+        var otherClient = AddMachineClient(MachineClientState.Active);
+        var byChosenUser = AddListedDelivery(minutes: 1, d => d.DeliveredByUser = users[0]);
+        AddListedDelivery(minutes: 2, d => d.DeliveredByUser = users[1]);
+        var byChosenClient = AddListedDelivery(minutes: 3, d =>
+        {
+            d.DeliveredByUser = null;
+            d.DeliveredByClient = chosenClient;
+        });
+        AddListedDelivery(minutes: 4, d =>
+        {
+            d.DeliveredByUser = null;
+            d.DeliveredByClient = otherClient;
+        });
+
+        var both = await ListAsync(InListWindow(q =>
+        {
+            q.UserIds = [users[0].Id];
+            q.MachineClientIds = [chosenClient.Id];
+        }));
+        var personOnly = await ListAsync(InListWindow(q => q.UserIds = [users[0].Id]));
+        var clientOnly = await ListAsync(InListWindow(q => q.MachineClientIds = [chosenClient.Id]));
+
+        CollectionAssert.AreEquivalent(new[] { byChosenUser.Id, byChosenClient.Id }, both.Ids(), "persons and machine clients together make up the filter by supplier.");
+        CollectionAssert.AreEqual(new[] { byChosenUser.Id }, personOnly.Ids());
+        CollectionAssert.AreEqual(new[] { byChosenClient.Id }, clientOnly.Ids());
+    }
+
+    [TestMethod]
+    public async Task GetFiltersByTheBeginningOfTheId()
+    {
+        // Ids far above those the database hands out while the tests run; 8642 stands for the 12 of the spec.
+        var same = AddListedDelivery(minutes: 1, d => d.Id = 8642);
+        var longer = AddListedDelivery(minutes: 2, d => d.Id = 86420);
+        var muchLonger = AddListedDelivery(minutes: 3, d => d.Id = 8642123);
+        AddListedDelivery(minutes: 4, d => d.Id = 18642);
+
+        var page = await ListAsync(InListWindow(q => q.IdPrefix = "8642"));
+
+        CollectionAssert.AreEquivalent(new[] { same.Id, longer.Id, muchLonger.Id }, page.Ids());
+    }
+
+    [TestMethod]
+    public async Task GetFiltersByTheStatesOfForwardingAndNotifications()
+    {
+        var failedForwarding = AddListedDelivery(minutes: 1);
+        var failedNotification = AddListedDelivery(minutes: 2);
+        var failedBoth = AddListedDelivery(minutes: 3);
+        var retrying = AddListedDelivery(minutes: 4);
+        var forwarded = AddListedDelivery(minutes: 5);
+        AddListedDelivery(minutes: 6);
+        context.DeliveryReactions.AddRange(
+            NewReaction(failedForwarding, "ablage", ReactionState.Error),
+            NewReaction(failedForwarding, "meldung", ReactionState.Pending, ReactionKind.Notification),
+            NewReaction(failedNotification, "ablage", ReactionState.Done),
+            NewReaction(failedNotification, "meldung", ReactionState.Error, ReactionKind.Notification),
+            NewReaction(failedBoth, "ablage", ReactionState.Error),
+            NewReaction(failedBoth, "meldung", ReactionState.Error, ReactionKind.Notification),
+            NewReaction(retrying, "ablage", ReactionState.Running, attempts: 1),
+            NewReaction(retrying, "archiv", ReactionState.Pending, attempts: 3),
+            NewReaction(forwarded, "ablage", ReactionState.Done),
+            NewReaction(forwarded, "meldung", ReactionState.Done, ReactionKind.Notification));
+        context.SaveChanges();
+
+        var failedForwardings = await ListAsync(InListWindow(q => q.ForwardingStates = [SummedUpReactionState.Error]));
+        var failedNotifications = await ListAsync(InListWindow(q => q.NotificationStates = [SummedUpReactionState.Error]));
+        var troubledForwardings = await ListAsync(InListWindow(q => q.ForwardingStates = [SummedUpReactionState.Error, SummedUpReactionState.Retrying]));
+        var runningForwardings = await ListAsync(InListWindow(q => q.ForwardingStates = [SummedUpReactionState.Running]));
+        var forwardedButNotNotified = await ListAsync(InListWindow(q =>
+        {
+            q.ForwardingStates = [SummedUpReactionState.Done];
+            q.NotificationStates = [SummedUpReactionState.Error];
+        }));
+
+        CollectionAssert.AreEquivalent(new[] { failedForwarding.Id, failedBoth.Id }, failedForwardings.Ids(), "a failed notification is no failed forwarding, nor is a reaction that still tries.");
+        CollectionAssert.AreEquivalent(new[] { failedNotification.Id, failedBoth.Id }, failedNotifications.Ids());
+        CollectionAssert.AreEquivalent(new[] { failedForwarding.Id, failedBoth.Id, retrying.Id }, troubledForwardings.Ids(), "a filter with several states matches each of them.");
+        Assert.AreEqual(0, runningForwardings.TotalCount, "a retry holds up the forwarding more than a running attempt, so the column shows the retry.");
+        CollectionAssert.AreEquivalent(new[] { failedNotification.Id }, forwardedButNotNotified.Ids(), "both filters narrow the list.");
+    }
+
+    [TestMethod]
+    public async Task GetFiltersByExactlyTheStateTheColumnShows()
+    {
+        // Each way a reaction can stand, with the state it shows; a retry is pending after a failed attempt.
+        (ReactionState State, int Attempts, SummedUpReactionState Shown)[] reactions =
+        [
+            (ReactionState.Pending, 0, SummedUpReactionState.Pending),
+            (ReactionState.Pending, 2, SummedUpReactionState.Retrying),
+            (ReactionState.Running, 1, SummedUpReactionState.Running),
+            (ReactionState.Error, 7, SummedUpReactionState.Error),
+            (ReactionState.Done, 1, SummedUpReactionState.Done),
+        ];
+        SummedUpReactionState[] precedence = [SummedUpReactionState.Error, SummedUpReactionState.Retrying, SummedUpReactionState.Running, SummedUpReactionState.Pending, SummedUpReactionState.Done];
+        SummedUpReactionState? SummedUp(SummedUpReactionState[] shown) => precedence.Where(shown.Contains).Cast<SummedUpReactionState?>().FirstOrDefault();
+
+        // Every combination of these, none at all included, as transfers, and the ones left over as notifications, so
+        // that mixing up the kinds shows.
+        var deliveries = Enumerable.Range(0, 1 << reactions.Length)
+            .Select(combination =>
+            {
+                var transfers = reactions.Where((_, index) => (combination & (1 << index)) != 0).ToArray();
+                var notifications = reactions.Except(transfers).ToArray();
+                var delivery = AddListedDelivery(minutes: combination);
+                context.DeliveryReactions.AddRange(transfers.Select((r, index) => NewReaction(delivery, $"ablage_{index}", r.State, attempts: r.Attempts)));
+                context.DeliveryReactions.AddRange(notifications.Select((r, index) => NewReaction(delivery, $"meldung_{index}", r.State, ReactionKind.Notification, r.Attempts)));
+                return (
+                    delivery.Id,
+                    Forwarding: SummedUp(transfers.Select(r => r.Shown).ToArray()),
+                    Notification: SummedUp(notifications.Select(r => r.Shown).ToArray()),
+                    Transfers: string.Join(",", transfers.Select(r => r.Shown)));
+            })
+            .ToList();
+        context.SaveChanges();
+
+        var column = (await ListAsync(InListWindow())).Items.ToDictionary(d => d.Id);
+        foreach (var delivery in deliveries)
+        {
+            Assert.AreEqual(delivery.Forwarding, column[delivery.Id].ForwardingState, $"forwarding of transfers <{delivery.Transfers}>");
+            Assert.AreEqual(delivery.Notification, column[delivery.Id].NotificationState, $"notifications of all but <{delivery.Transfers}>");
+        }
+
+        foreach (var state in Enum.GetValues<SummedUpReactionState>())
+        {
+            var forwarding = await ListAsync(InListWindow(q => q.ForwardingStates = [state]));
+            var notifications = await ListAsync(InListWindow(q => q.NotificationStates = [state]));
+
+            CollectionAssert.AreEquivalent(deliveries.Where(d => d.Forwarding == state).Select(d => d.Id).ToArray(), forwarding.Ids(), $"forwarding {state}");
+            CollectionAssert.AreEquivalent(deliveries.Where(d => d.Notification == state).Select(d => d.Id).ToArray(), notifications.Ids(), $"notifications {state}");
+        }
+    }
+
+    [TestMethod]
+    public async Task GetNarrowsTheListByEveryFilterThatIsSet()
+    {
+        var mandates = context.Mandates.OrderBy(m => m.Id).Take(2).ToList();
+        var users = context.Users.Where(u => !u.IsAdmin).OrderBy(u => u.Id).Take(2).ToList();
+        Delivery AddFailed(int minutes, Action<Delivery>? differ = null, ReactionState transfer = ReactionState.Error)
+        {
+            var delivery = AddListedDelivery(minutes, d =>
+            {
+                d.Mandate = mandates[0];
+                d.DeliveredByUser = users[0];
+                differ?.Invoke(d);
+            });
+            context.DeliveryReactions.Add(NewReaction(delivery, "ablage", transfer));
+            context.SaveChanges();
+            return delivery;
+        }
+
+        var match = AddFailed(minutes: 10);
+        AddFailed(minutes: 5);
+        AddFailed(minutes: 11, d => d.Mandate = mandates[1]);
+        AddFailed(minutes: 12, d => d.DeliveredByUser = users[1]);
+        AddFailed(minutes: 13, transfer: ReactionState.Done);
+
+        var page = await ListAsync(new DeliveryQuery
+        {
+            From = ListWindow.AddMinutes(10),
+            To = ListWindow.AddMinutes(20),
+            MandateIds = [mandates[0].Id],
+            UserIds = [users[0].Id],
+            ForwardingStates = [SummedUpReactionState.Error],
+        });
+        var byId = await ListAsync(InListWindow(q =>
+        {
+            q.IdPrefix = match.Id.ToString(CultureInfo.InvariantCulture);
+            q.ForwardingStates = [SummedUpReactionState.Error];
+        }));
+
+        Assert.AreEqual(1, page.TotalCount);
+        Assert.AreEqual(match.Id, page.Items.Single().Id);
+        Assert.AreEqual(match.Id, byId.Items.Single().Id);
+    }
+
+    [TestMethod]
+    public async Task GetLeavesOutDeletedDeliveries()
+    {
+        var kept = AddListedDelivery(minutes: 1);
+        AddListedDelivery(minutes: 2, d => d.Deleted = true);
+
+        var page = await ListAsync(InListWindow());
+
+        Assert.AreEqual(1, page.TotalCount);
+        CollectionAssert.AreEqual(new[] { kept.Id }, page.Ids());
     }
 
     [TestMethod]
@@ -1069,26 +1301,31 @@ public class DeliveryControllerTest
             d.DeliveredByClient = client;
         });
         var withoutReactions = AddListedDelivery(minutes: 3, d => d.DeliveredByUser = supplier);
+        var retrying = AddListedDelivery(minutes: 4, d => d.DeliveredByUser = supplier);
         context.DeliveryReactions.AddRange(
             NewReaction(forwarded, "ablage", ReactionState.Done),
             NewReaction(forwarded, "meldung", ReactionState.Pending, ReactionKind.Notification),
             NewReaction(failed, "ablage", ReactionState.Error),
-            NewReaction(failed, "archiv", ReactionState.Pending));
+            NewReaction(failed, "archiv", ReactionState.Pending, attempts: 2),
+            NewReaction(retrying, "ablage", ReactionState.Pending, attempts: 2),
+            NewReaction(retrying, "meldung", ReactionState.Pending, ReactionKind.Notification));
         context.SaveChanges();
 
-        var list = (await ListAsync(new DeliveryQuery { PageSize = 100 })).Items;
+        var list = (await ListAsync(InListWindow())).Items;
 
         var byId = list.ToDictionary(d => d.Id);
         var forwardedResponse = byId[forwarded.Id];
         Assert.AreEqual(supplier.FullName, forwardedResponse.DeliveredByName);
         Assert.IsNull(forwardedResponse.DeliveredByClientId, "a delivery a user made names no client.");
         Assert.AreEqual(forwarded.Mandate.Id, forwardedResponse.Mandate.Id);
-        Assert.AreEqual(ReactionState.Done, forwardedResponse.ForwardingState, "a notification does not hold up the forwarding.");
-        Assert.AreEqual(ReactionState.Pending, forwardedResponse.NotificationState);
+        Assert.AreEqual(SummedUpReactionState.Done, forwardedResponse.ForwardingState, "a notification does not hold up the forwarding.");
+        Assert.AreEqual(SummedUpReactionState.Pending, forwardedResponse.NotificationState);
         Assert.AreEqual("SILENTHARBOR", byId[failed.Id].DeliveredByName);
         Assert.AreEqual(client.Id, byId[failed.Id].DeliveredByClientId);
-        Assert.AreEqual(ReactionState.Error, byId[failed.Id].ForwardingState);
+        Assert.AreEqual(SummedUpReactionState.Error, byId[failed.Id].ForwardingState, "a reaction that gave up holds up the forwarding more than one that retries.");
         Assert.IsNull(byId[failed.Id].NotificationState, "a delivery without notifications has none to sum up.");
+        Assert.AreEqual(SummedUpReactionState.Retrying, byId[retrying.Id].ForwardingState, "a transfer that failed an attempt and waits for the next one retries.");
+        Assert.AreEqual(SummedUpReactionState.Pending, byId[retrying.Id].NotificationState, "a notification that waits for the forwarding has not failed.");
         Assert.IsNull(byId[withoutReactions.Id].ForwardingState);
         Assert.IsNull(byId[withoutReactions.Id].NotificationState);
     }
@@ -1359,7 +1596,14 @@ public class DeliveryControllerTest
         return ActionResultAssert.IsOkObjectResult<DeliveryPageResponse>(await deliveryController.Get(query, CancellationToken.None));
     }
 
-    // The deliveries of the list tests lie in the future, so they come before the seeded ones, newest first.
+    // The deliveries of the list tests lie in a window of their own, so the seeded ones do not count.
+    private static DeliveryQuery InListWindow(Action<DeliveryQuery>? narrow = null)
+    {
+        var query = new DeliveryQuery { From = ListWindow, To = ListWindow.AddDays(1), PageSize = 100 };
+        narrow?.Invoke(query);
+        return query;
+    }
+
     private Delivery AddListedDelivery(int minutes, Action<Delivery>? setup = null)
     {
         var delivery = new Delivery { JobId = Guid.NewGuid(), Mandate = context.Mandates.First(), DeliveredByUser = context.Users.First(u => !u.IsAdmin), Date = ListWindow.AddMinutes(minutes) };

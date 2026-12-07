@@ -12,13 +12,11 @@ namespace Geopilot.Api.Contracts;
 /// <param name="Mandate">The mandate the delivery fulfils.</param>
 /// <param name="DeliveredByName">Who delivered, a user or a machine client.</param>
 /// <param name="DeliveredByClientId">The machine client that delivered, <see langword="null"/> when a user did.</param>
-/// <param name="ForwardingState">The states of its transfers summed up: <see cref="ReactionState.Error"/> before
-/// <see cref="ReactionState.Running"/> before <see cref="ReactionState.Pending"/> before <see cref="ReactionState.Done"/>,
-/// which means the delivery is forwarded. <see langword="null"/> for a delivery without transfers, which counts as
-/// forwarded right away.</param>
-/// <param name="NotificationState">The states of its notifications summed up the same way, <see langword="null"/> for a
-/// delivery without notifications. They wait until the delivery is forwarded.</param>
-public record DeliveryResponse(int Id, DateTime Date, MandateReference Mandate, string DeliveredByName, int? DeliveredByClientId, ReactionState? ForwardingState, ReactionState? NotificationState);
+/// <param name="ForwardingState">Its transfers summed up, <see cref="SummedUpReactionState.Done"/> once the delivery is
+/// forwarded. <see langword="null"/> for a delivery without transfers, which counts as forwarded right away.</param>
+/// <param name="NotificationState">Its notifications summed up the same way, <see langword="null"/> for a delivery
+/// without notifications. They wait until the delivery is forwarded.</param>
+public record DeliveryResponse(int Id, DateTime Date, MandateReference Mandate, string DeliveredByName, int? DeliveredByClientId, SummedUpReactionState? ForwardingState, SummedUpReactionState? NotificationState);
 
 /// <summary>
 /// How far a reaction to a delivery got.
