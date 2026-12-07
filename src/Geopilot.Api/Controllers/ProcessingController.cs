@@ -112,19 +112,19 @@ public class ProcessingController : ControllerBase
     [HttpGet("{jobId}")]
     [SwaggerResponse(StatusCodes.Status200OK, "The job with the specified jobId was found.", typeof(ProcessingJobResponse), "application/json")]
     [SwaggerResponse(StatusCodes.Status400BadRequest, "The server cannot process the request due to invalid or malformed request.", typeof(ValidationProblemDetails), "application/json")]
-    [SwaggerResponse(StatusCodes.Status404NotFound, "The job with the specified jobId cannot be found.", typeof(ProblemDetails), "application/json")]
+    [SwaggerResponse(StatusCodes.Status404NotFound, "The jobId is unknown, or the job retention since its job ended has passed.", typeof(ProblemDetails), "application/json")]
     public async Task<IActionResult> GetStatus(Guid jobId, CancellationToken cancellationToken)
     {
         logger.LogTrace("Status for job <{JobId}> requested.", jobId);
 
-        var run = await context.FindAnswerableRecordingAsync(jobId, jobRetention, cancellationToken);
-        if (run == null)
+        var report = await context.FindReportableRecordingAsync(jobId, jobRetention, cancellationToken);
+        if (report == null)
         {
             logger.LogTrace("No job information available for job id <{JobId}>", jobId);
             return Problem($"No job information available for job id <{jobId}>", statusCode: StatusCodes.Status404NotFound);
         }
 
-        return Ok(run.ToStatusResponse(BuildDownloadUrl, BuildVisualizationUrl).WithRunningStepWhileJobRuns());
+        return Ok(report.ToStatusResponse(BuildDownloadUrl, BuildVisualizationUrl).WithRunningStepWhileJobRuns());
     }
 
     /// <summary>

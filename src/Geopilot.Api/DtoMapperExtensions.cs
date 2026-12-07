@@ -49,6 +49,18 @@ internal static class DtoMapperExtensions
     });
 
     /// <summary>
+    /// Failure notice of a dead processing, whose result is unknown. <c>{jobId}</c> is replaced with the job id, under
+    /// which support finds the run in the protocol.
+    /// </summary>
+    private static readonly LocalizedText DeadProcessingFailureNoticeTemplate = new(new Dictionary<string, string>
+    {
+        ["de"] = "Die Verarbeitung wurde unterbrochen, ihr Ergebnis ist unbekannt. Bitte versuchen Sie es erneut. Geschieht das wieder, wenden Sie sich an den Support. Referenz für den Support: {jobId}.",
+        ["en"] = "The processing was interrupted and its result is unknown. Please try again. If this happens again, contact support. Reference for support: {jobId}.",
+        ["fr"] = "Le traitement a été interrompu et son résultat est inconnu. Veuillez réessayer. Si cela se reproduit, contactez le support. Référence pour le support: {jobId}.",
+        ["it"] = "L'elaborazione è stata interrotta e il suo risultato è sconosciuto. Riprova. Se ciò si ripete, contatta il supporto. Riferimento per il supporto: {jobId}.",
+    });
+
+    /// <summary>
     /// Maps a <see cref="ProcessingJob"/> to a <see cref="ProcessingJobResponse"/>.
     /// </summary>
     /// <param name="job">The processing job to map.</param>
@@ -70,6 +82,7 @@ internal static class DtoMapperExtensions
             job.Id,
             job.State,
             RunOutcome: null,
+            FailureNotice: null,
             job.MandateId,
             pipelineName,
             steps);
@@ -77,22 +90,30 @@ internal static class DtoMapperExtensions
 
     /// <summary>
     /// Maps the protocol <see cref="Recording"/> of a run, loaded with its steps and artifacts, to the same
-    /// <see cref="ProcessingJobResponse"/> the in-memory job yields, so any instance can answer for the run.
+    /// <see cref="ProcessingJobResponse"/> the in-memory job yields, so any instance can answer for the run. A dead
+    /// processing without a terminal state is reported as cancelled with the run outcome unknown.
     /// </summary>
-    /// <param name="run">The run to map.</param>
+    /// <param name="report">The run to map, and whether it is dead.</param>
     /// <param name="buildDownloadUrl">Builds an absolute download URL for a (jobId, fileName) pair.</param>
     /// <param name="buildVisualizationUrl">Builds an absolute visualization-config URL for a (jobId, fileName) pair.</param>
-    public static ProcessingJobResponse ToStatusResponse(this Recording run, Func<Guid, string, Uri> buildDownloadUrl, Func<Guid, string, Uri> buildVisualizationUrl)
+    public static ProcessingJobResponse ToStatusResponse(this ReportableRun report, Func<Guid, string, Uri> buildDownloadUrl, Func<Guid, string, Uri> buildVisualizationUrl)
     {
-        var state = run.TerminalState ?? (run.QueuedAt is null ? ProcessingState.Pending : ProcessingState.Running);
+        var run = report.Run;
 
-        var steps = new List<StepResultResponse> { BuildPreflightStep(run.JobId, DerivePreflightState(state, run.Steps.Any(s => s.StartedAt is not null))) };
-        steps.AddRange(run.Steps.OrderBy(s => s.Order).Select(step => step.ToStatusResponse(run.JobId, buildDownloadUrl, buildVisualizationUrl)));
+        // A dead processing with a terminal state died on the way to its delivery and keeps its end.
+        var diedBeforeItsEnd = report.IsDead && run.TerminalState is null;
+        var state = diedBeforeItsEnd ? ProcessingState.Cancelled : run.TerminalState ?? (run.QueuedAt is null ? ProcessingState.Pending : ProcessingState.Running);
+        var runOutcome = diedBeforeItsEnd ? RunOutcomeKind.Unknown : run.RunOutcome;
+
+        var preflightState = DerivePreflightState(state, run.QueuedAt is not null, run.Steps.Any(s => s.StartedAt is not null));
+        var steps = new List<StepResultResponse> { BuildPreflightStep(run.JobId, preflightState) };
+        steps.AddRange(run.Steps.OrderBy(s => s.Order).Select(step => step.ToStatusResponse(run.JobId, diedBeforeItsEnd, buildDownloadUrl, buildVisualizationUrl)));
 
         return new ProcessingJobResponse(
             run.JobId,
             state,
-            run.RunOutcome,
+            runOutcome,
+            FailureNoticeFor(runOutcome, run.JobId),
             run.MandateId,
             run.PipelineDisplayName ?? LocalizedText.Empty,
             steps);
@@ -166,25 +187,30 @@ internal static class DtoMapperExtensions
         _ => StepState.Pending,
     };
 
-    // The protocol has no pipeline state, so a failure counts as a preflight failure when no step ever started.
-    private static StepState DerivePreflightState(ProcessingState state, bool anyStepStarted) => state switch
+    // The protocol has no pipeline state, so a failure counts as a preflight failure when no step ever started, and a
+    // cancellation as the preflight's when the run never reached the queue.
+    private static StepState DerivePreflightState(ProcessingState state, bool queued, bool anyStepStarted) => state switch
     {
         ProcessingState.Failed when !anyStepStarted => StepState.Error,
+        ProcessingState.Cancelled when !queued => StepState.Cancelled,
         ProcessingState.Pending => StepState.Running,
         _ => StepState.Success,
     };
 
-    private static StepResultResponse ToStatusResponse(this RecordingStep step, Guid jobId, Func<Guid, string, Uri> buildDownloadUrl, Func<Guid, string, Uri> buildVisualizationUrl)
+    private static StepResultResponse ToStatusResponse(this RecordingStep step, Guid jobId, bool runDiedBeforeItsEnd, Func<Guid, string, Uri> buildDownloadUrl, Func<Guid, string, Uri> buildVisualizationUrl)
     {
         var artifacts = step.Artifacts.OrderBy(a => a.Id).ToList();
+
+        // No instance carries the running step of a dead processing on.
+        var state = runDiedBeforeItsEnd && step.State == StepState.Running ? StepState.Cancelled : step.State;
 
         return new StepResultResponse(
             step.StepId,
             step.DisplayName,
-            step.State,
+            state,
             step.StatusMessage,
             step.ConditionMessage,
-            FailureNoticeFor(step.State, step.ConditionMessage, jobId),
+            FailureNoticeFor(state, step.ConditionMessage, jobId),
             artifacts.Where(a => a.Kind == ArtifactKind.Download)
                 .Select(a => new StepDownload(a.OriginalFileName, buildDownloadUrl(jobId, a.PersistedFileName)))
                 .ToList(),
@@ -236,6 +262,13 @@ internal static class DtoMapperExtensions
     /// </summary>
     private static LocalizedText? FailureNoticeFor(StepState state, LocalizedText? conditionMessage, Guid jobId)
         => state == StepState.Error && conditionMessage is null ? FailureNoticeTemplate.WithJobId(jobId) : null;
+
+    /// <summary>
+    /// The failure notice of the processing, derived from the run outcome alone so no text of an exception reaches the
+    /// response. So far only a dead processing has one; #1116 adds the other run outcomes.
+    /// </summary>
+    private static LocalizedText? FailureNoticeFor(RunOutcomeKind? runOutcome, Guid jobId)
+        => runOutcome == RunOutcomeKind.Unknown ? DeadProcessingFailureNoticeTemplate.WithJobId(jobId) : null;
 
     private static LocalizedText WithJobId(this LocalizedText template, Guid jobId)
         => template.Map(text => text.Replace("{jobId}", jobId.ToString(), StringComparison.Ordinal));

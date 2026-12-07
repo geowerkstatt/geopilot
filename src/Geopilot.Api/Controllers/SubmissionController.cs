@@ -427,7 +427,7 @@ public class SubmissionController : ControllerBase
     {
         var deliveryFailure = run.DeliveryFailure ?? DescribeNotPermitted(run);
         return BuildResponse(
-            run.ToStatusResponse(BuildDownloadUrl, BuildDownloadUrl),
+            new ReportableRun(run, IsDead: false).ToStatusResponse(BuildDownloadUrl, BuildDownloadUrl),
             DeriveState(run.TerminalState, deliveryFailure, deliveryId),
             run.SubmissionMandateKey ?? string.Empty,
             run.ClientReference,
