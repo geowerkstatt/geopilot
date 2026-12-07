@@ -22,13 +22,13 @@ Was das Ausführungsprotokoll zu einer [Verarbeitung](#verarbeitung) festhält, 
 
 _Übersetzungen_: EN recording, FR un enregistrement, IT una registrazione
 
-## Ausgang
+## Laufausgang
 
-Wie die [Pipeline](#pipeline) einer [Verarbeitung](#verarbeitung) geendet hat, gemeldet vom Runner: zu Ende gelaufen mit dem Zustand, den die Pipeline meldet, Zeitüberschreitung, Herunterfahren oder Absturz. Lässt eine Bedingung die Daten scheitern, läuft die Pipeline mit `Failed` zu Ende. Ein Absturz ist dagegen eine Exception, die den Lauf abbricht: Ein Prozessor wirft, oder das Speichern der Downloads oder das Stagen der Lieferdateien scheitert. Den Ausgang Herunterfahren bekommt auch eine Verarbeitung, deren Lauf noch nicht begonnen hat: im Preflight, in seiner Warteschlange oder in der Warteschlange des Runners. Gemeldet wird er dann vom Preflight oder vom Runner, bevor ein Lauf beginnt. Im Code: `RunOutcome`.
+Wie die [Pipeline](#pipeline) einer [Verarbeitung](#verarbeitung) geendet hat, gemeldet vom Runner: zu Ende gelaufen mit dem Zustand, den die Pipeline meldet, Zeitüberschreitung, Herunterfahren, Absturz oder Unterbrechung. Lässt eine Bedingung die Daten scheitern, läuft die Pipeline mit `Failed` zu Ende, ebenso, wenn ein Schritt wirft. Ein Absturz ist dagegen eine Exception ausserhalb der Schritte, die den Lauf abbricht, etwa beim Speichern der Downloads oder beim Stagen der Lieferdateien. Unterbrochen wird eine Verarbeitung, wenn die Datenbank zu lange nicht erreichbar ist, im Lauf oder schon im Preflight (siehe [Lebendigkeit](docs/Ausfuehrungsprotokoll.md#lebendigkeit)). Den Laufausgang Herunterfahren bekommt auch eine Verarbeitung, deren Lauf noch nicht begonnen hat: im Preflight, in seiner Warteschlange oder in der Warteschlange des Runners. Gemeldet wird er dann vom Preflight oder vom Runner, bevor ein Lauf beginnt. Das [Protokoll](#protokoll) hält den Laufausgang mit dem Endzustand fest, und die Statusabfrage gibt ihn zurück; nach einem gescheiterten Preflight gibt es keinen. Nicht zu verwechseln mit `outcome` der Ansicht eines Protokolls, das sagt, was aus der Verarbeitung wurde. Im Code: `RunOutcome`, im Protokoll und in der Statusabfrage `RunOutcomeKind`.
 
 ## Folgen
 
-Was aus einem [Ausgang](#ausgang) für die [Verarbeitung](#verarbeitung) folgt, soweit es vom Ausgang abhängt: ihr neuer Zustand und ob der Upload freigegeben wird. Was bei jedem Ausgang geschieht, etwa die [Pipeline](#pipeline) entsorgen oder das [Protokoll](#protokoll) schreiben, gehört nicht dazu. Im Code: `JobDecision`, entschieden in `JobLifecycle.Decide`.
+Was aus einem [Laufausgang](#laufausgang) für die [Verarbeitung](#verarbeitung) folgt, soweit es vom Laufausgang abhängt: ihr neuer Zustand und ob der Upload freigegeben wird. Was bei jedem Laufausgang geschieht, etwa die [Pipeline](#pipeline) entsorgen oder das [Protokoll](#protokoll) schreiben, gehört nicht dazu. Im Code: `JobDecision`, entschieden in `JobLifecycle.Decide`.
 
 ## Fehlerhinweis
 
@@ -38,7 +38,19 @@ _Vermeiden_: Fehlermeldung
 
 ## Freigabe
 
-Das Löschen der hochgeladenen Dateien einer [Verarbeitung](#verarbeitung) aus dem Upload-Speicher. Ob sie am Laufende geschieht, entscheidet `JobLifecycle.Decide`. Ein Upload, der nicht freigegeben wird, bleibt für einen erneuten Start liegen, bis seine Session abläuft (`Upload:CleanupAgeHours`). Im Code: `IUploadOrchestrationService.ReleaseUploadAsync`.
+Das Löschen der hochgeladenen Dateien einer [Verarbeitung](#verarbeitung) aus dem Upload-Speicher. Ob sie am Laufende geschieht, entscheidet `JobLifecycle.Decide`. Ein Upload, der nicht freigegeben wird, bleibt für einen weiteren Start liegen, etwa den [erneuten Start](#erneuter-start) im [Wizard](#wizard), bis seine Session abläuft (`Upload:CleanupAgeHours`). Im Code: `IUploadOrchestrationService.ReleaseUploadAsync`.
+
+## Wizard
+
+Die Startseite «Lieferung», auf der eine Person im Web Dateien hochlädt, ein Mandat wählt, die [Verarbeitung](#verarbeitung) abwartet und, wenn sie angemeldet ist, die [Lieferung](#lieferung) abgibt. Welche Verarbeitung er verfolgt, weiss nur der Browser. Im Code: `pages/delivery`, der Zustand in `deliveryProvider.tsx`.
+
+## Erneuter Start
+
+Der [Wizard](#wizard) startet für denselben Upload und dasselbe Mandat eine neue [Verarbeitung](#verarbeitung), nachdem das Herunterfahren die vorige abgebrochen hat, höchstens zweimal hintereinander. Die neue hat ihre eigene Id und ihr eigenes [Protokoll](#protokoll), die abgebrochene bleibt, wie sie ist. Der erneute Start entspricht dem Wiederholen eines Maschinen-Clients nach `failed`: Wo dieser einen weiteren [Versuch](#versuch) schickt, startet der Wizard eine weitere Verarbeitung. Im Code: im Wizard (`deliveryProvider.tsx`).
+
+_Übersetzungen_: EN rerun, FR un nouveau lancement, IT un nuovo avvio
+
+_Vermeiden_: Wiederaufnahme (die setzte den Lauf fort), Wiedereinreichung, Neustart (so heissen der von geopilot und im Wizard der Button, der die Lieferung zurücksetzt), erneuter Versuch und Retry (was der Wizard neu startet, ist kein Versuch, sondern eine Verarbeitung; zudem heisst der [Zustellversuch](#zustellversuch) in der Oberfläche kurz Versuch, und «Erneut versuchen» setzt dort eine aufgegebene Reaktion zurück)
 
 ## Retirement
 

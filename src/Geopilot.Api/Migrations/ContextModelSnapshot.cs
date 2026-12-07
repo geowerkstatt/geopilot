@@ -377,6 +377,9 @@ namespace Geopilot.Api.Migrations
                     b.Property<DateTime?>("QueuedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("RunOutcome")
+                        .HasColumnType("text");
+
                     b.Property<string>("ScanDetails")
                         .HasColumnType("text");
 

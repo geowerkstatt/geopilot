@@ -70,6 +70,7 @@ Wer ein Plugin unter anderen Bedingungen braucht, klärt das vorgängig mit der 
   - `HashSet<string>` und `HashSet<string>?`: Mengen von Zeichenfolgen, welche in der Pipeline-Definition als Liste konfiguriert werden können (z.B. für Dateiendungen oder Muster).
   - Weitere Typen sind möglich, sofern sich der konfigurierte Wert in den Parametertyp konvertieren lässt (z.B. `TimeSpan`, Enums oder Listen wie `IReadOnlyList<string>`). Listen können allerdings nur in der Pipeline-Definition (`default_config`) angegeben werden, nicht in den Appsettings unter `Pipeline:ProcessConfigs`; diese Ebene trägt nur skalare Werte.
 - **Verarbeitung**: Die Verarbeitung der Daten erfolgt in der `PipelineProcessRun` Methode, welche die Hauptverarbeitungslogik des Prozessors enthält.
+- **Mehrere Läufe**: Ein Prozessor kann für denselben Upload mehrmals laufen, etwa wenn ein Neustart von geopilot eine [Verarbeitung](../../GLOSSARY.md#verarbeitung) abbricht und der [Wizard](../../GLOSSARY.md#wizard) sie [erneut startet](../../GLOSSARY.md#erneuter-start). Was er ausserhalb seines Arbeitsverzeichnisses tut, etwa in einem anderen System, muss einen zweiten Lauf vertragen.
 - **Ressourcenmanagement** (optional): Wenn der Prozessor Ressourcen verwendet, die freigegeben werden müssen (z.B. Datenbankverbindungen, Dateihandles, etc.), sollte er das `IDisposable` Interface implementieren und die entsprechenden Aufräumarbeiten in der `Dispose` Methode durchführen.
 
 ## Beispiel eines Pipeline-Prozessors

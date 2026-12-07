@@ -267,6 +267,7 @@ export {
   type RecordingStepResponse,
   type RecordingSummaryResponse,
   type RefMapping,
+  RunOutcomeKind,
   ScanState,
   StacAccess,
   type StacItemReference,

@@ -396,6 +396,7 @@ public class Context : DbContext
             run.Property(r => r.PermissionToDeliver).HasConversion<string>();
             run.Property(r => r.ScanState).HasConversion<string>();
             run.Property(r => r.TerminalState).HasConversion<string>();
+            run.Property(r => r.RunOutcome).HasConversion<string>();
 
             // Restrict instead of the optional-FK default (set null): mandates and users are only ever
             // soft-deleted, and the protocol must not silently lose who a run belonged to.

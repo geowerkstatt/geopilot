@@ -364,6 +364,7 @@ public class RecorderTest
             job.Id,
             new List<IPipelineStep> { completed.Object, neverReached.Object },
             ProcessingState.Success,
+            RunOutcomeKind.Completed,
             null);
 
         var run = await context.RecordingsWithIncludes.SingleAsync(r => r.JobId == job.Id);
@@ -392,7 +393,7 @@ public class RecorderTest
         step.SetupProperty(s => s.State, StepState.Success);
         step.SetupGet(s => s.StatusMessage).Returns(TestHelpers.Localized("2 Fehler\0 in Zeile 3"));
 
-        Assert.IsTrue(await recorder.RecordRunFinishedAsync(job.Id, [step.Object], ProcessingState.Success, null));
+        Assert.IsTrue(await recorder.RecordRunFinishedAsync(job.Id, [step.Object], ProcessingState.Success, RunOutcomeKind.Completed, null));
 
         var run = await context.RecordingsWithIncludes.SingleAsync(r => r.JobId == job.Id);
         Assert.AreEqual(ProcessingState.Success, run.TerminalState);
@@ -554,7 +555,7 @@ public class RecorderTest
         await recorder.RecordStepStartedAsync(unknownJobId, step.Object, 0);
         await recorder.RecordStepInputsAsync(unknownJobId, step.Object, 0, [new StepInput("profile", InputOrigin.Definition, null, InputKind.Value, "DMAV")]);
         await recorder.RecordStepCompletedAsync(unknownJobId, step.Object, 0);
-        await recorder.RecordRunFinishedAsync(unknownJobId, new List<IPipelineStep> { step.Object }, ProcessingState.Failed, "boom");
+        await recorder.RecordRunFinishedAsync(unknownJobId, new List<IPipelineStep> { step.Object }, ProcessingState.Failed, RunOutcomeKind.Crashed, "boom");
         await recorder.RecordPreflightFailedAsync(unknownJobId, "boom");
         await recorder.RecordDeliveryFailedAsync(unknownJobId, "boom");
 
@@ -665,11 +666,11 @@ public class RecorderTest
         await recorder.RecordJobStartedAsync(job, mandate, supplier, upload);
         failingWrites.Remaining = int.MaxValue;
 
-        Assert.IsFalse(await recorder.RecordRunFinishedAsync(job.Id, [], ProcessingState.Success, null));
+        Assert.IsFalse(await recorder.RecordRunFinishedAsync(job.Id, [], ProcessingState.Success, RunOutcomeKind.Completed, null));
         Assert.AreEqual(3, failingWrites.Failed);
 
         failingWrites.Remaining = 0;
-        Assert.IsTrue(await recorder.RecordRunFinishedAsync(job.Id, [], ProcessingState.Success, null));
+        Assert.IsTrue(await recorder.RecordRunFinishedAsync(job.Id, [], ProcessingState.Success, RunOutcomeKind.Completed, null));
     }
 
     [TestMethod]
