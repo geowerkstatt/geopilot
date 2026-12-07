@@ -629,6 +629,12 @@ describe("Delivery tests", () => {
       cy.wait(3000);
       cy.then(() => expect(polled(), "status polls").to.equal(pollsAtEnd));
     });
+
+    // Below md the stepper hides its messages, so the notice has to show in the processing itself.
+    cy.viewport(1000, 1080);
+    cy.dataCy("processing-failureNotice").should("be.visible").and("contain", notice);
+    // The notice above the steps must not take the top edge of the first one.
+    cy.dataCy("processing-step-validation").should("have.css", "border-top-width", "1px");
   });
 
   it("shows the cancelled message when the rerun is refused", () => {
