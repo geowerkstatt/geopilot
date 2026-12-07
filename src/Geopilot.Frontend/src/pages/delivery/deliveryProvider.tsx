@@ -372,11 +372,12 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
             setStepStatus(DeliveryStepEnum.Delivery, DeliveryStepState.Skipped, ["deliveryBlocked"]);
           } else {
             const errorMessages = getConditionMessages(job.steps, StepState.Error);
+            const messages = job.failureNotice ? [...errorMessages, job.failureNotice] : errorMessages;
             setStepStatus(
               DeliveryStepEnum.Processing,
               DeliveryStepState.Error,
-              errorMessages.length > 0
-                ? errorMessages
+              messages.length > 0
+                ? messages
                 : [job.state === StepState.Cancelled ? "stepStateCancelled" : "stepStateFailed"],
             );
           }
