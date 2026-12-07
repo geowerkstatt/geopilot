@@ -32,7 +32,7 @@ Was aus einem [Laufausgang](#laufausgang) für die [Verarbeitung](#verarbeitung)
 
 ## Tote Verarbeitung
 
-Eine [Verarbeitung](#verarbeitung), an der keine Instanz mehr arbeitet, bevor sie fertig ist: Ihr letzter Heartbeat ist älter als drei Minuten, und ihr fehlt der Endzustand oder, bei einem [Versuch](#versuch) mit lieferbarem Lauf, die [Lieferung](#lieferung) oder der Grund in `DeliveryFailure` (siehe [Lebendigkeit](docs/Ausfuehrungsprotokoll.md#lebendigkeit)). Meist hat geopilot hart abgebrochen, etwa wegen Speichermangels oder eines ausgefallenen Servers. Die Statusabfrage meldet sie bis `Processing:JobRetention` nach ihrem letzten Heartbeat, ohne Endzustand als `cancelled` mit dem [Laufausgang](#laufausgang) `unknown` und einem [Fehlerhinweis](#fehlerhinweis). Abgeben lässt sie sich nicht. Im Code: `Liveness.WhereDead`.
+Eine [Verarbeitung](#verarbeitung), an der keine Instanz mehr arbeitet, bevor sie fertig ist: Ihr letzter Heartbeat ist älter als drei Minuten, und ihr fehlt der Endzustand oder, bei einem [Versuch](#versuch) mit lieferbarem Lauf, die [Lieferung](#lieferung) oder der Grund in `DeliveryFailure` (siehe [Lebendigkeit](docs/Ausfuehrungsprotokoll.md#lebendigkeit)). Meist hat geopilot hart abgebrochen, etwa wegen Speichermangels oder eines ausgefallenen Servers. Die Statusabfrage meldet sie bis `Processing:JobRetention` nach ihrem letzten Heartbeat, ohne Endzustand als `cancelled` mit dem [Laufausgang](#laufausgang) `unknown` und einem [Fehlerhinweis](#fehlerhinweis); ein [Versuch](#versuch), dessen Verarbeitung tot ist, meldet `failed`. Abgeben lässt sie sich nicht. Im Code: `Liveness.WhereDead`.
 
 _Vermeiden_: verloren, hart abgeschossen (das ist die Ursache, nicht der Zustand)
 

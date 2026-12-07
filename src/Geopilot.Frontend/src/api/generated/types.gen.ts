@@ -1626,11 +1626,11 @@ export type SubmissionDownload = {
 };
 
 /**
- * Something the run reported about one of its steps.
+ * Something the run reported about one of its steps, about the processing as a whole, or about the delivery.
  */
 export type SubmissionMessage = {
   /**
-   * The step that reported it.
+   * The step that reported it, or `processing` for the processing as a whole and `delivery` for a delivery geopilot could not create.
    */
   step: string;
   severity: SubmissionMessageSeverity;
