@@ -672,6 +672,7 @@ describe("Mandate with consumers", () => {
       statusCode: 200,
       body: {
         machineDeliveryEnabled,
+        hasMachineClients: false,
         reactionSetsEnabled: false,
         refMappingEnabled: false,
       } satisfies CapabilitiesResponse,
