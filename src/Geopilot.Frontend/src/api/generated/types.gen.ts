@@ -514,6 +514,7 @@ export const InputOrigin = {
   Resource: "resource",
   Upload: "upload",
   Configuration: "configuration",
+  Binding: "binding",
 } as const;
 
 export type InputOrigin = (typeof InputOrigin)[keyof typeof InputOrigin];
@@ -1055,22 +1056,22 @@ export type RecordingGroupResponse = {
 };
 
 /**
- * One value a step's process was given when it started: an element bound to a parameter of its run method, or a file
- * the process configuration supplied to its constructor.
+ * One value a step's process was given: an element bound to a parameter of its run method, a file the process
+ * configuration supplied to its constructor, or what it read from a binding while it ran, after the others.
  */
 export type RecordingInputResponse = {
   /**
-   * The name of the run method parameter, or of the constructor parameter for a configured file.
+   * The name of the run method parameter, or of the constructor parameter for a configured file or a binding.
    */
   parameter: string;
   origin: InputOrigin;
   /**
-   * The referenced output as `stepId.Property`, or for a resource or a configured file its path below the resources directory.
+   * The referenced output as `stepId.Property`, for a resource or a configured file its path below the resources directory, for a binding its key.
    */
   reference?: string | null;
   kind: InputKind;
   /**
-   * For a value its text, formatted with the invariant culture and cut after 500 characters.
+   * For a value its text, formatted with the invariant culture and cut after 500 characters; for a binding its entries as JSON, uncut.
    */
   value?: string | null;
   /**

@@ -22,6 +22,14 @@ Was das Ausführungsprotokoll zu einer [Verarbeitung](#verarbeitung) festhält, 
 
 _Übersetzungen_: EN recording, FR un enregistrement, IT una registrazione
 
+## Binding
+
+Was geopilot einem Prozessor neben Konfiguration und Eingaben zur Verfügung stellt, etwa die Zuordnung der Referenzdaten aus dem Admin-Portal. Der Prozessor nimmt es im Konstruktor entgegen. Gelesen wird es erst, wenn ein Schritt es abruft, und danach bekommt jeder Schritt der [Verarbeitung](#verarbeitung) denselben Stand. Was ein Schritt abgerufen hat, steht im [Protokoll](#protokoll) als seine Eingabe mit Herkunft `Binding`, siehe [Die Bindings](docs/Ausfuehrungsprotokoll.md#die-bindings). Nicht zu verwechseln mit dem Binden der Eingaben eines Schritts (`InputBinder` im Ordner `Binding`). Im Code: `PipelineJobBindings`, etwa `IRefMappings`.
+
+_Übersetzungen_: EN binding, FR un binding, IT un binding
+
+_Vermeiden_: Bindung
+
 ## Laufausgang
 
 Wie die [Pipeline](#pipeline) einer [Verarbeitung](#verarbeitung) geendet hat, gemeldet vom Runner: zu Ende gelaufen mit dem Zustand, den die Pipeline meldet, Zeitüberschreitung, Herunterfahren, Absturz oder Unterbrechung. Lässt eine Bedingung die Daten scheitern, läuft die Pipeline mit `Failed` zu Ende, ebenso, wenn ein Schritt wirft. Ein Absturz ist dagegen eine Exception ausserhalb der Schritte, die den Lauf abbricht, etwa beim Speichern der Downloads oder beim Stagen der Lieferdateien. Unterbrochen wird eine Verarbeitung, wenn die Datenbank zu lange nicht erreichbar ist, im Lauf oder schon im Preflight (siehe [Lebendigkeit](docs/Ausfuehrungsprotokoll.md#lebendigkeit)). Den Laufausgang Herunterfahren bekommt auch eine Verarbeitung, deren Lauf noch nicht begonnen hat: im Preflight, in seiner Warteschlange oder in der Warteschlange des Runners. Gemeldet wird er dann vom Preflight oder vom Runner, bevor ein Lauf beginnt. Das [Protokoll](#protokoll) hält den Laufausgang mit dem Endzustand fest, und die Statusabfrage gibt ihn zurück; nach einem gescheiterten Preflight gibt es keinen. Nicht zu verwechseln mit `outcome` der Ansicht eines Protokolls, das sagt, was aus der Verarbeitung wurde. Im Code: `RunOutcome`, im Protokoll und in der Statusabfrage `RunOutcomeKind`.

@@ -393,7 +393,7 @@ Der `pipelineFileManager` ist ebenfalls nicht Teil der Konfiguration, sondern wi
 
 Der `ilivalidatorClient` wird ebenso von geopilot bereitgestellt und ruft den konfigurierten ilitools-wrapper auf. Prozessoren, welche INTERLIS-Werkzeuge brauchen, fordern einen solchen Client im Konstruktor an, anstatt selbst einen Dienst anzusprechen.
 
-Auch `refMappings` ist keine Konfiguration: geopilot bindet beim Start des Jobs die [Zuordnung der Referenzdaten aus dem Admin-Portal](Prozessoren/xtf-validierung.md#zuordnung-aus-dem-admin-portal) an diesen Parameter, oder `null`, wenn `RefMapping:Enabled` aus ist. Der Prozessor verwendet sie nur, wenn der Schritt `refMappingFromPortal: true` setzt. Sein Typ ist intern; ein Plugin bekommt die Zuordnung nicht.
+Auch `refMappings` ist keine Konfiguration, sondern ein [Binding](../../GLOSSARY.md#binding): geopilot übergibt an diesen Parameter die [Zuordnung der Referenzdaten aus dem Admin-Portal](Prozessoren/xtf-validierung.md#zuordnung-aus-dem-admin-portal), oder `null`, wenn `RefMapping:Enabled` aus ist. Gelesen werden die Einträge beim ersten Abruf in der Verarbeitung, und der Prozessor ruft sie nur ab, wenn der Schritt `refMappingFromPortal: true` setzt. Sein Typ ist intern; ein Plugin bekommt die Zuordnung nicht.
 
 ```csharp
 public XtfValidatorProcess(

@@ -345,6 +345,40 @@ public class RecorderTest
     }
 
     [TestMethod]
+    public async Task RecordBindingInputAppendsTheInputAfterTheOthers()
+    {
+        currentHttpContext = null;
+        var step = StepMock("validation");
+        var job = NewJob(out var upload, step.Object);
+        await recorder.RecordJobStartedAsync(job, mandate, supplier, upload);
+        var given = new StepInput("profile", InputOrigin.Definition, null, InputKind.Value, "DMAV");
+        await recorder.RecordStepInputsAsync(job.Id, step.Object, 0, [given]);
+
+        // Longer than the 500 characters at which the runtime cuts the values it renders.
+        var binding = new StepInput("refMappings", InputOrigin.Binding, "refMapping", InputKind.Value, $"[{{\"scope\":\"449\",\"refDataUris\":[],\"comment\":\"{new string('x', 600)}\"}}]");
+        await recorder.RecordBindingInputAsync(job.Id, "validation", binding);
+
+        var row = await LoadStepRowAsync(job.Id, "validation");
+        CollectionAssert.AreEqual(new[] { given, binding }, AsStepInputs(row.Inputs));
+    }
+
+    [TestMethod]
+    public async Task RecordBindingInputCreatesNoMissingStepRow()
+    {
+        currentHttpContext = null;
+        var job = NewJob(out var upload, StepMock("validation").Object);
+        await recorder.RecordJobStartedAsync(job, mandate, supplier, upload);
+
+        await recorder.RecordBindingInputAsync(job.Id, "unknown", new StepInput("refMappings", InputOrigin.Binding, "refMapping", InputKind.Value, "[]"));
+
+        context.ChangeTracker.Clear();
+        var run = await context.Recordings.Include(r => r.Steps).ThenInclude(s => s.Inputs).SingleAsync(r => r.JobId == job.Id);
+        var step = Assert.ContainsSingle(run.Steps);
+        Assert.AreEqual("validation", step.StepId);
+        Assert.IsEmpty(step.Inputs);
+    }
+
+    [TestMethod]
     public async Task RecordRunFinishedReconcilesStepsAndSetsTerminalState()
     {
         currentHttpContext = null;
@@ -554,6 +588,7 @@ public class RecorderTest
 
         await recorder.RecordStepStartedAsync(unknownJobId, step.Object, 0);
         await recorder.RecordStepInputsAsync(unknownJobId, step.Object, 0, [new StepInput("profile", InputOrigin.Definition, null, InputKind.Value, "DMAV")]);
+        await recorder.RecordBindingInputAsync(unknownJobId, step.Object.Id, new StepInput("refMappings", InputOrigin.Binding, "refMapping", InputKind.Value, "[]"));
         await recorder.RecordStepCompletedAsync(unknownJobId, step.Object, 0);
         await recorder.RecordRunFinishedAsync(unknownJobId, new List<IPipelineStep> { step.Object }, ProcessingState.Failed, RunOutcomeKind.Crashed, "boom");
         await recorder.RecordPreflightFailedAsync(unknownJobId, "boom");

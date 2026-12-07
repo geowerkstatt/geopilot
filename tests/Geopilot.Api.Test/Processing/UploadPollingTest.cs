@@ -103,8 +103,7 @@ public class UploadPollingTest
                 It.Is<ProcessingJob>(job => job.Id == jobId),
                 mandate,
                 Supplier.ForUser(user.Id),
-                It.Is<UploadInfo>(upload => upload.Id == uploadId),
-                It.IsAny<string?>()),
+                It.Is<UploadInfo>(upload => upload.Id == uploadId)),
             Times.Once);
     }
 

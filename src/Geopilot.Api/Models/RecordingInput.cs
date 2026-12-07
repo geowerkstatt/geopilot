@@ -3,9 +3,10 @@
 namespace Geopilot.Api.Models;
 
 /// <summary>
-/// One value a step's process was given when it started, with where it came from: an element the input binding bound
-/// to the run method, or a file the process configuration supplied to the constructor. Kept in the protocol so "what did
-/// this step work on" stays answerable after the files themselves are gone.
+/// One value a step's process was given, with where it came from: an element the input binding bound to the run
+/// method, a file the process configuration supplied to the constructor, or what the process read from a binding of
+/// the host while it ran. Kept in the protocol so "what did this step work on" stays answerable after the files
+/// themselves are gone.
 /// </summary>
 public class RecordingInput
 {
@@ -20,7 +21,7 @@ public class RecordingInput
     public int RecordingStepId { get; set; }
 
     /// <summary>
-    /// The name of the run method parameter, or of the constructor parameter for a configured file.
+    /// The name of the run method parameter, or of the constructor parameter for a configured file or a binding.
     /// </summary>
     public string Parameter { get; set; } = string.Empty;
 
@@ -30,8 +31,8 @@ public class RecordingInput
     public InputOrigin Origin { get; set; }
 
     /// <summary>
-    /// The referenced output as <c>stepId.Property</c>, or for a resource or a configured file its path below the
-    /// resources directory.
+    /// The referenced output as <c>stepId.Property</c>, for a resource or a configured file its path below the
+    /// resources directory, for a binding its key.
     /// </summary>
     public string? Reference { get; set; }
 
@@ -41,7 +42,8 @@ public class RecordingInput
     public InputKind Kind { get; set; }
 
     /// <summary>
-    /// For a value its text, formatted with the invariant culture and cut after 500 characters.
+    /// For a value its text, formatted with the invariant culture and cut after 500 characters; for a binding its
+    /// entries as JSON, uncut.
     /// </summary>
     public string? Value { get; set; }
 
