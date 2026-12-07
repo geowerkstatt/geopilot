@@ -259,7 +259,7 @@ public class PreflightBackgroundServiceTest
         // The database interrupted the preflight, not the data: the job ends like after a timeout and keeps its upload.
         jobStoreMock.Verify(x => x.TryMarkAsCancelled(jobId), Times.Once);
         runRecorderMock.Verify(
-            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, unavailable.Message, It.IsAny<CancellationToken>()),
+            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, RunOutcomeKind.Interrupted, unavailable.Message, It.IsAny<CancellationToken>()),
             Times.Once);
         pipeline.Verify(p => p.Dispose(), Times.Once);
         orchestrationServiceMock.Verify(x => x.ReleaseUploadAsync(It.IsAny<Guid>()), Times.Never);
@@ -294,7 +294,7 @@ public class PreflightBackgroundServiceTest
         // The database interrupted the preflight, not the upload: the job ends like after a timeout and keeps its upload.
         jobStoreMock.Verify(x => x.TryMarkAsCancelled(jobId), Times.Once);
         runRecorderMock.Verify(
-            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, PreflightBackgroundService.UploadUnreadable, It.IsAny<CancellationToken>()),
+            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, RunOutcomeKind.Interrupted, PreflightBackgroundService.UploadUnreadable, It.IsAny<CancellationToken>()),
             Times.Once);
         pipeline.Verify(p => p.Dispose(), Times.Once);
         orchestrationServiceMock.Verify(x => x.ReleaseUploadAsync(It.IsAny<Guid>()), Times.Never);
@@ -422,7 +422,7 @@ public class PreflightBackgroundServiceTest
     {
         jobStoreMock.Verify(x => x.TryPipelineFinished(jobId, ProcessingState.Cancelled), Times.Once);
         runRecorderMock.Verify(
-            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, "host shutdown", It.IsAny<CancellationToken>()),
+            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, RunOutcomeKind.ShutDown, "host shutdown", It.IsAny<CancellationToken>()),
             Times.Once);
     }
 
@@ -452,7 +452,7 @@ public class PreflightBackgroundServiceTest
     {
         jobStoreMock.Verify(x => x.TryMarkAsCancelled(jobId), Times.Once);
         runRecorderMock.Verify(
-            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, reason, It.IsAny<CancellationToken>()),
+            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, RunOutcomeKind.Interrupted, reason, It.IsAny<CancellationToken>()),
             Times.Once);
         pipeline.Verify(p => p.Dispose(), Times.Once);
         orchestrationServiceMock.Verify(x => x.ReleaseUploadAsync(It.IsAny<Guid>()), Times.Never);

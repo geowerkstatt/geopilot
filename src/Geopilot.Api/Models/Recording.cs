@@ -170,6 +170,12 @@ public class Recording
     public ProcessingState? TerminalState { get; set; }
 
     /// <summary>
+    /// How the run ended, written with the terminal state. <see langword="null"/> while the job has no terminal state,
+    /// after a failed preflight, where no run took place, and for a job that ended before the protocol kept it.
+    /// </summary>
+    public RunOutcomeKind? RunOutcome { get; set; }
+
+    /// <summary>
     /// When the job reached its terminal state (UTC).
     /// </summary>
     public DateTime? TerminalAt { get; set; }
