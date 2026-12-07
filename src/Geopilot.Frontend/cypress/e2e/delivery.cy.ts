@@ -326,6 +326,7 @@ describe("Delivery tests", () => {
     resultStepHasIcon("validation", "error");
     cy.dataCy("processing-step-validation").contains(notice).should("be.visible");
     stepperStepHasIcon("processing", "error");
+    stepperStepMissingMessage("processing", notice);
   });
 
   it("disables delivery without files", () => {
