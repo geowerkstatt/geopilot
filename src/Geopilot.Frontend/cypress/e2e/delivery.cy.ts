@@ -607,8 +607,9 @@ describe("Delivery tests", () => {
   const unreachableNotice = "geopilot is currently unreachable. The status of the processing is still being checked.";
   const unavailable: StaticResponse = { statusCode: 503, body: "Service Unavailable" };
   const outageStart = [ok(processingJob("e2e-outage-job", "running", runningValidation))];
-  // From the start on, timeouts and the date of the page only advance when the test moves the clock.
-  const fakeClock = () => cy.clock(Date.now(), ["setTimeout", "clearTimeout", "Date"]);
+  // From the start on, timeouts only fire when the test moves the clock. The date keeps the real time: tickUntil moves
+  // the clock on while an answer is still on its way, which would use up the fifteen minutes of an outage.
+  const fakeClock = () => cy.clock(Date.now(), ["setTimeout", "clearTimeout"]);
 
   /** Moves the clock a minute on, past any retry the polling set, and checks that it polled no more. */
   const passAMinuteWithoutPolling = (polled: () => number) => {
@@ -645,7 +646,9 @@ describe("Delivery tests", () => {
   });
 
   it("gives up polling after fifteen minutes", () => {
-    const polled = startProcessingAnswering(outageStart, [unavailable], fakeClock);
+    // Here the date moves with the clock too, so a single tick lets the fifteen minutes pass.
+    const fakeClockAndDate = () => cy.clock(Date.now(), ["setTimeout", "clearTimeout", "Date"]);
+    const polled = startProcessingAnswering(outageStart, [unavailable], fakeClockAndDate);
     stepperStepShowsMessage("processing", unreachableNotice);
 
     // The retry after two seconds sets off at once, its failure arrives with the clock at fifteen minutes.
