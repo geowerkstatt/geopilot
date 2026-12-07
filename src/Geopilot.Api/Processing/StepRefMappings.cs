@@ -66,7 +66,7 @@ internal sealed class StepRefMappings : IRefMappings
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Could not record the reference data mapping step <{StepId}> of job <{JobId}> read.", parameter.StepId, jobId);
+            logger.LogWarning(ex, "Could not record the reference data mapping that step <{StepId}> of job <{JobId}> read.", parameter.StepId, jobId);
         }
     }
 }

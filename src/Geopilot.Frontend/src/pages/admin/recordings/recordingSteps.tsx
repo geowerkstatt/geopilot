@@ -159,18 +159,20 @@ export const RecordingSteps: FC<RecordingStepsProps> = ({ run }) => {
                                     : undefined
                                 }>
                                 {input.kind === InputKind.Absent && t("stepStateSkipped")}
-                                {input.kind === InputKind.Value && input.origin !== InputOrigin.Binding && (
-                                  <TechnicalText>{formatInputValue(input)}</TechnicalText>
-                                )}
-                                {/* A table cell ignores max-height, so a box limits it; focusable to scroll by keyboard. */}
-                                {input.kind === InputKind.Value && input.origin === InputOrigin.Binding && (
-                                  <Box
-                                    tabIndex={0}
-                                    data-cy="bindingValue"
-                                    sx={{ maxHeight: bindingValueMaxHeight, overflow: "auto" }}>
+                                {input.kind === InputKind.Value &&
+                                  (input.origin === InputOrigin.Binding ? (
+                                    // A table cell ignores max-height, so a box limits it; focusable to scroll by keyboard.
+                                    <Box
+                                      tabIndex={0}
+                                      role="region"
+                                      aria-label={input.parameter}
+                                      data-cy="bindingValue"
+                                      sx={{ maxHeight: bindingValueMaxHeight, overflow: "auto" }}>
+                                      <TechnicalText>{formatInputValue(input)}</TechnicalText>
+                                    </Box>
+                                  ) : (
                                     <TechnicalText>{formatInputValue(input)}</TechnicalText>
-                                  </Box>
-                                )}
+                                  ))}
                                 {input.kind === InputKind.File && formatInputValue(input)}
                               </TableCell>
                               <TableCell sx={{ color: hash ? undefined : "text.secondary" }}>

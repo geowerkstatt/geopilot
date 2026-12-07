@@ -638,12 +638,15 @@ describe("Recording", () => {
         .find('[data-cy="bindingValue"]')
         .should("be.visible")
         .and("have.attr", "tabindex", "0")
+        .and("have.attr", "aria-label", "refMappings")
         .and("contain", "ilidata:dmav_LFP3_7342")
         .then($value => {
           const value = $value[0];
           expect(value.clientHeight, "height of the cell").to.be.at.most(200);
           expect(value.scrollHeight, "height of the whole mapping").to.be.greaterThan(value.clientHeight);
-        });
+        })
+        .focus()
+        .should("have.focus");
     });
   });
 });
