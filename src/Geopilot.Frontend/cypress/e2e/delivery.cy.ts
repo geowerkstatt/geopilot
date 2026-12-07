@@ -609,6 +609,8 @@ describe("Delivery tests", () => {
   // From the start on, timeouts only fire when the test moves the clock. The date keeps the real time: tickUntil moves
   // the clock on while an answer is still on its way, which would use up the fifteen minutes of an outage.
   const fakeClock = () => cy.clock(Date.now(), ["setTimeout", "clearTimeout"]);
+  // In the tests on the fifteen minutes the date moves with the clock too, so a single tick lets them pass.
+  const fakeClockAndDate = () => cy.clock(Date.now(), ["setTimeout", "clearTimeout", "Date"]);
 
   /** Moves the clock a minute on, past any retry the polling set, and checks that it polled no more. */
   const passAMinuteWithoutPolling = (polled: () => number) => {
@@ -620,6 +622,13 @@ describe("Delivery tests", () => {
     // A retry polls right away once its time is up, so a moment of real time lets its request arrive.
     cy.wait(400);
     cy.then(() => expect(polled(), "status polls").to.equal(pollsBefore));
+  };
+
+  /** Moves the clock a minute on, past any retry of a rerun, and checks how often the processing was started. */
+  const passAMinuteStartedTimes = (starts: number) => {
+    cy.tick(60_000);
+    cy.wait(400);
+    cy.get<Interception[]>("@startProcessing.all").should("have.length", starts);
   };
 
   it("keeps polling through a restart of geopilot", () => {
@@ -645,8 +654,6 @@ describe("Delivery tests", () => {
   });
 
   it("gives up polling after fifteen minutes", () => {
-    // Here the date moves with the clock too, so a single tick lets the fifteen minutes pass.
-    const fakeClockAndDate = () => cy.clock(Date.now(), ["setTimeout", "clearTimeout", "Date"]);
     const polled = startProcessingAnswering(outageStart, [unavailable], fakeClockAndDate);
     stepperStepShowsMessage("processing", unreachableNotice);
 
@@ -718,6 +725,61 @@ describe("Delivery tests", () => {
     stepperStepMissingMessage("processing", unreachableNotice);
     stepperStepShowsMessage("processing", rerunNotice);
     stepIsLoading("processing");
+  });
+
+  it("keeps trying to rerun through a restart of geopilot", () => {
+    const polled = startProcessingAnswering(
+      [
+        ok(processingJob("e2e-shutdown-job", "running", runningValidation)),
+        unavailable,
+        { statusCode: 502, body: "Bad Gateway" },
+        { forceNetworkError: true },
+        ok(processingJob("e2e-rerun-job", "running", runningValidation)),
+      ],
+      [
+        ok(processingJob("e2e-shutdown-job", "cancelled", cancelledValidation, "shutDown")),
+        ok(processingJob("e2e-rerun-job", "success", [processingStep("validation", "XTF Validation", "success")])),
+      ],
+      fakeClock,
+    );
+
+    stepperStepShowsMessage("processing", unreachableNotice);
+    stepIsLoading("processing");
+
+    // Only the job the rerun started gets a second poll.
+    tickUntil(() => expect(polled(), "status polls").to.equal(2));
+    cy.get<Interception[]>("@startProcessing.all").should("have.length", 5);
+    stepperStepHasIcon("processing", "success");
+    stepperStepMissingMessage("processing", unreachableNotice);
+  });
+
+  it("gives up rerunning after fifteen minutes", () => {
+    startProcessingAnswering(
+      [ok(processingJob("e2e-shutdown-job", "running", runningValidation)), unavailable],
+      [ok(processingJob("e2e-shutdown-job", "cancelled", cancelledValidation, "shutDown"))],
+      fakeClockAndDate,
+    );
+    stepperStepShowsMessage("processing", unreachableNotice);
+
+    // The retry after two seconds sets off at once, its failure arrives with the clock at fifteen minutes.
+    cy.tick(15 * 60 * 1000);
+    stepHasError("processing", true, "Cancelled");
+    stepperStepMissingMessage("processing", unreachableNotice);
+    passAMinuteStartedTimes(3);
+  });
+
+  it("stops trying to rerun on restart", () => {
+    startProcessingAnswering(
+      [ok(processingJob("e2e-shutdown-job", "running", runningValidation)), unavailable],
+      [ok(processingJob("e2e-shutdown-job", "cancelled", cancelledValidation, "shutDown"))],
+      fakeClock,
+    );
+    stepperStepShowsMessage("processing", unreachableNotice);
+
+    cy.dataCy("delivery-stepper").dataCy("restart-button").click();
+    cy.dataCy("prompt-button-restart").click();
+    stepIsActive("files");
+    passAMinuteStartedTimes(2);
   });
 
   it("can show previous steps as read-only", () => {

@@ -34,7 +34,7 @@ import {
   getConditionMessages,
   isCancelledByShutdown,
   isProcessingDeliverable,
-  isTransientPollingError,
+  isUnreachableError,
   maxReruns,
   nextUnreachableDelay,
   normalizeProcessingJob,
@@ -89,7 +89,7 @@ interface ProcessingRun {
   reruns: number;
 }
 
-/** Since when the status polls find geopilot unreachable, and how long the wizard waited before the latest retry. */
+/** Since when the wizard finds geopilot unreachable, and how long it waited before the latest retry. */
 interface Outage {
   since: number;
   delay: number;
@@ -318,6 +318,26 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
       });
   };
 
+  /**
+   * Asks again later while geopilot cannot be reached, as while it restarts, and says so in the processing step, for at
+   * most fifteen minutes after the first failure. Gives up on any other error and once they have passed.
+   */
+  const retryWhileUnreachable = (
+    error: unknown,
+    outage: Outage | undefined,
+    retry: (outage: Outage) => void,
+    giveUp: () => void,
+  ) => {
+    const since = outage?.since ?? Date.now();
+    if (isUnreachableError(error) && Date.now() - since < unreachableGiveUpAfterMs) {
+      const delay = nextUnreachableDelay(outage?.delay);
+      setStepStatus(DeliveryStepEnum.Processing, undefined, ["processingUnreachableNotice"]);
+      setTimeout(() => retry({ since, delay }), delay);
+    } else {
+      giveUp();
+    }
+  };
+
   const pollProcessingStatusUntilFinished = (run: ProcessingRun, abortController: AbortController, outage?: Outage) => {
     fetchApi<ProcessingJobResponse>(`/api/v2/processing/${run.jobId}`, {
       method: "GET",
@@ -364,20 +384,17 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
       })
       .catch((error: ApiError) => {
         if (abortController.signal.aborted) return;
-        const since = outage?.since ?? Date.now();
-        if (isTransientPollingError(error) && Date.now() - since < unreachableGiveUpAfterMs) {
-          // geopilot restarts or is otherwise out of reach for now, so the wizard asks again later.
-          const delay = nextUnreachableDelay(outage?.delay);
-          setStepStatus(DeliveryStepEnum.Processing, undefined, ["processingUnreachableNotice"]);
-          setTimeout(() => pollProcessingStatusUntilFinished(run, abortController, { since, delay }), delay);
-        } else {
-          handleApiError(error, DeliveryStepEnum.Processing);
-        }
+        retryWhileUnreachable(
+          error,
+          outage,
+          next => pollProcessingStatusUntilFinished(run, abortController, next),
+          () => handleApiError(error, DeliveryStepEnum.Processing),
+        );
       });
   };
 
   // The shutdown cancelled the job, not its data, so a new job starts with the same upload and mandate.
-  const rerunProcessing = (run: ProcessingRun, abortController: AbortController) => {
+  const rerunProcessing = (run: ProcessingRun, abortController: AbortController, outage?: Outage) => {
     fetchApi<ProcessingJobResponse>("/api/v2/processing", {
       method: "POST",
       body: JSON.stringify({ mandateId: run.mandateId, uploadId: run.uploadId } satisfies StartJobRequest),
@@ -389,11 +406,18 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
         setStepStatus(DeliveryStepEnum.Processing, undefined, ["processingRerunNotice"]);
         pollProcessingStatusUntilFinished({ ...run, jobId: response.jobId, reruns: run.reruns + 1 }, abortController);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (abortController.signal.aborted) return;
-        // Whatever refused the new job, an expired upload or a faster second tab, the processing stays cancelled.
-        setIsProcessing(false);
-        setStepStatus(DeliveryStepEnum.Processing, DeliveryStepState.Error, ["stepStateCancelled"]);
+        retryWhileUnreachable(
+          error,
+          outage,
+          next => rerunProcessing(run, abortController, next),
+          () => {
+            // An expired upload, a faster second tab or a long outage: the processing stays cancelled.
+            setIsProcessing(false);
+            setStepStatus(DeliveryStepEnum.Processing, DeliveryStepState.Error, ["stepStateCancelled"]);
+          },
+        );
       });
   };
 
