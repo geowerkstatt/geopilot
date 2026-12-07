@@ -267,7 +267,7 @@ public class Recorder : IRecorder
     }
 
     /// <inheritdoc/>
-    public async Task<bool> RecordRunFinishedAsync(Guid jobId, IReadOnlyList<IPipelineStep> steps, ProcessingState terminalState, string? failureReason, CancellationToken cancellationToken = default)
+    public async Task<bool> RecordRunFinishedAsync(Guid jobId, IReadOnlyList<IPipelineStep> steps, ProcessingState terminalState, RunOutcomeKind runOutcome, string? failureReason, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(steps);
 
@@ -296,6 +296,7 @@ public class Recorder : IRecorder
                 }
 
                 run.TerminalState = terminalState;
+                run.RunOutcome = runOutcome;
                 run.TerminalAt = DateTime.UtcNow;
                 run.FailureReason = WithoutNul(failureReason);
                 await context.SaveChangesAsync(cancellationToken);

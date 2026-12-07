@@ -66,20 +66,21 @@ public class JobLifecycleTest
             [new DeliveryCreationResult(DeliveryCreationStatus.FieldRulesViolated, FieldErrors: new Dictionary<string, string[]> { ["comment"] = ["Is required."] }), "The delivery details do not satisfy the mandate. comment: Is required."],
         ];
 
-    // Outcome, state of the job and in the protocol, upload released, delivery created by geopilot, failure reason in the protocol.
+    // Outcome, state of the job and in the protocol, upload released, delivery created by geopilot, failure reason and
+    // run outcome in the protocol.
     public static IEnumerable<object?[]> RunOutcomes =>
         [
-            [new RunOutcome.Completed(ProcessingState.Success), ProcessingState.Success, true, true, null],
-            [new RunOutcome.Completed(ProcessingState.Warning), ProcessingState.Warning, true, true, null],
-            [new RunOutcome.Completed(ProcessingState.DeliveryRestriction), ProcessingState.DeliveryRestriction, true, false, null],
-            [new RunOutcome.Completed(ProcessingState.Failed), ProcessingState.Failed, true, false, null],
-            [new RunOutcome.Completed(ProcessingState.Cancelled), ProcessingState.Cancelled, false, false, null],
-            [new RunOutcome.Completed(ProcessingState.Pending), ProcessingState.Failed, true, false, "The pipeline returned in the non-terminal state <Pending>."],
-            [new RunOutcome.Completed(ProcessingState.Running), ProcessingState.Failed, true, false, "The pipeline returned in the non-terminal state <Running>."],
-            [new RunOutcome.TimedOut(), ProcessingState.Cancelled, false, false, "Job timed out after 00:05:00."],
-            [new RunOutcome.ShutDown(), ProcessingState.Cancelled, false, false, "host shutdown"],
-            [new RunOutcome.Interrupted("The protocol could not record it."), ProcessingState.Cancelled, false, false, "The protocol could not record it."],
-            [new RunOutcome.Crashed("My Dog ate the Storage Disk"), ProcessingState.Failed, true, false, "My Dog ate the Storage Disk"],
+            [new RunOutcome.Completed(ProcessingState.Success), ProcessingState.Success, true, true, null, RunOutcomeKind.Completed],
+            [new RunOutcome.Completed(ProcessingState.Warning), ProcessingState.Warning, true, true, null, RunOutcomeKind.Completed],
+            [new RunOutcome.Completed(ProcessingState.DeliveryRestriction), ProcessingState.DeliveryRestriction, true, false, null, RunOutcomeKind.Completed],
+            [new RunOutcome.Completed(ProcessingState.Failed), ProcessingState.Failed, true, false, null, RunOutcomeKind.Completed],
+            [new RunOutcome.Completed(ProcessingState.Cancelled), ProcessingState.Cancelled, false, false, null, RunOutcomeKind.Completed],
+            [new RunOutcome.Completed(ProcessingState.Pending), ProcessingState.Failed, true, false, "The pipeline returned in the non-terminal state <Pending>.", RunOutcomeKind.Completed],
+            [new RunOutcome.Completed(ProcessingState.Running), ProcessingState.Failed, true, false, "The pipeline returned in the non-terminal state <Running>.", RunOutcomeKind.Completed],
+            [new RunOutcome.TimedOut(), ProcessingState.Cancelled, false, false, "Job timed out after 00:05:00.", RunOutcomeKind.TimedOut],
+            [new RunOutcome.ShutDown(), ProcessingState.Cancelled, false, false, "host shutdown", RunOutcomeKind.ShutDown],
+            [new RunOutcome.Interrupted("The protocol could not record it."), ProcessingState.Cancelled, false, false, "The protocol could not record it.", RunOutcomeKind.Interrupted],
+            [new RunOutcome.Crashed("My Dog ate the Storage Disk"), ProcessingState.Failed, true, false, "My Dog ate the Storage Disk", RunOutcomeKind.Crashed],
         ];
 
     // How a test ends a job that is held, from its pipeline or its preflight.
@@ -457,7 +458,7 @@ public class JobLifecycleTest
 
     [TestMethod]
     [DynamicData(nameof(RunOutcomes))]
-    public async Task RunFinishedCarriesOutTheConsequences(RunOutcome outcome, ProcessingState expectedState, bool uploadReleased, bool created, string? expectedReason)
+    public async Task RunFinishedCarriesOutTheConsequences(RunOutcome outcome, ProcessingState expectedState, bool uploadReleased, bool created, string? expectedReason, RunOutcomeKind expectedRunOutcome)
     {
         var (jobId, uploadId, pipeline) = await CreateJobAsync(withDeliveryIntent: true);
 
@@ -472,8 +473,24 @@ public class JobLifecycleTest
         var run = await ReadRunAsync(jobId);
         Assert.AreEqual(expectedState, run.TerminalState);
         Assert.AreEqual(expectedReason, run.FailureReason);
+        Assert.AreEqual(expectedRunOutcome, run.RunOutcome);
 
         pipeline.Verify(p => p.Dispose(), Times.Once);
+    }
+
+    [TestMethod]
+    public async Task RunFinishedRecordsAnAbortedRunAsInterrupted()
+    {
+        var (jobId, _, pipeline) = await CreateJobAsync();
+
+        // The run still lives, but its instance aborted the job before it reported its end.
+        lifecycle.Abort([jobId], "aborted by the test");
+        await lifecycle.RunFinishedAsync(pipeline.Object, new RunOutcome.Completed(ProcessingState.Success), CancellationToken.None);
+
+        var run = await ReadRunAsync(jobId);
+        Assert.AreEqual(ProcessingState.Cancelled, run.TerminalState);
+        Assert.AreEqual("aborted by the test", run.FailureReason);
+        Assert.AreEqual(RunOutcomeKind.Interrupted, run.RunOutcome, "The protocol keeps how the job ended, not what its run reported.");
     }
 
     [TestMethod]
@@ -630,6 +647,7 @@ public class JobLifecycleTest
         var run = await ReadRunAsync(jobId);
         Assert.AreEqual(ProcessingState.Failed, run.TerminalState);
         Assert.AreEqual("IncompleteUpload: File missing.", run.FailureReason);
+        Assert.IsNull(run.RunOutcome, "No run took place, so there is no run outcome.");
 
         pipeline.Verify(p => p.Dispose(), Times.Once);
     }
@@ -674,6 +692,7 @@ public class JobLifecycleTest
         var run = await ReadRunAsync(jobId);
         Assert.AreEqual(ProcessingState.Cancelled, run.TerminalState);
         Assert.AreEqual("The protocol could not record it.", run.FailureReason);
+        Assert.AreEqual(RunOutcomeKind.Interrupted, run.RunOutcome);
 
         pipeline.Verify(p => p.Dispose(), Times.Once);
     }

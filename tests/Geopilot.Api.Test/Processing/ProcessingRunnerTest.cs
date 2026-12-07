@@ -48,7 +48,7 @@ public class ProcessingRunnerTest
         runRecorderMock = new Mock<IRecorder>();
         runRecorderMock.Setup(r => r.RecordHeartbeatAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         runRecorderMock
-            .Setup(r => r.RecordRunFinishedAsync(It.IsAny<Guid>(), It.IsAny<IReadOnlyList<IPipelineStep>>(), It.IsAny<ProcessingState>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.RecordRunFinishedAsync(It.IsAny<Guid>(), It.IsAny<IReadOnlyList<IPipelineStep>>(), It.IsAny<ProcessingState>(), It.IsAny<RunOutcomeKind>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         creationServiceMock = new Mock<IDeliveryCreationService>();
 
@@ -459,7 +459,7 @@ public class ProcessingRunnerTest
         runRecorderMock.Verify(r => r.RecordStepStartedAsync(jobId, step, 0, It.IsAny<CancellationToken>()), Times.Once);
         runRecorderMock.Verify(r => r.RecordStepCompletedAsync(jobId, step, 0, It.IsAny<CancellationToken>()), Times.Once);
         runRecorderMock.Verify(
-            r => r.RecordRunFinishedAsync(jobId, It.Is<IReadOnlyList<IPipelineStep>>(steps => steps.Count == 1 && steps[0] == step), ProcessingState.Success, null, It.IsAny<CancellationToken>()),
+            r => r.RecordRunFinishedAsync(jobId, It.Is<IReadOnlyList<IPipelineStep>>(steps => steps.Count == 1 && steps[0] == step), ProcessingState.Success, RunOutcomeKind.Completed, null, It.IsAny<CancellationToken>()),
             Times.Once);
     }
 
@@ -527,7 +527,7 @@ public class ProcessingRunnerTest
         Assert.AreEqual(StepState.Pending, step.State, "The step whose start could not be recorded must not run.");
         store.Verify(s => s.TryPipelineFinished(jobId, ProcessingState.Cancelled), Times.Once);
         runRecorderMock.Verify(
-            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, unavailable.Message, It.IsAny<CancellationToken>()),
+            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, RunOutcomeKind.Interrupted, unavailable.Message, It.IsAny<CancellationToken>()),
             Times.Once);
 
         // The database interrupted the run, not the data, so the upload stays for another start.
@@ -695,7 +695,7 @@ public class ProcessingRunnerTest
         Assert.Contains("step failed", step.ErrorMessage);
         store.Verify(s => s.TryPipelineFinished(jobId, ProcessingState.Failed), Times.Once);
         runRecorderMock.Verify(
-            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Failed, null, It.IsAny<CancellationToken>()),
+            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Failed, RunOutcomeKind.Completed, null, It.IsAny<CancellationToken>()),
             Times.Once,
             "The run must not repeat the exception of the step as its own failure reason.");
     }
@@ -792,7 +792,7 @@ public class ProcessingRunnerTest
 
         store.Verify(s => s.TryPipelineFinished(jobId, ProcessingState.Cancelled), Times.Once, "A run the shutdown cancelled must not stay Running.");
         runRecorderMock.Verify(
-            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, "host shutdown", It.IsAny<CancellationToken>()),
+            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, RunOutcomeKind.ShutDown, "host shutdown", It.IsAny<CancellationToken>()),
             Times.Once);
 
         // The shutdown says nothing about the data, so the originals stay for a second attempt until
@@ -831,7 +831,7 @@ public class ProcessingRunnerTest
         Assert.AreEqual(ProcessingState.Cancelled, store.GetJob(job.Id)!.State);
         Assert.AreEqual(StepState.Cancelled, step.State, "The step the timeout interrupted must not be reported as an error.");
         runRecorderMock.Verify(
-            r => r.RecordRunFinishedAsync(job.Id, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, $"Job timed out after {jobTimeout}.", It.IsAny<CancellationToken>()), Times.Once);
+            r => r.RecordRunFinishedAsync(job.Id, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, RunOutcomeKind.TimedOut, $"Job timed out after {jobTimeout}.", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [TestMethod]
@@ -885,7 +885,7 @@ public class ProcessingRunnerTest
 
         Assert.AreEqual(StepState.Pending, waitingStep.State, "No step of the waiting job was reached.");
         runRecorderMock.Verify(
-            r => r.RecordRunFinishedAsync(waitingJob.Id, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, "host shutdown", It.IsAny<CancellationToken>()),
+            r => r.RecordRunFinishedAsync(waitingJob.Id, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, RunOutcomeKind.ShutDown, "host shutdown", It.IsAny<CancellationToken>()),
             Times.Once);
         orchestrationServiceMock.Verify(c => c.ReleaseUploadAsync(waitingJob.UploadId), Times.Never);
     }
@@ -1165,7 +1165,7 @@ public class ProcessingRunnerTest
             Times.Never,
             "A job whose delivery files could not be staged must never turn deliverable.");
         runRecorderMock.Verify(
-            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Failed, It.IsNotNull<string>(), It.IsAny<CancellationToken>()),
+            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Failed, RunOutcomeKind.Crashed, It.IsNotNull<string>(), It.IsAny<CancellationToken>()),
             Times.Once,
             "A failure outside the steps must keep its reason on the run.");
     }
@@ -1382,7 +1382,7 @@ public class ProcessingRunnerTest
     {
         Assert.AreEqual(ProcessingState.Cancelled, store.GetJob(jobId)?.State);
         runRecorderMock.Verify(
-            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, reason, It.IsAny<CancellationToken>()),
+            r => r.RecordRunFinishedAsync(jobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, RunOutcomeKind.Interrupted, reason, It.IsAny<CancellationToken>()),
             Times.Once);
         orchestrationServiceMock.Verify(c => c.ReleaseUploadAsync(It.IsAny<Guid>()), Times.Never);
     }

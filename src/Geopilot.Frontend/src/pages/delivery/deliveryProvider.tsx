@@ -30,7 +30,16 @@ import {
 import { DeliveryProcessing } from "./deliveryProcessing.tsx";
 import { DeliverySelectMandate } from "./deliverySelectMandate.tsx";
 import { DeliverySubmit } from "./deliverySubmit.tsx";
-import { getConditionMessages, isProcessingDeliverable, normalizeProcessingJob } from "./deliveryUtils.tsx";
+import {
+  getConditionMessages,
+  isCancelledByShutdown,
+  isProcessingDeliverable,
+  isUnreachableError,
+  maxReruns,
+  nextUnreachableDelay,
+  normalizeProcessingJob,
+  unreachableGiveUpAfterMs,
+} from "./deliveryUtils.tsx";
 
 // Gets the current steps while reusing previous steps if possible to keep their state (e.g. errors)
 const getSteps = (previousSteps: Map<DeliveryStepEnum, DeliveryStep>, showDelivery: boolean) => {
@@ -71,6 +80,20 @@ const getSteps = (previousSteps: Map<DeliveryStepEnum, DeliveryStep>, showDelive
 
   return newSteps;
 };
+
+/** The processing the wizard follows, with what it takes to rerun it after a shutdown of geopilot. */
+interface ProcessingRun {
+  jobId: string;
+  uploadId: string;
+  mandateId: number;
+  reruns: number;
+}
+
+/** Since when the wizard finds geopilot unreachable, and how long it waited before the latest retry. */
+interface Outage {
+  since: number;
+  delay: number;
+}
 
 export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
   const [lastCompletedStep, setLastCompletedStep] = useState(-1);
@@ -295,16 +318,42 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
       });
   };
 
-  const pollProcessingStatusUntilFinished = (jobId: string, abortController: AbortController) => {
-    fetchApi<ProcessingJobResponse>(`/api/v2/processing/${jobId}`, {
+  /**
+   * Asks again later while geopilot cannot be reached, as while it restarts, and says so in the processing step, for at
+   * most fifteen minutes after the first failure. Gives up on any other error and once they have passed.
+   */
+  const retryWhileUnreachable = (
+    error: unknown,
+    outage: Outage | undefined,
+    retry: (outage: Outage) => void,
+    giveUp: () => void,
+  ) => {
+    const since = outage?.since ?? Date.now();
+    if (isUnreachableError(error) && Date.now() - since < unreachableGiveUpAfterMs) {
+      const delay = nextUnreachableDelay(outage?.delay);
+      setStepStatus(DeliveryStepEnum.Processing, undefined, ["processingUnreachableNotice"]);
+      setTimeout(() => retry({ since, delay }), delay);
+    } else {
+      giveUp();
+    }
+  };
+
+  const pollProcessingStatusUntilFinished = (run: ProcessingRun, abortController: AbortController, outage?: Outage) => {
+    fetchApi<ProcessingJobResponse>(`/api/v2/processing/${run.jobId}`, {
       method: "GET",
       signal: abortController.signal,
     })
       .then(response => {
         const job = normalizeProcessingJob(response);
         setProcessingResponse(job);
+        if (outage) {
+          // geopilot answers again, so the notice goes back to saying why the processing was rerun, if it was.
+          setStepStatus(DeliveryStepEnum.Processing, undefined, run.reruns > 0 ? ["processingRerunNotice"] : undefined);
+        }
         if (job.state === StepState.Pending || job.state === StepState.Running) {
-          setTimeout(() => pollProcessingStatusUntilFinished(jobId, abortController), 2000);
+          setTimeout(() => pollProcessingStatusUntilFinished(run, abortController), 2000);
+        } else if (isCancelledByShutdown(job) && run.reruns < maxReruns) {
+          rerunProcessing(run, abortController);
         } else {
           setIsProcessing(false);
 
@@ -334,7 +383,41 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
         }
       })
       .catch((error: ApiError) => {
-        handleApiError(error, DeliveryStepEnum.Processing);
+        if (abortController.signal.aborted) return;
+        retryWhileUnreachable(
+          error,
+          outage,
+          next => pollProcessingStatusUntilFinished(run, abortController, next),
+          () => handleApiError(error, DeliveryStepEnum.Processing),
+        );
+      });
+  };
+
+  // The shutdown cancelled the job, not its data, so a new job starts with the same upload and mandate.
+  const rerunProcessing = (run: ProcessingRun, abortController: AbortController, outage?: Outage) => {
+    fetchApi<ProcessingJobResponse>("/api/v2/processing", {
+      method: "POST",
+      body: JSON.stringify({ mandateId: run.mandateId, uploadId: run.uploadId } satisfies StartJobRequest),
+      signal: abortController.signal,
+    })
+      .then(response => {
+        setJobId(response.jobId);
+        setProcessingResponse(normalizeProcessingJob(response));
+        setStepStatus(DeliveryStepEnum.Processing, undefined, ["processingRerunNotice"]);
+        pollProcessingStatusUntilFinished({ ...run, jobId: response.jobId, reruns: run.reruns + 1 }, abortController);
+      })
+      .catch((error: unknown) => {
+        if (abortController.signal.aborted) return;
+        retryWhileUnreachable(
+          error,
+          outage,
+          next => rerunProcessing(run, abortController, next),
+          () => {
+            // An expired upload, a faster second tab or a long outage: the processing stays cancelled.
+            setIsProcessing(false);
+            setStepStatus(DeliveryStepEnum.Processing, DeliveryStepState.Error, ["stepStateCancelled"]);
+          },
+        );
       });
   };
 
@@ -376,7 +459,7 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
         continueToNextStep();
         // continueToNextStep clears the controllers; registered again so a reset still aborts the polling.
         setAbortControllers(prevControllers => [...prevControllers, abortController]);
-        pollProcessingStatusUntilFinished(response.jobId, abortController);
+        pollProcessingStatusUntilFinished({ ...startJobRequest, jobId: response.jobId, reruns: 0 }, abortController);
       })
       .catch((error: ApiError) => {
         setIsLoading(false);
@@ -445,6 +528,13 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
     }
     prevUserRef.current = user;
   }, [user, resetDelivery, processingStarted]);
+
+  // Leaving the wizard aborts its requests as a reset does: nobody follows the polling or a rerun anymore.
+  const abortControllersRef = useRef(abortControllers);
+  useEffect(() => {
+    abortControllersRef.current = abortControllers;
+  }, [abortControllers]);
+  useEffect(() => () => abortControllersRef.current.forEach(controller => controller.abort()), []);
 
   return (
     <DeliveryContext.Provider

@@ -320,7 +320,7 @@ public class JobLifecycle
             // The terminal state goes first: the delivery gate reads it from the protocol.
             var recorded = false;
             if (runAlive)
-                await RecordProtocolAsync(jobId, async recorder => recorded = await recorder.RecordRunFinishedAsync(jobId, pipeline.Steps, decision.State, DescribeFailure(outcome), protocolBudget.Token));
+                await RecordProtocolAsync(jobId, async recorder => recorded = await recorder.RecordRunFinishedAsync(jobId, pipeline.Steps, decision.State, outcome.Kind, DescribeFailure(outcome), protocolBudget.Token));
 
             // Not for a job aborted meanwhile, whose upload another instance may already process again. An attempt
             // nobody may deliver needs no delivery to settle (see Liveness).
@@ -432,7 +432,7 @@ public class JobLifecycle
             using var protocolBudget = new ProtocolBudget(cancellationToken);
 
             if (await ConfirmRunAsync(jobId, protocolBudget.Token))
-                await RecordProtocolAsync(jobId, recorder => recorder.RecordRunFinishedAsync(jobId, job?.Pipeline?.Steps ?? [], ProcessingState.Cancelled, reason, protocolBudget.Token));
+                await RecordProtocolAsync(jobId, recorder => recorder.RecordRunFinishedAsync(jobId, job?.Pipeline?.Steps ?? [], ProcessingState.Cancelled, RunOutcomeKind.Interrupted, reason, protocolBudget.Token));
 
             if (!jobStore.TryMarkAsCancelled(jobId))
                 logger.LogWarning("Job <{JobId}> was not marked as cancelled: it is unknown or already in a terminal state.", jobId);

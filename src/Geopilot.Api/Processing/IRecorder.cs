@@ -110,18 +110,19 @@ public interface IRecorder
     Task<bool> RecordHeartbeatAsync(Guid jobId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Writes the run's terminal state and reconciles every step row: steps that threw or were never
+    /// Writes the run's terminal state and run outcome and reconciles every step row: steps that threw or were never
     /// reached get their row here, and delivery artifacts extracted after the last step are added. Tried again
     /// after a transient failure, then only logged.
     /// </summary>
     /// <param name="jobId">The finished job.</param>
     /// <param name="steps">All steps of the pipeline, in pipeline order.</param>
     /// <param name="terminalState">The state the job ended in.</param>
+    /// <param name="runOutcome">How the run ended.</param>
     /// <param name="failureReason">Why the run failed or was cancelled, when known.</param>
     /// <param name="cancellationToken">Bounds the write and its pauses; a cancelled write is logged like any other
     /// failed one.</param>
     /// <returns>Whether the terminal state was written.</returns>
-    Task<bool> RecordRunFinishedAsync(Guid jobId, IReadOnlyList<IPipelineStep> steps, ProcessingState terminalState, string? failureReason, CancellationToken cancellationToken = default);
+    Task<bool> RecordRunFinishedAsync(Guid jobId, IReadOnlyList<IPipelineStep> steps, ProcessingState terminalState, RunOutcomeKind runOutcome, string? failureReason, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Records why geopilot refused or could not create the delivery of a run, on the web or for a machine delivery,

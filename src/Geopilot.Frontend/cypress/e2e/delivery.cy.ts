@@ -4,13 +4,17 @@ import type {
   DeliveryRequest,
   MandateSummary,
   ProblemDetails,
+  ProcessingJobResponse,
   ProcessingSettingsResponse,
 } from "@/api/generated";
+import type { Interception, StaticResponse } from "cypress/types/net-stubbing";
 import { loadWithoutAuth, loginAsNewUser, loginAsUploader } from "./helpers/appHelpers";
+import { tickUntil } from "./helpers/clockHelpers";
 import {
   addFile,
   deliverableMandate,
   fileNameExists,
+  interceptInSequence,
   nonDeliverableMandate,
   processingJob,
   processingStep,
@@ -29,6 +33,7 @@ import {
   stepperStepMissingIcon,
   stepperStepMissingMessage,
   stepperStepShowsMessage,
+  uploadAndSelectMandate,
   uploadFile,
   waitForProcessingToFinish,
 } from "./helpers/deliveryHelpers";
@@ -493,6 +498,288 @@ describe("Delivery tests", () => {
       cy.wait(3000);
       cy.get<unknown[]>("@jobStatus.all").should("have.length", pollsAtReset);
     });
+  });
+
+  const rerunNotice = "The processing was cancelled due to maintenance work on geopilot and rerun with the same files.";
+  const runningValidation = [processingStep("validation", "XTF Validation", "running")];
+  const cancelledValidation = [processingStep("validation", "XTF Validation", "cancelled")];
+  const ok = (body: ProcessingJobResponse): StaticResponse => ({ statusCode: 200, body });
+  const requestBodies = (interceptions: Interception[]) =>
+    interceptions.map(({ request }) => (typeof request.body === "string" ? JSON.parse(request.body) : request.body));
+
+  /**
+   * Starts the processing for mandate 1 and answers its starts and its status polls in turn with the replies, running
+   * `beforeStart` right before the start. Returns how often the status was polled so far.
+   */
+  const startProcessingAnswering = (starts: StaticResponse[], polls: StaticResponse[], beforeStart?: () => void) => {
+    uploadAndSelectMandate([deliverableMandate(1, "Test Mandate")]);
+    interceptInSequence("POST", "/api/v2/processing", "startProcessing", starts);
+    const polled = interceptInSequence("GET", "/api/v2/processing/*", "jobStatus", polls);
+    beforeStart?.();
+    cy.dataCy("startProcessing-button").click();
+    return polled;
+  };
+
+  it("reruns a job the shutdown cancelled and delivers its result", () => {
+    cy.intercept("GET", "/api/v1/delivery/summary?mandateId=*", { statusCode: 200, body: [] }).as("precursors");
+    startProcessingAnswering(
+      [
+        ok(processingJob("e2e-shutdown-job", "running", runningValidation)),
+        ok(processingJob("e2e-rerun-job", "running", runningValidation)),
+      ],
+      [
+        ok(processingJob("e2e-shutdown-job", "cancelled", cancelledValidation, "shutDown")),
+        ok(processingJob("e2e-rerun-job", "running", runningValidation)),
+        ok(
+          processingJob("e2e-rerun-job", "success", [
+            processingStep("validation", "XTF Validation", "success", undefined, ["file1.xtf"]),
+          ]),
+        ),
+      ],
+    );
+
+    // The wizard stays on the processing step and says why the processing was rerun.
+    stepperStepShowsMessage("processing", rerunNotice);
+    stepIsLoading("processing");
+    stepIsActive("processing");
+    cy.get<Interception[]>("@startProcessing.all").should(starts => {
+      expect(starts).to.have.length(2);
+      const [start, rerun] = requestBodies(starts);
+      expect(rerun).to.deep.equal({ mandateId: 1, uploadId: start.uploadId });
+    });
+
+    stepperStepHasIcon("processing", "success");
+    cy.get<Interception[]>("@jobStatus.all").should(polls => {
+      expect(polls[polls.length - 1].request.url).to.match(/\/api\/v2\/processing\/e2e-rerun-job$/);
+    });
+
+    cy.intercept("POST", "/api/v1/delivery", { statusCode: 200, body: { id: 1 } }).as("createDelivery");
+    selectStep("delivery");
+    cy.dataCy("createDelivery-button").should("be.enabled").click();
+    cy.wait<DeliveryRequest, Delivery>("@createDelivery").then(({ request }) => {
+      const body = typeof request.body === "string" ? JSON.parse(request.body) : request.body;
+      expect(body.jobId).to.equal("e2e-rerun-job");
+    });
+  });
+
+  it("gives up after two reruns", () => {
+    startProcessingAnswering(
+      [ok(processingJob("e2e-shutdown-job", "running", runningValidation))],
+      [ok(processingJob("e2e-shutdown-job", "cancelled", cancelledValidation, "shutDown"))],
+    );
+
+    stepHasError("processing", true, "Cancelled");
+    stepperStepMissingMessage("processing", rerunNotice);
+    cy.get<Interception[]>("@startProcessing.all").should("have.length", 3);
+  });
+
+  (
+    [
+      ["timed out", "timedOut"],
+      ["was interrupted", "interrupted"],
+    ] as const
+  ).forEach(([ended, runOutcome]) => {
+    it(`does not rerun a job that ${ended}`, () => {
+      startProcessingAnswering(
+        [ok(processingJob("e2e-cancelled-job", "running", runningValidation))],
+        [ok(processingJob("e2e-cancelled-job", "cancelled", cancelledValidation, runOutcome))],
+      );
+
+      stepHasError("processing", true, "Cancelled");
+      cy.get<Interception[]>("@startProcessing.all").should("have.length", 1);
+    });
+  });
+
+  it("shows the cancelled message when the rerun is refused", () => {
+    startProcessingAnswering(
+      [
+        ok(processingJob("e2e-shutdown-job", "running", runningValidation)),
+        { statusCode: 404, body: { detail: "The upload was not found." } satisfies ProblemDetails },
+      ],
+      [ok(processingJob("e2e-shutdown-job", "cancelled", cancelledValidation, "shutDown"))],
+    );
+
+    cy.get<Interception[]>("@startProcessing.all").should("have.length", 2);
+    stepHasError("processing", true, "Cancelled");
+  });
+
+  const unreachableNotice = "geopilot is currently unreachable. The status of the processing is still being checked.";
+  const unavailable: StaticResponse = { statusCode: 503, body: "Service Unavailable" };
+  const outageStart = [ok(processingJob("e2e-outage-job", "running", runningValidation))];
+  // From the start on, timeouts only fire when the test moves the clock. The date keeps the real time: tickUntil moves
+  // the clock on while an answer is still on its way, which would use up the fifteen minutes of an outage.
+  const fakeClock = () => cy.clock(Date.now(), ["setTimeout", "clearTimeout"]);
+  // In the tests on the fifteen minutes the date moves with the clock too, so a single tick lets them pass.
+  const fakeClockAndDate = () => cy.clock(Date.now(), ["setTimeout", "clearTimeout", "Date"]);
+
+  /** Moves the clock a minute on, past any retry the polling set, and checks that it polled no more. */
+  const passAMinuteWithoutPolling = (polled: () => number) => {
+    let pollsBefore = 0;
+    cy.then(() => {
+      pollsBefore = polled();
+    });
+    cy.tick(60_000);
+    // A retry polls right away once its time is up, so a moment of real time lets its request arrive.
+    cy.wait(400);
+    cy.then(() => expect(polled(), "status polls").to.equal(pollsBefore));
+  };
+
+  /** Moves the clock a minute on, past any retry of a rerun, and checks how often the processing was started. */
+  const passAMinuteStartedTimes = (starts: number) => {
+    cy.tick(60_000);
+    cy.wait(400);
+    cy.get<Interception[]>("@startProcessing.all").should("have.length", starts);
+  };
+
+  it("keeps polling through a restart of geopilot", () => {
+    const polled = startProcessingAnswering(
+      outageStart,
+      [
+        unavailable,
+        unavailable,
+        { forceNetworkError: true },
+        ok(processingJob("e2e-outage-job", "running", runningValidation)),
+        ok(processingJob("e2e-outage-job", "success", [processingStep("validation", "XTF Validation", "success")])),
+      ],
+      fakeClock,
+    );
+
+    stepperStepShowsMessage("processing", unreachableNotice);
+    stepIsLoading("processing");
+
+    tickUntil(() => expect(polled(), "status polls").to.equal(5));
+    stepperStepHasIcon("processing", "success");
+    stepperStepMissingMessage("processing", unreachableNotice);
+    passAMinuteWithoutPolling(polled);
+  });
+
+  it("gives up polling after fifteen minutes", () => {
+    const polled = startProcessingAnswering(outageStart, [unavailable], fakeClockAndDate);
+    stepperStepShowsMessage("processing", unreachableNotice);
+
+    // The retry after two seconds sets off at once, its failure arrives with the clock at fifteen minutes.
+    cy.tick(15 * 60 * 1000);
+    stepHasError("processing", true, "Service Unavailable");
+    stepperStepMissingMessage("processing", unreachableNotice);
+    cy.then(() => expect(polled(), "status polls").to.equal(2));
+    passAMinuteWithoutPolling(polled);
+  });
+
+  it("stops waiting for geopilot on restart", () => {
+    const polled = startProcessingAnswering(outageStart, [unavailable], fakeClock);
+    stepperStepShowsMessage("processing", unreachableNotice);
+
+    cy.dataCy("delivery-stepper").dataCy("restart-button").click();
+    cy.dataCy("prompt-button-restart").click();
+    stepIsActive("files");
+    passAMinuteWithoutPolling(polled);
+    stepperStepMissingMessage("processing", unreachableNotice);
+  });
+
+  it("neither polls nor reruns once the wizard is left", () => {
+    const polled = startProcessingAnswering(
+      outageStart,
+      [
+        ok(processingJob("e2e-outage-job", "running", runningValidation)),
+        ok(processingJob("e2e-outage-job", "cancelled", cancelledValidation, "shutDown")),
+      ],
+      fakeClock,
+    );
+    cy.wait("@jobStatus");
+    cy.intercept("info*.md").as("aboutInfo");
+
+    cy.dataCy("about-nav").click();
+    // The about page asks for its text in an effect, which React runs after the cleanup of the wizard.
+    cy.wait("@aboutInfo");
+    passAMinuteWithoutPolling(polled);
+    cy.get<Interception[]>("@startProcessing.all").should("have.length", 1);
+  });
+
+  it("does not retry a status that is not found", () => {
+    const polled = startProcessingAnswering(
+      outageStart,
+      [{ statusCode: 404, body: { detail: "The job was not found." } satisfies ProblemDetails }],
+      fakeClock,
+    );
+
+    stepHasError("processing", true, "Could not assign the validation process. (Error 404)");
+    passAMinuteWithoutPolling(polled);
+  });
+
+  it("says again why the processing was rerun once geopilot answers", () => {
+    const polled = startProcessingAnswering(
+      [
+        ok(processingJob("e2e-shutdown-job", "running", runningValidation)),
+        ok(processingJob("e2e-rerun-job", "running", runningValidation)),
+      ],
+      [
+        ok(processingJob("e2e-shutdown-job", "cancelled", cancelledValidation, "shutDown")),
+        unavailable,
+        ok(processingJob("e2e-rerun-job", "running", runningValidation)),
+      ],
+      fakeClock,
+    );
+    stepperStepShowsMessage("processing", unreachableNotice);
+
+    tickUntil(() => expect(polled(), "status polls").to.be.at.least(3));
+    stepperStepMissingMessage("processing", unreachableNotice);
+    stepperStepShowsMessage("processing", rerunNotice);
+    stepIsLoading("processing");
+  });
+
+  it("keeps trying to rerun through a restart of geopilot", () => {
+    const polled = startProcessingAnswering(
+      [
+        ok(processingJob("e2e-shutdown-job", "running", runningValidation)),
+        unavailable,
+        { statusCode: 502, body: "Bad Gateway" },
+        { forceNetworkError: true },
+        ok(processingJob("e2e-rerun-job", "running", runningValidation)),
+      ],
+      [
+        ok(processingJob("e2e-shutdown-job", "cancelled", cancelledValidation, "shutDown")),
+        ok(processingJob("e2e-rerun-job", "success", [processingStep("validation", "XTF Validation", "success")])),
+      ],
+      fakeClock,
+    );
+
+    stepperStepShowsMessage("processing", unreachableNotice);
+    stepIsLoading("processing");
+
+    // Only the job the rerun started gets a second poll.
+    tickUntil(() => expect(polled(), "status polls").to.equal(2));
+    cy.get<Interception[]>("@startProcessing.all").should("have.length", 5);
+    stepperStepHasIcon("processing", "success");
+    stepperStepMissingMessage("processing", unreachableNotice);
+  });
+
+  it("gives up rerunning after fifteen minutes", () => {
+    startProcessingAnswering(
+      [ok(processingJob("e2e-shutdown-job", "running", runningValidation)), unavailable],
+      [ok(processingJob("e2e-shutdown-job", "cancelled", cancelledValidation, "shutDown"))],
+      fakeClockAndDate,
+    );
+    stepperStepShowsMessage("processing", unreachableNotice);
+
+    // The retry after two seconds sets off at once, its failure arrives with the clock at fifteen minutes.
+    cy.tick(15 * 60 * 1000);
+    stepHasError("processing", true, "Cancelled");
+    stepperStepMissingMessage("processing", unreachableNotice);
+    passAMinuteStartedTimes(3);
+  });
+
+  it("stops trying to rerun on restart", () => {
+    startProcessingAnswering(
+      [ok(processingJob("e2e-shutdown-job", "running", runningValidation)), unavailable],
+      [ok(processingJob("e2e-shutdown-job", "cancelled", cancelledValidation, "shutDown"))],
+      fakeClock,
+    );
+    stepperStepShowsMessage("processing", unreachableNotice);
+
+    cy.dataCy("delivery-stepper").dataCy("restart-button").click();
+    cy.dataCy("prompt-button-restart").click();
+    stepIsActive("files");
+    passAMinuteStartedTimes(2);
   });
 
   it("can show previous steps as read-only", () => {
