@@ -16,6 +16,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
+using System.Text.Json;
 
 namespace Geopilot.Api.Controllers;
 
@@ -149,6 +150,21 @@ public sealed class ProcessingControllerTest
         Assert.AreEqual("p2.xtf", result.Deliveries.Single());
         Assert.AreEqual("map.json", result.Visualizations.Single().OriginalFileName);
         Assert.EndsWith($"/{run.JobId}/visualizations/p3.json", result.Visualizations.Single().Url.ToString());
+    }
+
+    [TestMethod]
+    public async Task StatusOfARunWhoseStepThrew()
+    {
+        var run = await AddRunAsync(terminalState: ProcessingState.Failed, queued: true, steps: ["validation"], stepState: StepState.Error);
+        run.Steps.Single().ErrorMessage = "The process <Validator> threw an exception. Could not find /srv/geopilot/jobs/upload.xtf.";
+        await context.SaveChangesAsync();
+
+        var response = await GetStatusAsync(run.JobId);
+
+        var step = response.Steps[1];
+        Assert.AreEqual(StepState.Error, step.State);
+        Assert.AreEqual($"An error occurred in this step. Please contact support. Reference for support: {run.JobId}.", step.FailureNotice?["en"]);
+        Assert.DoesNotContain("/srv/geopilot", JsonSerializer.Serialize(response), "The text of an exception stays in the protocol.");
     }
 
     [TestMethod]
