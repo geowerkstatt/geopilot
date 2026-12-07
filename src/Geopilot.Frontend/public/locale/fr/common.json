@@ -292,6 +292,7 @@
   "processingStateInSteps": "{{state}} lors de {{steps}}",
   "processingStateUnknown": "Inconnu",
   "processingSteps": "Déroulement",
+  "processingUnreachableNotice": "geopilot n'est pas joignable pour le moment. L'état du traitement continue d'être vérifié.",
   "processingWithoutLogin": "Traitement sans connexion",
   "reaction": "Réaction",
   "reactionAttemptTiming": "Commencée le {{time}}, a duré {{duration}}",

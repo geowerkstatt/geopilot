@@ -184,7 +184,10 @@ export const nonDeliverableMandate = (id: number, name: string | { en: string; d
   allowDelivery: false,
 });
 
-/** Answers the matched requests in turn with the given replies and repeats the last one for every further request. */
+/**
+ * Answers the matched requests in turn with the given replies and repeats the last one for every further request.
+ * Returns how many requests it has answered so far.
+ */
 export const interceptInSequence = (method: "GET" | "POST", url: string, alias: string, replies: StaticResponse[]) => {
   let next = 0;
   cy.intercept(method, url, request => {
@@ -192,6 +195,7 @@ export const interceptInSequence = (method: "GET" | "POST", url: string, alias: 
     next += 1;
     request.reply(reply);
   }).as(alias);
+  return () => next;
 };
 
 /**

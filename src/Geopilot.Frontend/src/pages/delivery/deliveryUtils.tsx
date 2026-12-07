@@ -1,5 +1,5 @@
 import { useMediaQuery, useTheme } from "@mui/material";
-import { LocalizedText, NormalizedProcessingJobResponse } from "../../api/apiInterfaces";
+import { ApiError, LocalizedText, NormalizedProcessingJobResponse } from "../../api/apiInterfaces";
 import {
   ProcessingJobResponse,
   ProcessingState,
@@ -43,6 +43,29 @@ export const maxReruns = 2;
 /** Whether a shutdown of geopilot cancelled the job, not its data, so that its upload may start a new job. */
 export function isCancelledByShutdown(job: NormalizedProcessingJobResponse) {
   return job.state === StepState.Cancelled && job.runOutcome === RunOutcomeKind.ShutDown;
+}
+
+// shortcut: fixed timings, make them settings if operations needs others
+/**
+ * How long after the first failed status poll the wizard stops waiting for geopilot: long enough for a new instance to
+ * start, its migrations included, and for a short drain.
+ */
+export const unreachableGiveUpAfterMs = 15 * 60 * 1000;
+
+/** How long the wizard waits before it polls an unreachable geopilot again: two seconds, then twice as long each time, at most thirty. */
+export function nextUnreachableDelay(previousDelay?: number) {
+  return previousDelay === undefined ? 2000 : Math.min(previousDelay * 2, 30_000);
+}
+
+/** What a proxy in front of geopilot answers while geopilot itself cannot be reached. */
+const unreachableStatuses = [502, 503, 504];
+
+/**
+ * Whether a failed status poll means that geopilot cannot be reached for now, as while it restarts, so that polling
+ * again may succeed. A network error has no status.
+ */
+export function isTransientPollingError(error: unknown) {
+  return error instanceof ApiError && (error.status === undefined || unreachableStatuses.includes(error.status));
 }
 
 /**

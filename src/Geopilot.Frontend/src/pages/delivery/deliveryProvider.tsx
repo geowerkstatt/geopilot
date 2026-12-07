@@ -34,8 +34,11 @@ import {
   getConditionMessages,
   isCancelledByShutdown,
   isProcessingDeliverable,
+  isTransientPollingError,
   maxReruns,
+  nextUnreachableDelay,
   normalizeProcessingJob,
+  unreachableGiveUpAfterMs,
 } from "./deliveryUtils.tsx";
 
 // Gets the current steps while reusing previous steps if possible to keep their state (e.g. errors)
@@ -84,6 +87,12 @@ interface ProcessingRun {
   uploadId: string;
   mandateId: number;
   reruns: number;
+}
+
+/** Since when the status polls find geopilot unreachable, and how long the wizard waited before the latest retry. */
+interface Outage {
+  since: number;
+  delay: number;
 }
 
 export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
@@ -309,7 +318,7 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
       });
   };
 
-  const pollProcessingStatusUntilFinished = (run: ProcessingRun, abortController: AbortController) => {
+  const pollProcessingStatusUntilFinished = (run: ProcessingRun, abortController: AbortController, outage?: Outage) => {
     fetchApi<ProcessingJobResponse>(`/api/v2/processing/${run.jobId}`, {
       method: "GET",
       signal: abortController.signal,
@@ -317,6 +326,10 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
       .then(response => {
         const job = normalizeProcessingJob(response);
         setProcessingResponse(job);
+        if (outage) {
+          // geopilot answers again, so the notice goes back to saying why the processing started again, if it did.
+          setStepStatus(DeliveryStepEnum.Processing, undefined, run.reruns > 0 ? ["processingRerunNotice"] : undefined);
+        }
         if (job.state === StepState.Pending || job.state === StepState.Running) {
           setTimeout(() => pollProcessingStatusUntilFinished(run, abortController), 2000);
         } else if (isCancelledByShutdown(job) && run.reruns < maxReruns) {
@@ -350,7 +363,16 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
         }
       })
       .catch((error: ApiError) => {
-        handleApiError(error, DeliveryStepEnum.Processing);
+        if (abortController.signal.aborted) return;
+        const since = outage?.since ?? Date.now();
+        if (isTransientPollingError(error) && Date.now() - since < unreachableGiveUpAfterMs) {
+          // geopilot restarts or is otherwise out of reach for now, so the wizard asks again later.
+          const delay = nextUnreachableDelay(outage?.delay);
+          setStepStatus(DeliveryStepEnum.Processing, undefined, ["processingUnreachableNotice"]);
+          setTimeout(() => pollProcessingStatusUntilFinished(run, abortController, { since, delay }), delay);
+        } else {
+          handleApiError(error, DeliveryStepEnum.Processing);
+        }
       });
   };
 
