@@ -286,6 +286,7 @@
   "process": "Processo",
   "processedBy": "Elaborato da",
   "processing": "Elaborazione",
+  "processingRerunNotice": "L'elaborazione è stata interrotta a causa di lavori di manutenzione su geopilot e avviata di nuovo con gli stessi file.",
   "processingStarted": "Avviato il",
   "processingState": "Stato dell'elaborazione",
   "processingStateInSteps": "{{state}} durante {{steps}}",

@@ -30,7 +30,13 @@ import {
 import { DeliveryProcessing } from "./deliveryProcessing.tsx";
 import { DeliverySelectMandate } from "./deliverySelectMandate.tsx";
 import { DeliverySubmit } from "./deliverySubmit.tsx";
-import { getConditionMessages, isProcessingDeliverable, normalizeProcessingJob } from "./deliveryUtils.tsx";
+import {
+  getConditionMessages,
+  isCancelledByShutdown,
+  isProcessingDeliverable,
+  maxReruns,
+  normalizeProcessingJob,
+} from "./deliveryUtils.tsx";
 
 // Gets the current steps while reusing previous steps if possible to keep their state (e.g. errors)
 const getSteps = (previousSteps: Map<DeliveryStepEnum, DeliveryStep>, showDelivery: boolean) => {
@@ -71,6 +77,14 @@ const getSteps = (previousSteps: Map<DeliveryStepEnum, DeliveryStep>, showDelive
 
   return newSteps;
 };
+
+/** The processing the wizard follows, with what it takes to start it again after a shutdown of geopilot. */
+interface ProcessingRun {
+  jobId: string;
+  uploadId: string;
+  mandateId: number;
+  reruns: number;
+}
 
 export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
   const [lastCompletedStep, setLastCompletedStep] = useState(-1);
@@ -295,8 +309,8 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
       });
   };
 
-  const pollProcessingStatusUntilFinished = (jobId: string, abortController: AbortController) => {
-    fetchApi<ProcessingJobResponse>(`/api/v2/processing/${jobId}`, {
+  const pollProcessingStatusUntilFinished = (run: ProcessingRun, abortController: AbortController) => {
+    fetchApi<ProcessingJobResponse>(`/api/v2/processing/${run.jobId}`, {
       method: "GET",
       signal: abortController.signal,
     })
@@ -304,7 +318,9 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
         const job = normalizeProcessingJob(response);
         setProcessingResponse(job);
         if (job.state === StepState.Pending || job.state === StepState.Running) {
-          setTimeout(() => pollProcessingStatusUntilFinished(jobId, abortController), 2000);
+          setTimeout(() => pollProcessingStatusUntilFinished(run, abortController), 2000);
+        } else if (isCancelledByShutdown(job) && run.reruns < maxReruns) {
+          rerunProcessing(run, abortController);
         } else {
           setIsProcessing(false);
 
@@ -335,6 +351,27 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
       })
       .catch((error: ApiError) => {
         handleApiError(error, DeliveryStepEnum.Processing);
+      });
+  };
+
+  // The shutdown cancelled the job, not its data, so a new job starts with the same upload and mandate.
+  const rerunProcessing = (run: ProcessingRun, abortController: AbortController) => {
+    fetchApi<ProcessingJobResponse>("/api/v2/processing", {
+      method: "POST",
+      body: JSON.stringify({ mandateId: run.mandateId, uploadId: run.uploadId } satisfies StartJobRequest),
+      signal: abortController.signal,
+    })
+      .then(response => {
+        setJobId(response.jobId);
+        setProcessingResponse(normalizeProcessingJob(response));
+        setStepStatus(DeliveryStepEnum.Processing, undefined, ["processingRerunNotice"]);
+        pollProcessingStatusUntilFinished({ ...run, jobId: response.jobId, reruns: run.reruns + 1 }, abortController);
+      })
+      .catch(() => {
+        if (abortController.signal.aborted) return;
+        // Whatever refused the new job, an expired upload or a faster second tab, the processing stays cancelled.
+        setIsProcessing(false);
+        setStepStatus(DeliveryStepEnum.Processing, DeliveryStepState.Error, ["stepStateCancelled"]);
       });
   };
 
@@ -376,7 +413,7 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
         continueToNextStep();
         // continueToNextStep clears the controllers; registered again so a reset still aborts the polling.
         setAbortControllers(prevControllers => [...prevControllers, abortController]);
-        pollProcessingStatusUntilFinished(response.jobId, abortController);
+        pollProcessingStatusUntilFinished({ ...startJobRequest, jobId: response.jobId, reruns: 0 }, abortController);
       })
       .catch((error: ApiError) => {
         setIsLoading(false);

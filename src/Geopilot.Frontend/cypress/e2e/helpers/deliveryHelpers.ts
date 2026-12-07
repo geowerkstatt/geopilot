@@ -2,9 +2,11 @@ import type {
   MandateSummary,
   ProcessingJobResponse,
   ProcessingState,
+  RunOutcomeKind,
   StepResultResponse,
   StepState,
 } from "@/api/generated";
+import type { StaticResponse } from "cypress/types/net-stubbing";
 import { loginAsUploader } from "./appHelpers";
 import { toggleCheckbox } from "./formHelpers";
 
@@ -140,15 +142,18 @@ export const processingStep = (
 });
 
 /**
- * Builds a mocked processing-job response for mandate 1 with the given aggregate state and steps.
+ * Builds a mocked processing-job response for mandate 1 with the given aggregate state and steps. Omitting
+ * `runOutcome` leaves the job without one, as while it runs.
  */
 export const processingJob = (
   jobId: string,
   state: ProcessingState,
   steps: StepResultResponse[],
+  runOutcome?: RunOutcomeKind,
 ): ProcessingJobResponse => ({
   jobId,
   state,
+  runOutcome,
   mandateId: 1,
   pipelineName: { en: "XTF Validation", de: "XTF Validierung" },
   steps,
@@ -179,19 +184,21 @@ export const nonDeliverableMandate = (id: number, name: string | { en: string; d
   allowDelivery: false,
 });
 
+/** Answers the matched requests in turn with the given replies and repeats the last one for every further request. */
+export const interceptInSequence = (method: "GET" | "POST", url: string, alias: string, replies: StaticResponse[]) => {
+  let next = 0;
+  cy.intercept(method, url, request => {
+    const reply = replies[Math.min(next, replies.length - 1)];
+    next += 1;
+    request.reply(reply);
+  }).as(alias);
+};
+
 /**
- * Logs in, uploads a valid file, selects mandate 1 and starts processing, returning the given mocked job as
- * the response for both the POST and the status GET. Leaves the wizard on the processing step with the job
- * status loaded. Pass `mandates` to stub the mandate list (otherwise the real seeded mandates are used).
- *
- * Pass `runningJob` to answer the start request and the first status poll with an unfinished job, so a test
- * can assert on the running state before waiting for the next poll, which then delivers `job`.
+ * Logs in, uploads a valid file and selects mandate 1, so the wizard is ready to start the processing. Pass
+ * `mandates` to stub the mandate list (otherwise the real seeded mandates are used).
  */
-export const runMockedProcessingJob = (
-  job: ProcessingJobResponse,
-  mandates?: MandateSummary[],
-  runningJob?: ProcessingJobResponse,
-) => {
+export const uploadAndSelectMandate = (mandates?: MandateSummary[]) => {
   // Registered before the upload: the mandate request follows the upload response immediately,
   // so an intercept set up afterwards can miss it.
   if (mandates) {
@@ -210,15 +217,29 @@ export const runMockedProcessingJob = (
     }
   }
   selectMandate(1);
+};
+
+/**
+ * Logs in, uploads a valid file, selects mandate 1 and starts processing, returning the given mocked job as
+ * the response for both the POST and the status GET. Leaves the wizard on the processing step with the job
+ * status loaded. Pass `mandates` to stub the mandate list (otherwise the real seeded mandates are used).
+ *
+ * Pass `runningJob` to answer the start request and the first status poll with an unfinished job, so a test
+ * can assert on the running state before waiting for the next poll, which then delivers `job`.
+ */
+export const runMockedProcessingJob = (
+  job: ProcessingJobResponse,
+  mandates?: MandateSummary[],
+  runningJob?: ProcessingJobResponse,
+) => {
+  uploadAndSelectMandate(mandates);
 
   const firstStatus = runningJob ?? job;
-  let firstStatusServed = false;
-
-  cy.intercept("POST", "/api/v2/processing", { statusCode: 200, body: firstStatus }).as("startProcessing");
-  cy.intercept("GET", "/api/v2/processing/*", request => {
-    request.reply({ statusCode: 200, body: firstStatusServed ? job : firstStatus });
-    firstStatusServed = true;
-  }).as("jobStatus");
+  interceptInSequence("POST", "/api/v2/processing", "startProcessing", [{ statusCode: 200, body: firstStatus }]);
+  interceptInSequence("GET", "/api/v2/processing/*", "jobStatus", [
+    { statusCode: 200, body: firstStatus },
+    { statusCode: 200, body: job },
+  ]);
 
   cy.dataCy("startProcessing-button").click();
   cy.wait("@startProcessing");

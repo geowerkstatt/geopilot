@@ -1,6 +1,12 @@
 import { useMediaQuery, useTheme } from "@mui/material";
 import { LocalizedText, NormalizedProcessingJobResponse } from "../../api/apiInterfaces";
-import { ProcessingJobResponse, ProcessingState, StepResultResponse, StepState } from "../../api/generated";
+import {
+  ProcessingJobResponse,
+  ProcessingState,
+  RunOutcomeKind,
+  StepResultResponse,
+  StepState,
+} from "../../api/generated";
 import { themeSpacing } from "../../appTheme.ts";
 
 const APP_HEADER_HEIGHT = "60px";
@@ -29,6 +35,14 @@ export const useContentTopPosition = () => {
 
 export function isProcessingDeliverable(job?: NormalizedProcessingJobResponse) {
   return job?.state === StepState.Success || job?.state === StepState.Warning;
+}
+
+/** How often in a row the wizard starts a processing again that a shutdown of geopilot cancelled. */
+export const maxReruns = 2;
+
+/** Whether a shutdown of geopilot cancelled the job, not its data, so that its upload may start a new job. */
+export function isCancelledByShutdown(job: NormalizedProcessingJobResponse) {
+  return job.state === StepState.Cancelled && job.runOutcome === RunOutcomeKind.ShutDown;
 }
 
 /**

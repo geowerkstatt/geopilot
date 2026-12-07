@@ -286,6 +286,7 @@
   "process": "Prozess",
   "processedBy": "Verarbeitet von",
   "processing": "Verarbeitung",
+  "processingRerunNotice": "Die Verarbeitung wurde wegen Wartungsarbeiten an geopilot abgebrochen und mit denselben Dateien erneut gestartet.",
   "processingStarted": "Gestartet am",
   "processingState": "Verarbeitungszustand",
   "processingStateInSteps": "{{state}} in {{steps}}",
