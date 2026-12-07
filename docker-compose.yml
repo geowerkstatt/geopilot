@@ -129,6 +129,8 @@ services:
       Upload__Cloud__S3__AccessKeyId: geopilot
       Upload__Cloud__S3__SecretAccessKey: geopilot-dev-secret
       Upload__Cloud__S3__ForcePathStyle: true
+      # The Cypress specs start more uploads a minute than the default of ten for the whole installation.
+      Upload__RateLimitRequests: 100
       ClamAV__Enabled: true
       ClamAV__Host: clamav
       ClamAV__Port: 3310
