@@ -37,7 +37,7 @@ export function isProcessingDeliverable(job?: NormalizedProcessingJobResponse) {
   return job?.state === StepState.Success || job?.state === StepState.Warning;
 }
 
-/** How often in a row the wizard starts a processing again that a shutdown of geopilot cancelled. */
+/** How often in a row the wizard reruns a processing that a shutdown of geopilot cancelled. */
 export const maxReruns = 2;
 
 /** Whether a shutdown of geopilot cancelled the job, not its data, so that its upload may start a new job. */

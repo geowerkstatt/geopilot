@@ -500,8 +500,7 @@ describe("Delivery tests", () => {
     });
   });
 
-  const rerunNotice =
-    "The processing was cancelled due to maintenance work on geopilot and started again with the same files.";
+  const rerunNotice = "The processing was cancelled due to maintenance work on geopilot and rerun with the same files.";
   const runningValidation = [processingStep("validation", "XTF Validation", "running")];
   const cancelledValidation = [processingStep("validation", "XTF Validation", "cancelled")];
   const ok = (body: ProcessingJobResponse): StaticResponse => ({ statusCode: 200, body });
@@ -539,7 +538,7 @@ describe("Delivery tests", () => {
       ],
     );
 
-    // The wizard stays on the processing step and says why the processing started again.
+    // The wizard stays on the processing step and says why the processing was rerun.
     stepperStepShowsMessage("processing", rerunNotice);
     stepIsLoading("processing");
     stepIsActive("processing");
@@ -700,7 +699,7 @@ describe("Delivery tests", () => {
     passAMinuteWithoutPolling(polled);
   });
 
-  it("says again why the processing started again once geopilot answers", () => {
+  it("says again why the processing was rerun once geopilot answers", () => {
     const polled = startProcessingAnswering(
       [
         ok(processingJob("e2e-shutdown-job", "running", runningValidation)),

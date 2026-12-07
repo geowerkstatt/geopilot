@@ -81,7 +81,7 @@ const getSteps = (previousSteps: Map<DeliveryStepEnum, DeliveryStep>, showDelive
   return newSteps;
 };
 
-/** The processing the wizard follows, with what it takes to start it again after a shutdown of geopilot. */
+/** The processing the wizard follows, with what it takes to rerun it after a shutdown of geopilot. */
 interface ProcessingRun {
   jobId: string;
   uploadId: string;
@@ -327,7 +327,7 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
         const job = normalizeProcessingJob(response);
         setProcessingResponse(job);
         if (outage) {
-          // geopilot answers again, so the notice goes back to saying why the processing started again, if it did.
+          // geopilot answers again, so the notice goes back to saying why the processing was rerun, if it was.
           setStepStatus(DeliveryStepEnum.Processing, undefined, run.reruns > 0 ? ["processingRerunNotice"] : undefined);
         }
         if (job.state === StepState.Pending || job.state === StepState.Running) {

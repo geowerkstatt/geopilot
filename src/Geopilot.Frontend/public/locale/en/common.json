@@ -286,7 +286,7 @@
   "process": "Process",
   "processedBy": "Processed by",
   "processing": "Processing",
-  "processingRerunNotice": "The processing was cancelled due to maintenance work on geopilot and started again with the same files.",
+  "processingRerunNotice": "The processing was cancelled due to maintenance work on geopilot and rerun with the same files.",
   "processingStarted": "Started at",
   "processingState": "Processing state",
   "processingStateInSteps": "{{state}} in {{steps}}",
