@@ -37,6 +37,18 @@ internal static class DtoMapperExtensions
     });
 
     /// <summary>
+    /// Notice for a pipeline step that failed without a condition message. <c>{jobId}</c> is replaced with the job id,
+    /// under which support finds the cause in the protocol.
+    /// </summary>
+    private static readonly LocalizedText FailureNoticeTemplate = new(new Dictionary<string, string>
+    {
+        ["de"] = "Bei diesem Schritt ist ein Fehler aufgetreten. Bitte wenden Sie sich an den Support. Referenz für den Support: {jobId}.",
+        ["en"] = "An error occurred in this step. Please contact support. Reference for support: {jobId}.",
+        ["fr"] = "Une erreur s'est produite lors de cette étape. Veuillez contacter le support. Référence pour le support: {jobId}.",
+        ["it"] = "Si è verificato un errore in questo passaggio. Contatta il supporto. Riferimento per il supporto: {jobId}.",
+    });
+
+    /// <summary>
     /// Maps a <see cref="ProcessingJob"/> to a <see cref="ProcessingJobResponse"/>.
     /// </summary>
     /// <param name="job">The processing job to map.</param>
@@ -119,9 +131,8 @@ internal static class DtoMapperExtensions
 
     private static StepResultResponse BuildPreflightStep(Guid jobId, StepState state)
     {
-        var statusMessage = state == StepState.Error
-            ? PreflightFailedMessageTemplate.Map(text => text.Replace("{jobId}", jobId.ToString(), StringComparison.Ordinal))
-            : null;
+        // The preflight's own text already names the job id, so it gets no failure notice.
+        var statusMessage = state == StepState.Error ? PreflightFailedMessageTemplate.WithJobId(jobId) : null;
 
         return new StepResultResponse(
             PreflightStepId,
@@ -129,6 +140,7 @@ internal static class DtoMapperExtensions
             state,
             statusMessage,
             ConditionMessage: null,
+            FailureNotice: null,
             Downloads: new List<StepDownload>(),
             Deliveries: new List<string>(),
             Visualizations: new List<StepVisualizationResponse>());
@@ -172,6 +184,7 @@ internal static class DtoMapperExtensions
             step.State,
             step.StatusMessage,
             step.ConditionMessage,
+            FailureNoticeFor(step.State, step.ConditionMessage, jobId),
             artifacts.Where(a => a.Kind == ArtifactKind.Download)
                 .Select(a => new StepDownload(a.OriginalFileName, buildDownloadUrl(jobId, a.PersistedFileName)))
                 .ToList(),
@@ -210,10 +223,22 @@ internal static class DtoMapperExtensions
             step.State,
             step.StatusMessage,
             step.ConditionMessage,
+            FailureNoticeFor(step.State, step.ConditionMessage, jobId),
             downloads,
             deliveries,
             visualizations);
     }
+
+    /// <summary>
+    /// The failure notice of a step that ended in <see cref="StepState.Error"/> without a condition message: it
+    /// threw, or a fail condition without a message matched. The supplier learns nothing else about the cause,
+    /// which stays in the protocol.
+    /// </summary>
+    private static LocalizedText? FailureNoticeFor(StepState state, LocalizedText? conditionMessage, Guid jobId)
+        => state == StepState.Error && conditionMessage is null ? FailureNoticeTemplate.WithJobId(jobId) : null;
+
+    private static LocalizedText WithJobId(this LocalizedText template, Guid jobId)
+        => template.Map(text => text.Replace("{jobId}", jobId.ToString(), StringComparison.Ordinal));
 
     /// <summary>
     /// Maps the <see cref="Mandate"/> entries to <see cref="MandateSummary"/>.

@@ -318,6 +318,22 @@ describe("Delivery tests", () => {
     cy.dataCy("continue-button").should("be.disabled");
   });
 
+  it("expands a step that failed without a message and shows its failure notice", () => {
+    const notice = "An error occurred in this step. Please contact support. Reference for support: e2e-notice-job.";
+    const failedJob = processingJob("e2e-notice-job", "failed", [
+      processingStep("xtf_matching", "XTF Matching", "success"),
+      { ...processingStep("validation", "XTF Validation", "error"), failureNotice: { en: notice, de: notice } },
+      processingStep("topology_check", "Topology Check", "pending"),
+    ]);
+
+    runMockedProcessingJob(failedJob);
+
+    resultStepHasIcon("validation", "error");
+    cy.dataCy("processing-step-validation").contains(notice).should("be.visible");
+    stepperStepHasIcon("processing", "error");
+    stepperStepMissingMessage("processing", notice);
+  });
+
   it("disables delivery without files", () => {
     const successJob = processingJob("e2e-success-job", "success", [
       processingStep("xtf_matching", "XTF Matching", "success"),

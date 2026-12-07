@@ -1549,6 +1549,12 @@ export type StepResultResponse = {
     [key: string]: string;
   } | null;
   /**
+   * Fixed localized notice for a step that failed without a condition message: it names the job id as a reference for support. It never carries the text of an exception. null for every other step.
+   */
+  failureNotice?: {
+    [key: string]: string;
+  } | null;
+  /**
    * Files produced by the step that are available for download. Each entry carries the original file name and an absolute download URL.
    */
   downloads: Array<StepDownload>;

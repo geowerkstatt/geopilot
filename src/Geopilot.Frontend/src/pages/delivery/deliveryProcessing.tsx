@@ -16,6 +16,7 @@ import { DeliveryContext } from "./deliveryContext.tsx";
 import { isProcessingDeliverable } from "./deliveryUtils.tsx";
 
 const stepHasContent = (step: StepResultResponse) =>
+  Boolean(step.failureNotice) ||
   Boolean(step.conditionMessage) ||
   Boolean(step.statusMessage) ||
   step.downloads.length > 0 ||
@@ -147,6 +148,7 @@ export const DeliveryProcessing = () => {
             </AccordionSummary>
             <AccordionDetails>
               <Stack>
+                {step.failureNotice && <Alert severity="error">{localized(step.failureNotice)}</Alert>}
                 {step.conditionMessage &&
                   (step.state === StepState.DeliveryRestriction ? (
                     <Alert severity="error" icon={<BlockIcon fontSize="inherit" />}>
