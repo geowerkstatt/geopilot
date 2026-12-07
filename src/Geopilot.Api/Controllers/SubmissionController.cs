@@ -459,6 +459,9 @@ public class SubmissionController : ControllerBase
             if (step.ConditionMessage is not null)
                 messages.Add(new SubmissionMessage(step.Id, severity, step.ConditionMessage));
 
+            if (step.FailureNotice is not null)
+                messages.Add(new SubmissionMessage(step.Id, severity, step.FailureNotice));
+
             downloads.AddRange(step.Downloads.Select(download => new SubmissionDownload(step.Id, download.OriginalFileName, download.Url)));
         }
 

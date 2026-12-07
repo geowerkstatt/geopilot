@@ -18,6 +18,7 @@ using Moq;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 
 namespace Geopilot.Api.Controllers;
 
@@ -469,6 +470,21 @@ public class SubmissionControllerTest
     }
 
     [TestMethod]
+    public async Task ReportsTheFailureNoticeOfAStepThatThrew()
+    {
+        var controller = CreateController(withUrlHelper: true);
+        var jobId = await AddAttemptAsync(ProcessingState.Failed, withStep: StepState.Error, stepError: "Could not find /srv/geopilot/jobs/upload.xtf.");
+
+        var result = await controller.GetSubmissionStatus(jobId, CancellationToken.None);
+
+        var response = Assert.IsInstanceOfType<SubmissionResponse>(Assert.IsInstanceOfType<OkObjectResult>(result).Value);
+        var message = Assert.ContainsSingle(response.Messages.Where(m => m.Step == "validation"));
+        Assert.AreEqual(SubmissionMessageSeverity.Error, message.Severity);
+        Assert.AreEqual($"An error occurred in this step. Please contact support. Reference for support: {jobId}.", message.Text["en"]);
+        Assert.DoesNotContain("/srv/geopilot", JsonSerializer.Serialize(response), "The text of an exception stays in the protocol.");
+    }
+
+    [TestMethod]
     public async Task AttemptOfAnotherSupplierIsNotFound()
     {
         var controller = CreateController();
@@ -798,7 +814,8 @@ public class SubmissionControllerTest
 
     /// <summary>
     /// Writes the run of an attempt into the protocol only, the in-memory job store knows nothing of it. Heartbeat and
-    /// end come from the database clock; a null <paramref name="terminalState"/> is a run still going.
+    /// end come from the database clock; a null <paramref name="terminalState"/> is a run still going. A
+    /// <paramref name="stepError"/> makes the step one that threw: it carries that error and no message.
     /// </summary>
     private async Task<Guid> AddAttemptAsync(
         ProcessingState? terminalState,
@@ -809,7 +826,8 @@ public class SubmissionControllerTest
         TimeSpan? heartbeatAgo = null,
         string? clientReference = null,
         StepState? withStep = null,
-        PermissionToDeliver permission = PermissionToDeliver.Permitted)
+        PermissionToDeliver permission = PermissionToDeliver.Permitted,
+        string? stepError = null)
     {
         var starter = startedBy ?? supplier;
         var run = new Recording
@@ -842,8 +860,9 @@ public class SubmissionControllerTest
                 DisplayName = TestHelpers.Localized("Validation"),
                 State = stepState,
                 StartedAt = DateTime.UtcNow,
-                StatusMessage = TestHelpers.Localized("2 errors"),
-                ConditionMessage = TestHelpers.Localized("The validation was not successful."),
+                StatusMessage = stepError is null ? TestHelpers.Localized("2 errors") : null,
+                ConditionMessage = stepError is null ? TestHelpers.Localized("The validation was not successful.") : null,
+                ErrorMessage = stepError,
             };
             step.Artifacts.Add(new RecordingArtifact { Kind = ArtifactKind.Download, OriginalFileName = "errorLog.log", PersistedFileName = "validation_errorLog.log" });
             run.Steps.Add(step);
