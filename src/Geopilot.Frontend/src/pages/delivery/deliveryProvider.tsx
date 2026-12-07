@@ -505,6 +505,13 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
     prevUserRef.current = user;
   }, [user, resetDelivery, processingStarted]);
 
+  // Leaving the wizard aborts its requests as a reset does: nobody follows the polling or a rerun anymore.
+  const abortControllersRef = useRef(abortControllers);
+  useEffect(() => {
+    abortControllersRef.current = abortControllers;
+  }, [abortControllers]);
+  useEffect(() => () => abortControllersRef.current.forEach(controller => controller.abort()), []);
+
   return (
     <DeliveryContext.Provider
       value={{

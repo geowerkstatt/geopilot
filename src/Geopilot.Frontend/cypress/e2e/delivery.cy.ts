@@ -667,6 +667,25 @@ describe("Delivery tests", () => {
     stepperStepMissingMessage("processing", unreachableNotice);
   });
 
+  it("neither polls nor reruns once the wizard is left", () => {
+    const polled = startProcessingAnswering(
+      outageStart,
+      [
+        ok(processingJob("e2e-outage-job", "running", runningValidation)),
+        ok(processingJob("e2e-outage-job", "cancelled", cancelledValidation, "shutDown")),
+      ],
+      fakeClock,
+    );
+    cy.wait("@jobStatus");
+    cy.intercept("info*.md").as("aboutInfo");
+
+    cy.dataCy("about-nav").click();
+    // The about page asks for its text in an effect, which React runs after the cleanup of the wizard.
+    cy.wait("@aboutInfo");
+    passAMinuteWithoutPolling(polled);
+    cy.get<Interception[]>("@startProcessing.all").should("have.length", 1);
+  });
+
   it("does not retry a status that is not found", () => {
     const polled = startProcessingAnswering(
       outageStart,
