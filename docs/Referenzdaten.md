@@ -23,7 +23,7 @@ Mit `RefMapping:Enabled` pflegen Administratoren das Mapping im Admin-Portal unt
 
 Ein Eintrag nennt einen Scope, etwa die BFS-Nummer einer Gemeinde, die Referenzdaten als Liste und optional einen Kommentar. Pro Scope gibt es höchstens einen Eintrag. Eine Referenz hat die Form `ilidata:<Id>` mit der Id aus der `ilidata.xml` des Repositorys; URLs und Pfade nimmt das Portal nicht an, weil `ilivalidator` holt, was das Mapping nennt. Ob die Id im Repository existiert, prüft das Portal nicht: Eine Referenz, die dort fehlt, fällt erst bei der Validierung auf.
 
-Was im Portal steht, gilt für jeden Validierungsschritt, der `refMappingFromPortal: true` setzt; alle anderen Schritte validieren wie bisher. Wie die Validierung damit umgeht, beschreibt [XTF-Validierung](pipeline/Prozessoren/xtf-validierung.md#zuordnung-aus-dem-admin-portal). Welche Einträge ein Job bekam, steht im [Ausführungsprotokoll](Ausfuehrungsprotokoll.md#die-bindungen).
+Was im Portal steht, gilt für jeden Validierungsschritt, der `refMappingFromPortal: true` setzt; alle anderen Schritte validieren wie bisher. Wie die Validierung damit umgeht, beschreibt [XTF-Validierung](pipeline/Prozessoren/xtf-validierung.md#zuordnung-aus-dem-admin-portal). Welche Einträge ein Validierungsschritt las, steht im [Ausführungsprotokoll](Ausfuehrungsprotokoll.md#die-bindings) als seine Eingabe.
 
 ### Umstieg von der Datei
 

@@ -591,4 +591,62 @@ describe("Recording", () => {
         .and("not.contain", "not computed");
     });
   });
+
+  describe("with a binding a step read", () => {
+    // A whole reference data mapping as the protocol records it, uncut and far longer than a row should grow.
+    const entries = Array.from({ length: 40 }, (_, index) => ({
+      scope: `${7303 + index}`,
+      refDataUris: [`ilidata:dmav_LFP3_${7303 + index}`],
+      comment: null,
+    }));
+
+    beforeEach(() => {
+      cy.fixture("recording.json").then(run => {
+        cy.intercept(
+          { method: "GET", pathname: `/api/v1/recording/${jobId}` },
+          {
+            ...run,
+            steps: run.steps.map((step: RecordingStepResponse) => ({
+              ...step,
+              inputs: [
+                {
+                  parameter: "refMappings",
+                  origin: InputOrigin.Binding,
+                  reference: "refMapping",
+                  kind: InputKind.Value,
+                  value: JSON.stringify(entries),
+                },
+              ],
+            })),
+          },
+        );
+      });
+      cy.visit(`/admin/recordings/${jobId}`);
+      cy.dataCy("recordingStep-validation").find("[aria-expanded]").click();
+    });
+
+    it("names the binding as the source of the input", () => {
+      cy.dataCy("recordingStep-validation")
+        .contains("tr", "refMappings")
+        .should("contain", "Binding")
+        .contains(/^refMapping$/)
+        .should("be.visible");
+    });
+
+    it("keeps the whole mapping in a cell of limited height that scrolls by keyboard too", () => {
+      cy.dataCy("recordingStep-validation")
+        .find('[data-cy="bindingValue"]')
+        .should("be.visible")
+        .and("have.attr", "tabindex", "0")
+        .and("have.attr", "aria-label", "refMappings")
+        .and("contain", "ilidata:dmav_LFP3_7342")
+        .then($value => {
+          const value = $value[0];
+          expect(value.clientHeight, "height of the cell").to.be.at.most(200);
+          expect(value.scrollHeight, "height of the whole mapping").to.be.greaterThan(value.clientHeight);
+        })
+        .focus()
+        .should("have.focus");
+    });
+  });
 });

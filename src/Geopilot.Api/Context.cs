@@ -390,7 +390,6 @@ public class Context : DbContext
             run.Property(r => r.PipelineDisplayName).HasColumnType("jsonb").HasConversion((ValueConverter)localizedTextConverter, localizedTextComparer);
             run.Property(r => r.SubmissionMandateKey).HasMaxLength(128);
             run.Property(r => r.Definition).HasColumnType("jsonb");
-            run.Property(r => r.Bindings).HasColumnType("jsonb");
             run.Property(r => r.ClientKind).HasConversion<string>();
             run.Property(r => r.ClientReference).HasMaxLength(Recording.ClientReferenceMaxLength);
             run.Property(r => r.PermissionToDeliver).HasConversion<string>();

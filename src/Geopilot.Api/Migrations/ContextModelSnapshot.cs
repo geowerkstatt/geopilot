@@ -331,9 +331,6 @@ namespace Geopilot.Api.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<string>("Bindings")
-                        .HasColumnType("jsonb");
-
                     b.Property<string>("ClientKind")
                         .IsRequired()
                         .HasColumnType("text");

@@ -167,6 +167,7 @@
   "inactive": "Inactif",
   "input": "Entrée",
   "inputLanguage": "Langue de saisie",
+  "inputOriginBinding": "Binding",
   "inputOriginConfiguration": "Configuration",
   "inputOriginDefinition": "Définition",
   "inputOriginResource": "Ressource",
