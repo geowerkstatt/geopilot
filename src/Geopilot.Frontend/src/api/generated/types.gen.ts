@@ -845,6 +845,14 @@ export type ProcessingJobResponse = {
   state: ProcessingState;
   runOutcome?: RunOutcomeKind;
   /**
+   * Why the processing ended without a result of its steps: a fixed text with the job id as
+   * the reference for support, never the text of an exception. So far only a dead processing has one, with the run
+   * outcome `unknown`; otherwise null.
+   */
+  failureNotice?: {
+    [key: string]: string;
+  } | null;
+  /**
    * The id of the mandate the job is running for, or null if no mandate has been associated yet.
    */
   mandateId?: number | null;
@@ -1437,9 +1445,9 @@ export type RefMapping = {
 };
 
 /**
- * How the run of a processing job ended, as the execution protocol keeps it. `shutDown` means a shutdown of
- * geopilot ended the job, not its data: the job keeps its upload, and a client may start a new job with it. Persisted
- * as text.
+ * How the run of a processing job ended, as the execution protocol keeps it, or `unknown` for a dead processing.
+ * `shutDown` means a shutdown of geopilot ended the job, not its data: the job keeps its upload, and a client may
+ * start a new job with it. Persisted as text.
  */
 export const RunOutcomeKind = {
   Completed: "completed",
@@ -1447,12 +1455,13 @@ export const RunOutcomeKind = {
   ShutDown: "shutDown",
   Crashed: "crashed",
   Interrupted: "interrupted",
+  Unknown: "unknown",
 } as const;
 
 /**
- * How the run of a processing job ended, as the execution protocol keeps it. `shutDown` means a shutdown of
- * geopilot ended the job, not its data: the job keeps its upload, and a client may start a new job with it. Persisted
- * as text.
+ * How the run of a processing job ended, as the execution protocol keeps it, or `unknown` for a dead processing.
+ * `shutDown` means a shutdown of geopilot ended the job, not its data: the job keeps its upload, and a client may
+ * start a new job with it. Persisted as text.
  */
 export type RunOutcomeKind = (typeof RunOutcomeKind)[keyof typeof RunOutcomeKind];
 
@@ -1618,11 +1627,11 @@ export type SubmissionDownload = {
 };
 
 /**
- * Something the run reported about one of its steps.
+ * Something the run reported about one of its steps, about the processing as a whole, or about the delivery.
  */
 export type SubmissionMessage = {
   /**
-   * The step that reported it.
+   * The step that reported it, or `processing` for the processing as a whole and `delivery` for a delivery geopilot could not create.
    */
   step: string;
   severity: SubmissionMessageSeverity;
@@ -2753,7 +2762,7 @@ export type GetApiV2ProcessingByJobIdErrors = {
    */
   400: ValidationProblemDetails;
   /**
-   * The job with the specified jobId cannot be found.
+   * The jobId is unknown, or the job retention has passed since the job ended or, if the processing is dead, since its last heartbeat.
    */
   404: ProblemDetails;
 };

@@ -557,6 +557,23 @@ public class RecorderTest
     }
 
     [TestMethod]
+    [DataRow(null, DisplayName = "Died while it ran")]
+    [DataRow(ProcessingState.Success, DisplayName = "Died before its delivery")]
+    public async Task RecordDeliveryFailedLeavesADeadRunAlone(ProcessingState? terminalState)
+    {
+        // A reason would settle the dead attempt, and the next request could deliver it by hand.
+        var job = await StartRunAsync(PermissionToDeliver.Permitted, terminalState);
+        var stoppedBeating = Liveness.DeadAfter + TimeSpan.FromMinutes(1);
+        await context.Recordings.Where(r => r.JobId == job.Id).ExecuteUpdateAsync(s => s
+            .SetProperty(r => r.SubmissionMandateKey, "machine-delivery")
+            .SetProperty(r => r.HeartbeatAt, r => DateTime.UtcNow - stoppedBeating));
+
+        Assert.IsFalse(await recorder.RecordDeliveryFailedAsync(job.Id, $"No job information available for job with id <{job.Id}>"));
+
+        Assert.IsNull(await ReadDeliveryFailureAsync(job.Id));
+    }
+
+    [TestMethod]
     public async Task RecordDeliveryFailedReplacesAnEarlierReason()
     {
         var job = await StartRunAsync(PermissionToDeliver.Permitted, ProcessingState.Success);

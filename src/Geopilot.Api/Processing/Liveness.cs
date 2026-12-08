@@ -6,7 +6,7 @@ using System.Linq.Expressions;
 namespace Geopilot.Api.Processing;
 
 /// <summary>
-/// Decides whether a run of the execution protocol is alive, settled, and whether read paths may answer for it.
+/// Decides whether a run of the execution protocol is alive, settled or dead, and whether read paths may answer for it.
 /// All time comparisons use the database clock, never the clock of the instance.
 /// </summary>
 public static class Liveness
@@ -39,16 +39,29 @@ public static class Liveness
         runs.Where(Settled(deliveries));
 
     /// <summary>
+    /// Runs that are dead: neither alive nor settled, because their instance stopped beating before the run settled.
+    /// <paramref name="deliveries"/> must include soft-deleted deliveries (<c>IgnoreQueryFilters()</c>).
+    /// </summary>
+    public static IQueryable<Recording> WhereDead(this IQueryable<Recording> runs, IQueryable<Delivery> deliveries) =>
+        runs.Where(Dead(deliveries));
+
+    /// <summary>
     /// Runs a read path may answer for: alive, or settled with a <c>TerminalAt</c> within <paramref name="jobRetention"/>.
     /// </summary>
-    public static IQueryable<Recording> WhereAnswerable(this IQueryable<Recording> runs, IQueryable<Delivery> deliveries, TimeSpan jobRetention)
+    public static IQueryable<Recording> WhereAnswerable(this IQueryable<Recording> runs, IQueryable<Delivery> deliveries, TimeSpan jobRetention) =>
+        runs.Where(Answerable(deliveries, jobRetention));
+
+    /// <summary>
+    /// Runs the status read paths may report: answerable (see <see cref="WhereAnswerable"/>), or dead with the last
+    /// heartbeat, or the start if it never beat, within <paramref name="jobRetention"/>. The cleanup ends a dead run there too.
+    /// </summary>
+    public static IQueryable<Recording> WhereReportable(this IQueryable<Recording> runs, IQueryable<Delivery> deliveries, TimeSpan jobRetention)
     {
-        Expression<Func<Recording, bool>> settledWithinRetention = r => r.TerminalAt != null && r.TerminalAt > DateTime.UtcNow - jobRetention;
+        Expression<Func<Recording, bool>> diedWithinRetention = r => (r.HeartbeatAt ?? r.StartedAt) > DateTime.UtcNow - jobRetention;
         var run = Expression.Parameter(typeof(Recording), "r");
-        var settled = Expression.Invoke(Settled(deliveries), run);
         var body = Expression.OrElse(
-            Expression.AndAlso(settled, Expression.Invoke(settledWithinRetention, run)),
-            Expression.Invoke(Alive(deliveries), run));
+            Expression.Invoke(Answerable(deliveries, jobRetention), run),
+            Expression.AndAlso(Expression.Invoke(Dead(deliveries), run), Expression.Invoke(diedWithinRetention, run)));
         return runs.Where(Expression.Lambda<Func<Recording, bool>>(body, run));
     }
 
@@ -67,6 +80,29 @@ public static class Liveness
             .WhereAnswerable(context.Deliveries.IgnoreQueryFilters(), jobRetention)
             .AsSplitQuery()
             .SingleOrDefaultAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Finds the run of <paramref name="jobId"/> with its steps and their artifacts, when a status read path may report it
+    /// (see <see cref="WhereReportable"/>), and whether it is dead; otherwise <see langword="null"/>. The run is not tracked.
+    /// </summary>
+    public static async Task<ReportableRun?> FindReportableRecordingAsync(this Context context, Guid jobId, TimeSpan jobRetention, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var deliveries = context.Deliveries.IgnoreQueryFilters();
+        var run = await context.Recordings
+            .AsNoTracking()
+            .Include(r => r.Steps)
+            .ThenInclude(s => s.Artifacts)
+            .Where(r => r.JobId == jobId)
+            .WhereReportable(deliveries, jobRetention)
+            .AsSplitQuery()
+            .SingleOrDefaultAsync(cancellationToken);
+        if (run is null)
+            return null;
+
+        var isDead = await context.Recordings.Where(r => r.Id == run.Id).WhereDead(deliveries).AnyAsync(cancellationToken);
+        return new ReportableRun(run, isDead);
     }
 
     /// <summary>
@@ -117,6 +153,26 @@ public static class Liveness
         return Expression.Lambda<Func<Recording, bool>>(body, run);
     }
 
+    private static Expression<Func<Recording, bool>> Dead(IQueryable<Delivery> deliveries)
+    {
+        var run = Expression.Parameter(typeof(Recording), "r");
+        var body = Expression.AndAlso(
+            Expression.Not(Expression.Invoke(Settled(deliveries), run)),
+            Expression.Not(Expression.Invoke(Alive(deliveries), run)));
+        return Expression.Lambda<Func<Recording, bool>>(body, run);
+    }
+
+    private static Expression<Func<Recording, bool>> Answerable(IQueryable<Delivery> deliveries, TimeSpan jobRetention)
+    {
+        Expression<Func<Recording, bool>> settledWithinRetention = r => r.TerminalAt != null && r.TerminalAt > DateTime.UtcNow - jobRetention;
+        var run = Expression.Parameter(typeof(Recording), "r");
+        var settled = Expression.Invoke(Settled(deliveries), run);
+        var body = Expression.OrElse(
+            Expression.AndAlso(settled, Expression.Invoke(settledWithinRetention, run)),
+            Expression.Invoke(Alive(deliveries), run));
+        return Expression.Lambda<Func<Recording, bool>>(body, run);
+    }
+
     // Settled: terminal, unless a submission attempt whose data allow a delivery its starter may make has neither a
     // delivery nor a failure yet. The protocol keeps no failure for an attempt nobody may deliver.
     private static Expression<Func<Recording, bool>> Settled(IQueryable<Delivery> deliveries) =>
@@ -127,3 +183,8 @@ public static class Liveness
                 && !deliveries.Any(d => d.JobId == r.JobId)
                 && r.DeliveryFailure == null);
 }
+
+/// <summary>A run a status read path reports.</summary>
+/// <param name="Run">The run with its steps and their artifacts, not tracked.</param>
+/// <param name="IsDead">Whether the run was dead (neither alive nor settled) when it was read.</param>
+public sealed record ReportableRun(Recording Run, bool IsDead);

@@ -137,8 +137,8 @@ public interface IRecorder
     /// <summary>
     /// Records why geopilot refused or could not create the delivery of a run, on the web or for a machine delivery,
     /// replacing an earlier reason. Only the recording of a run whose starter may deliver and whose data allow a
-    /// delivery, or whose outcome is not recorded yet, keeps it. Tried again after a transient failure, then only
-    /// logged.
+    /// delivery, or whose outcome is not recorded yet, keeps it, and only while the run is not dead: a reason would
+    /// settle a dead attempt and open it to a delivery. Tried again after a transient failure, then only logged.
     /// </summary>
     /// <param name="jobId">The job whose delivery could not be created.</param>
     /// <param name="reason">Why creating the delivery failed, in fixed messages: never a value of the delivery fields.</param>

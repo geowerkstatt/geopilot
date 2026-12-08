@@ -68,6 +68,64 @@ public class LivenessTest
         Assert.AreEqual(answerable, found);
     }
 
+    // Heartbeat in minutes before the database clock (null: never beaten).
+    [TestMethod]
+    [DataRow(null, 0, null, false, DisplayName = "fresh heartbeat is not dead")]
+    [DataRow(null, 2, null, false, DisplayName = "heartbeat younger than DeadAfter is not dead")]
+    [DataRow(null, 4, null, true, DisplayName = "heartbeat older than DeadAfter is dead")]
+    [DataRow(null, null, null, true, DisplayName = "no heartbeat is dead")]
+    [DataRow(ProcessingState.Success, 4, null, false, DisplayName = "settled with old heartbeat is not dead")]
+    [DataRow(ProcessingState.Success, 4, "key", true, DisplayName = "submission attempt pending with old heartbeat is dead")]
+    public async Task DeadFollowsTheDatabaseClock(ProcessingState? terminal, int? heartbeatMinutesAgo, string? submissionKey, bool dead)
+    {
+        var run = await AddRunAsync(terminal, submissionKey, terminalHoursAgo: 0);
+        await SetHeartbeatAsync(run, heartbeatMinutesAgo);
+
+        var found = await context.Recordings.WhereDead(context.Deliveries.IgnoreQueryFilters()).AnyAsync(r => r.Id == run.Id);
+
+        Assert.AreEqual(dead, found);
+    }
+
+    // Heartbeat and start in hours before the database clock (heartbeat null: never beaten).
+    [TestMethod]
+    [DataRow(23, 30, true, DisplayName = "heartbeat within JobRetention is reportable")]
+    [DataRow(25, 30, false, DisplayName = "heartbeat past JobRetention is not reportable")]
+    [DataRow(null, 23, true, DisplayName = "start within JobRetention without heartbeat is reportable")]
+    [DataRow(null, 25, false, DisplayName = "start past JobRetention without heartbeat is not reportable")]
+    public async Task ADeadRunIsReportableWithinJobRetention(int? heartbeatHoursAgo, int startedHoursAgo, bool reportable)
+    {
+        var run = await AddRunAsync(terminal: null, submissionKey: null, terminalHoursAgo: 0);
+        await SetStartedAsync(run, startedHoursAgo);
+        await SetHeartbeatAsync(run, heartbeatHoursAgo * 60);
+
+        var deliveries = context.Deliveries.IgnoreQueryFilters();
+        var jobRetention = TimeSpan.FromDays(1);
+        Assert.AreEqual(reportable, await context.Recordings.WhereReportable(deliveries, jobRetention).AnyAsync(r => r.Id == run.Id));
+        Assert.IsFalse(await context.Recordings.WhereAnswerable(deliveries, jobRetention).AnyAsync(r => r.Id == run.Id));
+    }
+
+    [TestMethod]
+    [DataRow(null, 4, true, DisplayName = "dead run")]
+    [DataRow(null, 0, false, DisplayName = "alive run")]
+    [DataRow(ProcessingState.Success, null, false, DisplayName = "settled run")]
+    public async Task FindReportableRecordingTellsWhetherTheRunIsDead(ProcessingState? terminal, int? heartbeatMinutesAgo, bool dead)
+    {
+        var run = await AddRunAsync(terminal, submissionKey: null, terminalHoursAgo: 0);
+        await SetHeartbeatAsync(run, heartbeatMinutesAgo);
+
+        var report = await context.FindReportableRecordingAsync(run.JobId, TimeSpan.FromDays(1), CancellationToken.None);
+
+        Assert.IsNotNull(report);
+        Assert.AreEqual(run.JobId, report.Run.JobId);
+        Assert.AreEqual(dead, report.IsDead);
+    }
+
+    [TestMethod]
+    public async Task FindReportableRecordingKnowsNoUnknownJob()
+    {
+        Assert.IsNull(await context.FindReportableRecordingAsync(Guid.NewGuid(), TimeSpan.FromDays(1), CancellationToken.None));
+    }
+
     private async Task<Recording> AddRunAsync(ProcessingState? terminal, string? submissionKey, int terminalHoursAgo, string? deliveryFailure = null, PermissionToDeliver permission = PermissionToDeliver.Permitted)
     {
         var run = new Recording
@@ -105,5 +163,12 @@ public class LivenessTest
         var age = TimeSpan.FromMinutes(minutesAgo.Value);
         await context.Recordings.Where(r => r.Id == run.Id)
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.HeartbeatAt, r => DateTime.UtcNow - age));
+    }
+
+    private async Task SetStartedAsync(Recording run, int hoursAgo)
+    {
+        var age = TimeSpan.FromHours(hoursAgo);
+        await context.Recordings.Where(r => r.Id == run.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.StartedAt, r => DateTime.UtcNow - age));
     }
 }
