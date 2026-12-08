@@ -844,6 +844,12 @@ export type ProcessingJobResponse = {
   state: ProcessingState;
   runOutcome?: RunOutcomeKind;
   /**
+   * Fixed localized notice for a job that a technical error outside the steps, the timeout or a shutdown ended: it names the reason and the job id as a reference for support. It never carries the text of an exception. null for every other job.
+   */
+  failureNotice?: {
+    [key: string]: string;
+  } | null;
+  /**
    * The id of the mandate the job is running for, or null if no mandate has been associated yet.
    */
   mandateId?: number | null;

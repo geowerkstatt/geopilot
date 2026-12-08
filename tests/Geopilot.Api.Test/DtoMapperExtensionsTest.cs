@@ -129,6 +129,43 @@ public class DtoMapperExtensionsTest
     }
 
     [TestMethod]
+    [DataRow(RunOutcomeKind.Crashed, ProcessingState.Failed, "A technical error occurred")]
+    [DataRow(RunOutcomeKind.Interrupted, ProcessingState.Cancelled, "A technical error occurred")]
+    [DataRow(RunOutcomeKind.TimedOut, ProcessingState.Cancelled, "The processing exceeded the maximum duration")]
+    [DataRow(RunOutcomeKind.ShutDown, ProcessingState.Cancelled, "The processing was cancelled due to maintenance work")]
+    [DataRow(RunOutcomeKind.Completed, ProcessingState.Failed, null, DisplayName = "Completed: the steps report the result")]
+    [DataRow(null, ProcessingState.Failed, null, DisplayName = "No run outcome: a failed preflight or a run from before the update")]
+    public void FailureNoticeOfAJob(RunOutcomeKind? runOutcome, ProcessingState terminalState, string? expectedStart)
+    {
+        var run = new Recording
+        {
+            JobId = Guid.NewGuid(),
+            TerminalState = terminalState,
+            RunOutcome = runOutcome,
+            FailureReason = "Could not create /srv/geopilot/assets/staging.",
+            Steps = [new RecordingStep { StepId = "step_a", State = StepState.Success, StartedAt = DateTime.UtcNow }],
+        };
+
+        var notice = run.ToStatusResponse(BuildDownloadUrl, BuildVisualizationUrl).FailureNotice;
+
+        if (expectedStart is null)
+        {
+            Assert.IsNull(notice);
+            return;
+        }
+
+        Assert.IsNotNull(notice);
+        Assert.StartsWith(expectedStart, notice["en"] ?? string.Empty, "The notice names the reason.");
+        foreach (var language in new[] { "de", "en", "fr", "it" })
+        {
+            var text = notice[language];
+            Assert.IsNotNull(text, $"Missing failure notice for <{language}>.");
+            Assert.Contains(run.JobId.ToString(), text, $"The failure notice for <{language}> must name the job id.");
+            Assert.DoesNotContain("/srv/geopilot", text, "The text of an exception stays in the protocol.");
+        }
+    }
+
+    [TestMethod]
     [DataRow(ProcessingState.Pending, ProcessingState.Pending, "Pending", "Running,Pending")]
     [DataRow(ProcessingState.Running, ProcessingState.Pending, "Pending,Pending", "Running,Pending,Pending")]
     [DataRow(ProcessingState.Running, ProcessingState.Running, "Running,Pending", "Success,Running,Pending")]
