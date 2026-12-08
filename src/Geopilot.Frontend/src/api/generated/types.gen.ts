@@ -514,6 +514,7 @@ export const InputOrigin = {
   Resource: "resource",
   Upload: "upload",
   Configuration: "configuration",
+  Binding: "binding",
 } as const;
 
 export type InputOrigin = (typeof InputOrigin)[keyof typeof InputOrigin];
@@ -844,7 +845,7 @@ export type ProcessingJobResponse = {
   state: ProcessingState;
   runOutcome?: RunOutcomeKind;
   /**
-   * Fixed localized notice for a job that a technical error outside the steps, the timeout or a shutdown ended: it names the reason and the job id as a reference for support. It never carries the text of an exception. null for every other job.
+   * Fixed localized notice for a job that a technical error outside the steps, the timeout or a shutdown ended, or whose processing is dead: it names the reason and the job id as a reference for support. It never carries the text of an exception. null for every other job.
    */
   failureNotice?: {
     [key: string]: string;
@@ -1061,22 +1062,22 @@ export type RecordingGroupResponse = {
 };
 
 /**
- * One value a step's process was given when it started: an element bound to a parameter of its run method, or a file
- * the process configuration supplied to its constructor.
+ * One value a step's process was given: an element bound to a parameter of its run method, a file the process
+ * configuration supplied to its constructor, or what it read from a binding while it ran, after the others.
  */
 export type RecordingInputResponse = {
   /**
-   * The name of the run method parameter, or of the constructor parameter for a configured file.
+   * The name of the run method parameter, or of the constructor parameter for a configured file or a binding.
    */
   parameter: string;
   origin: InputOrigin;
   /**
-   * The referenced output as `stepId.Property`, or for a resource or a configured file its path below the resources directory.
+   * The referenced output as `stepId.Property`, for a resource or a configured file its path below the resources directory, for a binding its key.
    */
   reference?: string | null;
   kind: InputKind;
   /**
-   * For a value its text, formatted with the invariant culture and cut after 500 characters.
+   * For a value its text, formatted with the invariant culture and cut after 500 characters; for a binding its entries as JSON, uncut.
    */
   value?: string | null;
   /**
@@ -1442,9 +1443,9 @@ export type RefMapping = {
 };
 
 /**
- * How the run of a processing job ended, as the execution protocol keeps it. `shutDown` means a shutdown of
- * geopilot ended the job, not its data: the job keeps its upload, and a client may start a new job with it. Persisted
- * as text.
+ * How the run of a processing job ended, as the execution protocol keeps it, or `unknown` for a dead processing.
+ * `shutDown` means a shutdown of geopilot ended the job, not its data: the job keeps its upload, and a client may
+ * start a new job with it. Persisted as text.
  */
 export const RunOutcomeKind = {
   Completed: "completed",
@@ -1452,12 +1453,13 @@ export const RunOutcomeKind = {
   ShutDown: "shutDown",
   Crashed: "crashed",
   Interrupted: "interrupted",
+  Unknown: "unknown",
 } as const;
 
 /**
- * How the run of a processing job ended, as the execution protocol keeps it. `shutDown` means a shutdown of
- * geopilot ended the job, not its data: the job keeps its upload, and a client may start a new job with it. Persisted
- * as text.
+ * How the run of a processing job ended, as the execution protocol keeps it, or `unknown` for a dead processing.
+ * `shutDown` means a shutdown of geopilot ended the job, not its data: the job keeps its upload, and a client may
+ * start a new job with it. Persisted as text.
  */
 export type RunOutcomeKind = (typeof RunOutcomeKind)[keyof typeof RunOutcomeKind];
 
@@ -1623,11 +1625,11 @@ export type SubmissionDownload = {
 };
 
 /**
- * Something the run reported about one of its steps, about the processing as a whole or about the delivery.
+ * Something the run reported about one of its steps, about the processing as a whole, or about the delivery.
  */
 export type SubmissionMessage = {
   /**
-   * The step that reported it. `processing` when a technical error outside the steps, the timeout or a shutdown of geopilot ended the processing. `delivery` when geopilot could not create the delivery.
+   * The step that reported it, or `processing` for the processing as a whole and `delivery` for a delivery geopilot could not create.
    */
   step: string;
   severity: SubmissionMessageSeverity;
@@ -2758,7 +2760,7 @@ export type GetApiV2ProcessingByJobIdErrors = {
    */
   400: ValidationProblemDetails;
   /**
-   * The job with the specified jobId cannot be found.
+   * The jobId is unknown, or the job retention has passed since the job ended or, if the processing is dead, since its last heartbeat.
    */
   404: ProblemDetails;
 };

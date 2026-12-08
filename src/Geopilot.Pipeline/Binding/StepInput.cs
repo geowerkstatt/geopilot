@@ -1,8 +1,9 @@
 ﻿namespace Geopilot.Pipeline;
 
 /// <summary>
-/// Where a value a step's process was given comes from: one of the four input sources of a step definition, or the
-/// process configuration for a file the process receives through its constructor.
+/// Where a value a step's process was given comes from: one of the four input sources of a step definition, the
+/// process configuration for a file the process receives through its constructor, or a binding of the host that the
+/// process read during its run.
 /// </summary>
 public enum InputOrigin
 {
@@ -20,6 +21,12 @@ public enum InputOrigin
 
     /// <summary>A file below the resources directory that the process configuration names for a constructor parameter.</summary>
     Configuration,
+
+    /// <summary>
+    /// What the process read during its run from a binding of the host, such as the reference data mapping of the admin
+    /// portal. The host records it, not the runtime.
+    /// </summary>
+    Binding,
 }
 
 /// <summary>
@@ -41,16 +48,17 @@ public enum InputKind
 }
 
 /// <summary>
-/// One value a step's process was given when it started: an element the input binding bound to a parameter of the run
-/// method, or a file the process configuration supplied to the constructor. A list contributes one entry per element,
-/// each with the origin of the source it came from. A source that yields no element contributes no entry, except a
-/// reference to a skipped step, which is recorded as <see cref="InputKind.Absent"/>.
+/// One value a step's process was given: an element the input binding bound to a parameter of the run method, a file
+/// the process configuration supplied to the constructor, or what the process read from a binding of the host during
+/// its run. A list contributes one entry per element, each with the origin of the source it came from. A source that
+/// yields no element contributes no entry, except a reference to a skipped step, which is recorded as
+/// <see cref="InputKind.Absent"/>.
 /// </summary>
-/// <param name="Parameter">The name of the run method parameter, or of the constructor parameter for a configured file.</param>
+/// <param name="Parameter">The name of the run method parameter, or of the constructor parameter for a configured file or a binding.</param>
 /// <param name="Origin">Where the value comes from.</param>
-/// <param name="Reference">The referenced output as <c>stepId.Property</c> for <see cref="InputOrigin.StepOutput"/>, the path below the resources directory for <see cref="InputOrigin.Resource"/> and <see cref="InputOrigin.Configuration"/>, otherwise <see langword="null"/>.</param>
+/// <param name="Reference">The referenced output as <c>stepId.Property</c> for <see cref="InputOrigin.StepOutput"/>, the path below the resources directory for <see cref="InputOrigin.Resource"/> and <see cref="InputOrigin.Configuration"/>, the key of the binding for <see cref="InputOrigin.Binding"/>, otherwise <see langword="null"/>.</param>
 /// <param name="Kind">Whether the entry is a value, a file or an absent reference.</param>
-/// <param name="Value">For a value its text, formatted with the invariant culture, cut after 500 characters, a nested list reduced to its count. <see langword="null"/> for a null value and for any other kind.</param>
+/// <param name="Value">For a value its text. The runtime formats it with the invariant culture, cuts it after 500 characters and reduces a nested list to its count; the host records a binding uncut. <see langword="null"/> for a null value and for any other kind.</param>
 /// <param name="FileName">For a file its original name.</param>
 /// <param name="Size">For a file its size in bytes, when the runtime knows it without fetching the file. The runtime leaves it open for an uploaded file, whose declared size the host knows.</param>
 /// <param name="Sha256">For a resource or a configured file the SHA-256 of its content as lowercase hex. The runtime computes no hash for other files.</param>

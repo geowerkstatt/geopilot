@@ -338,11 +338,11 @@ public class SubmissionController : ControllerBase
     [SwaggerResponse(StatusCodes.Status404NotFound, "This process knows no such attempt. It never existed, it expired with its job, or it belongs to another caller.")]
     public async Task<IActionResult> GetSubmissionStatus(Guid id, CancellationToken cancellationToken)
     {
-        var run = await ResolveAttemptAsync(id, cancellationToken);
-        if (run is null)
+        var attempt = await ResolveAttemptAsync(id, cancellationToken);
+        if (attempt is null)
             return NotFound($"No submission with id <{id}> found.");
 
-        return Ok(BuildResponse(run, await FindDeliveryIdAsync(id)));
+        return Ok(BuildResponse(attempt, await FindDeliveryIdAsync(id)));
     }
 
     /// <summary>
@@ -358,8 +358,8 @@ public class SubmissionController : ControllerBase
     [SwaggerResponse(StatusCodes.Status404NotFound, "The attempt or the file cannot be found.")]
     public async Task<IActionResult> GetDownload(Guid id, string name, CancellationToken cancellationToken)
     {
-        var run = await ResolveAttemptAsync(id, cancellationToken);
-        if (run is null)
+        var attempt = await ResolveAttemptAsync(id, cancellationToken);
+        if (attempt is null)
             return NotFound($"No submission with id <{id}> found.");
 
         // shortcut: checked before the name lookup, so a file deleted meanwhile answers 500 instead of 404.
@@ -374,17 +374,17 @@ public class SubmissionController : ControllerBase
     }
 
     /// <summary>
-    /// The run of an attempt, if the caller started it. Only a run started as a machine delivery is an attempt,
-    /// and another caller must not learn its state.
+    /// The run of an attempt, dead or not, if the caller started it. Only a run started as a machine delivery is an
+    /// attempt, and another caller must not learn its state.
     /// </summary>
-    private async Task<Recording?> ResolveAttemptAsync(Guid id, CancellationToken cancellationToken)
+    private async Task<ReportableRun?> ResolveAttemptAsync(Guid id, CancellationToken cancellationToken)
     {
-        var run = await context.FindAnswerableRecordingAsync(id, jobRetention, cancellationToken);
-        if (run?.SubmissionMandateKey is null)
+        var report = await context.FindReportableRecordingAsync(id, jobRetention, cancellationToken);
+        if (report?.Run.SubmissionMandateKey is null)
             return null;
 
         var supplier = await context.GetSupplierAsync(User);
-        return run.UserId == supplier.UserId && run.MachineClientId == supplier.MachineClientId ? run : null;
+        return report.Run.UserId == supplier.UserId && report.Run.MachineClientId == supplier.MachineClientId ? report : null;
     }
 
     /// <summary>
@@ -423,17 +423,26 @@ public class SubmissionController : ControllerBase
             job.DeliveryFailure,
             deliveryId: null);
 
-    private SubmissionResponse BuildResponse(Recording run, int? deliveryId)
+    private SubmissionResponse BuildResponse(ReportableRun attempt, int? deliveryId)
     {
-        var deliveryFailure = run.DeliveryFailure ?? DescribeNotPermitted(run);
+        var run = attempt.Run;
+        var jobResponse = attempt.ToStatusResponse(BuildDownloadUrl, BuildDownloadUrl);
+        var deliveryFailure = run.DeliveryFailure ?? DescribeNotPermitted(run) ?? DescribeDiedBeforeTheDelivery(attempt);
         return BuildResponse(
-            run.ToStatusResponse(BuildDownloadUrl, BuildDownloadUrl),
-            DeriveState(run.TerminalState, deliveryFailure, deliveryId),
+            jobResponse,
+            DeriveState(jobResponse.State, deliveryFailure, deliveryId),
             run.SubmissionMandateKey ?? string.Empty,
             run.ClientReference,
             deliveryFailure,
             deliveryId);
     }
+
+    /// <summary>
+    /// Why a dead attempt whose run ended has no delivery: a dead run with a terminal state is one whose data allowed
+    /// a delivery its starter may make, and its instance died before it created the delivery or recorded a failure.
+    /// </summary>
+    private static string? DescribeDiedBeforeTheDelivery(ReportableRun attempt)
+        => attempt.IsDead && attempt.Run.TerminalState is not null ? "The processing was interrupted before geopilot created the delivery." : null;
 
     /// <summary>
     /// Why a run whose data allow a delivery does not become one when whoever started it may not deliver, as the
@@ -481,7 +490,8 @@ public class SubmissionController : ControllerBase
         return new SubmissionResponse(jobResponse.JobId, state, mandateKey, clientReference, deliveryId, messages, downloads);
     }
 
-    private static SubmissionState DeriveState(ProcessingState? terminalState, string? deliveryFailure, int? deliveryId)
+    // The state is the one the status reports: a dead processing without a terminal state is cancelled there.
+    private static SubmissionState DeriveState(ProcessingState state, string? deliveryFailure, int? deliveryId)
     {
         if (deliveryId is not null)
             return SubmissionState.Delivered;
@@ -492,7 +502,7 @@ public class SubmissionController : ControllerBase
         if (deliveryFailure is not null)
             return SubmissionState.Failed;
 
-        return terminalState switch
+        return state switch
         {
             ProcessingState.DeliveryRestriction => SubmissionState.Rejected,
             ProcessingState.Failed or ProcessingState.Cancelled => SubmissionState.Failed,

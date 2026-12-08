@@ -103,6 +103,18 @@ public sealed class ProcessingControllerTest
 
         Assert.AreEqual(ProcessingState.Cancelled, response.State);
         Assert.AreEqual(RunOutcomeKind.ShutDown, response.RunOutcome);
+        Assert.AreEqual(StepState.Success, response.Steps[0].State, "The run reached the queue, so it passed the preparation.");
+    }
+
+    [TestMethod]
+    public async Task PreflightOfARunTheShutdownCancelledBeforeTheQueue()
+    {
+        var run = await AddRunAsync(terminalState: ProcessingState.Cancelled, runOutcome: RunOutcomeKind.ShutDown);
+
+        var response = await GetStatusAsync(run.JobId);
+
+        Assert.AreEqual(RunOutcomeKind.ShutDown, response.RunOutcome);
+        Assert.AreEqual(StepState.Cancelled, response.Steps[0].State);
     }
 
     [TestMethod]
@@ -195,14 +207,62 @@ public sealed class ProcessingControllerTest
     }
 
     [TestMethod]
-    public async Task StatusOfADeadRunIsNotFound()
+    public async Task StatusOfADeadRun()
     {
-        var run = await AddRunAsync(heartbeatAgo: TimeSpan.FromMinutes(10), queued: true);
+        var run = await AddRunAsync(heartbeatAgo: TimeSpan.FromMinutes(10), queued: true, steps: ["validation"], stepState: StepState.Running);
+
+        var response = await GetStatusAsync(run.JobId);
+
+        Assert.AreEqual(ProcessingState.Cancelled, response.State);
+        Assert.AreEqual(RunOutcomeKind.Unknown, response.RunOutcome);
+        Assert.AreEqual(StepState.Success, response.Steps[0].State, "The run reached the queue, so it passed the preparation.");
+        Assert.AreEqual(StepState.Cancelled, response.Steps[1].State, "No instance carries the running step on.");
+        Assert.AreEqual(
+            $"Die Verarbeitung wurde unterbrochen, ihr Ergebnis ist unbekannt. Bitte versuchen Sie es erneut. Geschieht das wieder, wenden Sie sich an den Support. Referenz für den Support: {run.JobId}.",
+            response.FailureNotice?["de"]);
+    }
+
+    [TestMethod]
+    public async Task StatusOfADeadRunThatNeverQueued()
+    {
+        var run = await AddRunAsync(heartbeatAgo: TimeSpan.FromMinutes(10));
+
+        var response = await GetStatusAsync(run.JobId);
+
+        Assert.AreEqual(ProcessingState.Cancelled, response.State);
+        Assert.AreEqual(RunOutcomeKind.Unknown, response.RunOutcome);
+        Assert.AreEqual(StepState.Cancelled, response.Steps[0].State, "The run died in the preparation.");
+    }
+
+    [TestMethod]
+    public async Task StatusOfADeadRunAfterTheRetentionIsNotFound()
+    {
+        var run = await AddRunAsync(heartbeatAgo: JobRetention + TimeSpan.FromMinutes(1), queued: true);
 
         var response = await controller.GetStatus(run.JobId, CancellationToken.None) as ObjectResult;
 
         Assert.AreEqual(StatusCodes.Status404NotFound, response?.StatusCode);
         Assert.AreEqual($"No job information available for job id <{run.JobId}>", ((ProblemDetails)response!.Value!).Detail);
+    }
+
+    [TestMethod]
+    public async Task StatusOfADeadAttemptAfterADeliverableRun()
+    {
+        // The instance died between the end of the run and the delivery.
+        var run = await AddRunAsync(
+            heartbeatAgo: TimeSpan.FromMinutes(10),
+            queued: true,
+            terminalState: ProcessingState.Success,
+            steps: ["validation"],
+            runOutcome: RunOutcomeKind.Completed,
+            submissionMandateKey: "KEY",
+            permission: PermissionToDeliver.Permitted);
+
+        var response = await GetStatusAsync(run.JobId);
+
+        Assert.AreEqual(ProcessingState.Success, response.State);
+        Assert.AreEqual(RunOutcomeKind.Completed, response.RunOutcome);
+        Assert.IsNull(response.FailureNotice);
     }
 
     [TestMethod]
@@ -602,7 +662,9 @@ public sealed class ProcessingControllerTest
         string[]? steps = null,
         StepState? stepState = null,
         RunOutcomeKind? runOutcome = null,
-        string? failureReason = null)
+        string? failureReason = null,
+        string? submissionMandateKey = null,
+        PermissionToDeliver? permission = null)
     {
         var mandate = new Mandate { Name = TestHelpers.Localized(nameof(ProcessingControllerTest)), FileTypes = [".xtf"], PipelineId = "pipe_a" };
         context.Mandates.Add(mandate);
@@ -621,6 +683,8 @@ public sealed class ProcessingControllerTest
             PipelineDisplayName = withDisplayName ? PipelineName : null,
             RunOutcome = runOutcome,
             FailureReason = failureReason,
+            SubmissionMandateKey = submissionMandateKey,
+            PermissionToDeliver = permission,
         };
         var order = 0;
         var state = stepState ?? (terminalState is null ? StepState.Running : StepState.Success);

@@ -45,7 +45,7 @@ public class Recorder : IRecorder
     }
 
     /// <inheritdoc/>
-    public async Task RecordJobStartedAsync(ProcessingJob job, Mandate mandate, Supplier? supplier, UploadInfo upload, string? bindings = null)
+    public async Task RecordJobStartedAsync(ProcessingJob job, Mandate mandate, Supplier? supplier, UploadInfo upload)
     {
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(mandate);
@@ -59,7 +59,6 @@ public class Recorder : IRecorder
             JobId = job.Id,
             PipelineId = pipelineId,
             Definition = pipelineFactory.GetDefinitionSnapshotJson(pipelineId),
-            Bindings = bindings,
             AppVersion = AppVersion,
             MandateId = mandate.Id,
             UserId = supplier?.UserId,
@@ -227,6 +226,31 @@ public class Recorder : IRecorder
     }
 
     /// <inheritdoc/>
+    public async Task RecordBindingInputAsync(Guid jobId, string stepId, StepInput input, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stepId);
+        ArgumentNullException.ThrowIfNull(input);
+
+        try
+        {
+            var row = await context.RecordingSteps
+                .SingleOrDefaultAsync(s => s.StepId == stepId && context.Recordings.Any(r => r.Id == s.RecordingId && r.JobId == jobId), cancellationToken);
+            if (row is null)
+            {
+                logger.LogWarning("No step row exists for job <{JobId}>, step <{StepId}>; skipping what it read from a binding.", jobId, stepId);
+                return;
+            }
+
+            row.Inputs.Add(NewInputRow(input, []));
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogWriteFailed(jobId, ex);
+        }
+    }
+
+    /// <inheritdoc/>
     public async Task RecordStepCompletedAsync(Guid jobId, IPipelineStep pipelineStep, int order, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(pipelineStep);
@@ -316,15 +340,18 @@ public class Recorder : IRecorder
             {
                 // Bypasses the change tracker, which in a request may still hold a delivery whose save failed. The
                 // recording tells whether the run allowed a delivery, which nobody checked for an expired job; a run
-                // whose terminal write failed has no terminal state and keeps the reason as well.
+                // whose terminal write failed has no terminal state and keeps the reason as well. A dead run stays
+                // dead: the reason would settle it, and the next request could deliver it.
+                var deadRuns = context.Recordings.WhereDead(context.Deliveries.IgnoreQueryFilters());
                 var updated = await context.Recordings
                     .Where(r => r.JobId == jobId
                         && r.PermissionToDeliver == PermissionToDeliver.Permitted
-                        && (r.TerminalState == null || r.TerminalState == ProcessingState.Success || r.TerminalState == ProcessingState.Warning))
+                        && (r.TerminalState == null || r.TerminalState == ProcessingState.Success || r.TerminalState == ProcessingState.Warning)
+                        && !deadRuns.Any(d => d.Id == r.Id))
                     .ExecuteUpdateAsync(setters => setters.SetProperty(r => r.DeliveryFailure, WithoutNul(reason)), cancellationToken);
 
                 if (updated == 0)
-                    logger.LogDebug("No recording of a run that allowed a delivery exists for job <{JobId}>; skipping the delivery failure.", jobId);
+                    logger.LogDebug("No recording of a run that allowed a delivery and is not dead exists for job <{JobId}>; skipping the delivery failure.", jobId);
 
                 recorded = updated > 0;
             },

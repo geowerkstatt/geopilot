@@ -33,8 +33,7 @@ public interface IRecorder
     /// <param name="mandate">The mandate the job was started for.</param>
     /// <param name="supplier">The user or machine client that started the job, or <see langword="null"/> when it was started anonymously on a public mandate.</param>
     /// <param name="upload">The upload whose files the job processes.</param>
-    /// <param name="bindings">What the host bound to the job as JSON (see <see cref="Recording.Bindings"/>), or <see langword="null"/> when it bound nothing.</param>
-    Task RecordJobStartedAsync(ProcessingJob job, Mandate mandate, Supplier? supplier, UploadInfo upload, string? bindings = null);
+    Task RecordJobStartedAsync(ProcessingJob job, Mandate mandate, Supplier? supplier, UploadInfo upload);
 
     /// <summary>
     /// Records the outcome of the malware scan and the per-file hashes it computed. Soft.
@@ -86,6 +85,17 @@ public interface IRecorder
     Task RecordStepInputsAsync(Guid jobId, IPipelineStep pipelineStep, int order, IReadOnlyList<StepInput> inputs);
 
     /// <summary>
+    /// Appends to the row of a step what its process read from a binding of the host while it ran, after the inputs
+    /// it was given. Unlike the other writes for a step it does not create a missing step row, which the start record
+    /// creates; without one it logs and writes nothing. Soft.
+    /// </summary>
+    /// <param name="jobId">The job the step belongs to.</param>
+    /// <param name="stepId">The id of the step whose process read the binding.</param>
+    /// <param name="input">What the process read, with the origin <see cref="InputOrigin.Binding"/>.</param>
+    /// <param name="cancellationToken">Stops the run, and with it the write.</param>
+    Task RecordBindingInputAsync(Guid jobId, string stepId, StepInput input, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Updates the step row with its terminal state, timing, messages, condition evaluations and the
     /// artifacts persisted so far. Tried again after a transient failure.
     /// </summary>
@@ -127,8 +137,8 @@ public interface IRecorder
     /// <summary>
     /// Records why geopilot refused or could not create the delivery of a run, on the web or for a machine delivery,
     /// replacing an earlier reason. Only the recording of a run whose starter may deliver and whose data allow a
-    /// delivery, or whose outcome is not recorded yet, keeps it. Tried again after a transient failure, then only
-    /// logged.
+    /// delivery, or whose outcome is not recorded yet, keeps it, and only while the run is not dead: a reason would
+    /// settle a dead attempt and open it to a delivery. Tried again after a transient failure, then only logged.
     /// </summary>
     /// <param name="jobId">The job whose delivery could not be created.</param>
     /// <param name="reason">Why creating the delivery failed, in fixed messages: never a value of the delivery fields.</param>

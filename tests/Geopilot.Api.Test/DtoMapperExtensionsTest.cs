@@ -63,23 +63,76 @@ public class DtoMapperExtensionsTest
     }
 
     [TestMethod]
-    [DataRow(ProcessingState.Failed, false, StepState.Error, DisplayName = "Failed before any step started")]
-    [DataRow(ProcessingState.Failed, true, StepState.Success, DisplayName = "Failed with a started step")]
-    [DataRow(ProcessingState.Cancelled, false, StepState.Success, DisplayName = "Cancelled in preflight")]
-    public void PreflightStateOfAStatusFollowsTheProtocol(ProcessingState terminalState, bool stepStarted, StepState expected)
+    [DataRow(ProcessingState.Failed, false, false, StepState.Error, DisplayName = "Failed before any step started")]
+    [DataRow(ProcessingState.Failed, true, true, StepState.Success, DisplayName = "Failed with a started step")]
+    [DataRow(ProcessingState.Cancelled, false, false, StepState.Cancelled, DisplayName = "Cancelled in preflight")]
+    [DataRow(ProcessingState.Cancelled, true, false, StepState.Success, DisplayName = "Cancelled in the queue")]
+    public void PreflightStateOfAStatusFollowsTheProtocol(ProcessingState terminalState, bool queued, bool stepStarted, StepState expected)
     {
-        // The protocol has no pipeline state: only a failure before any step started is the preflight's.
+        // The protocol has no pipeline state: only a failure before any step started is the preflight's, and only a
+        // run that reached the queue passed the preflight.
         var run = new Recording
         {
             JobId = Guid.NewGuid(),
             TerminalState = terminalState,
+            QueuedAt = queued ? DateTime.UtcNow : null,
             Steps = [new RecordingStep { StepId = "step_a", State = stepStarted ? StepState.Error : StepState.Pending, StartedAt = stepStarted ? DateTime.UtcNow : null }],
         };
 
-        var preflight = run.ToStatusResponse(BuildDownloadUrl, BuildVisualizationUrl).Steps[0];
+        var preflight = new ReportableRun(run, IsDead: false).ToStatusResponse(BuildDownloadUrl, BuildVisualizationUrl).Steps[0];
 
         Assert.AreEqual(expected, preflight.State);
         Assert.IsNull(preflight.FailureNotice, "The preflight's own text already names the job id.");
+    }
+
+    [TestMethod]
+    public void ADeadProcessingWithoutAnEndIsCancelledWithAnUnknownOutcome()
+    {
+        var run = new Recording
+        {
+            JobId = Guid.NewGuid(),
+            QueuedAt = DateTime.UtcNow,
+            Steps =
+            [
+                new RecordingStep { Order = 0, StepId = "step_a", State = StepState.Success, StartedAt = DateTime.UtcNow },
+                new RecordingStep { Order = 1, StepId = "step_b", State = StepState.Running, StartedAt = DateTime.UtcNow },
+                new RecordingStep { Order = 2, StepId = "step_c", State = StepState.Pending },
+            ],
+        };
+
+        var response = new ReportableRun(run, IsDead: true).ToStatusResponse(BuildDownloadUrl, BuildVisualizationUrl);
+
+        Assert.AreEqual(ProcessingState.Cancelled, response.State);
+        Assert.AreEqual(RunOutcomeKind.Unknown, response.RunOutcome);
+        CollectionAssert.AreEqual(
+            new[] { StepState.Success, StepState.Success, StepState.Cancelled, StepState.Pending },
+            response.Steps.Select(s => s.State).ToArray(),
+            "No instance carries the running step on; the preparation passed, as the run reached the queue.");
+        Assert.IsNotNull(response.FailureNotice);
+        foreach (var language in new[] { "de", "en", "fr", "it" })
+        {
+            var text = response.FailureNotice[language];
+            Assert.IsNotNull(text, $"Missing failure notice for <{language}>.");
+            Assert.Contains(run.JobId.ToString(), text, $"The failure notice for <{language}> must name the job id.");
+        }
+    }
+
+    [TestMethod]
+    [DataRow(RunOutcomeKind.Completed, ProcessingState.Success, false)]
+    [DataRow(RunOutcomeKind.TimedOut, ProcessingState.Failed, false)]
+    [DataRow(RunOutcomeKind.ShutDown, ProcessingState.Cancelled, false)]
+    [DataRow(RunOutcomeKind.Crashed, ProcessingState.Failed, false)]
+    [DataRow(RunOutcomeKind.Interrupted, ProcessingState.Cancelled, false)]
+    [DataRow(null, ProcessingState.Success, false, DisplayName = "Run from before the run outcome")]
+    [DataRow(RunOutcomeKind.Completed, ProcessingState.Success, true, DisplayName = "Dead attempt after a deliverable run")]
+    public void AProcessingWithAnEndKeepsIt(RunOutcomeKind? runOutcome, ProcessingState terminalState, bool isDead)
+    {
+        var run = new Recording { JobId = Guid.NewGuid(), QueuedAt = DateTime.UtcNow, TerminalState = terminalState, RunOutcome = runOutcome };
+
+        var response = new ReportableRun(run, isDead).ToStatusResponse(BuildDownloadUrl, BuildVisualizationUrl);
+
+        Assert.AreEqual(terminalState, response.State);
+        Assert.AreEqual(runOutcome, response.RunOutcome);
     }
 
     [TestMethod]
@@ -106,7 +159,7 @@ public class DtoMapperExtensionsTest
         };
 
         var fromJob = job.ToResponse(BuildDownloadUrl, BuildVisualizationUrl).Steps[1];
-        var fromProtocol = run.ToStatusResponse(BuildDownloadUrl, BuildVisualizationUrl).Steps[1];
+        var fromProtocol = new ReportableRun(run, IsDead: false).ToStatusResponse(BuildDownloadUrl, BuildVisualizationUrl).Steps[1];
 
         foreach (var step in new[] { fromJob, fromProtocol })
         {
@@ -146,7 +199,7 @@ public class DtoMapperExtensionsTest
             Steps = [new RecordingStep { StepId = "step_a", State = StepState.Success, StartedAt = DateTime.UtcNow }],
         };
 
-        var notice = run.ToStatusResponse(BuildDownloadUrl, BuildVisualizationUrl).FailureNotice;
+        var notice = new ReportableRun(run, IsDead: false).ToStatusResponse(BuildDownloadUrl, BuildVisualizationUrl).FailureNotice;
 
         if (expectedStart is null)
         {

@@ -540,14 +540,64 @@ public class SubmissionControllerTest
     }
 
     [TestMethod]
-    public async Task AttemptWhoseInstanceDiedBeforeTheDeliveryIsNotFound()
+    public async Task ADeadAttemptFails()
     {
-        var controller = CreateController();
-        var jobId = await AddAttemptAsync(ProcessingState.Success, heartbeatAgo: TimeSpan.FromMinutes(4));
+        var controller = CreateController(withUrlHelper: true);
+        var jobId = await AddAttemptAsync(null, heartbeatAgo: TimeSpan.FromMinutes(10), withStep: StepState.Success);
 
         var result = await controller.GetSubmissionStatus(jobId, CancellationToken.None);
 
-        Assert.IsInstanceOfType<NotFoundObjectResult>(result, "Neither a delivery nor a failure was recorded and nobody is processing it any more.");
+        var response = Assert.IsInstanceOfType<SubmissionResponse>(Assert.IsInstanceOfType<OkObjectResult>(result).Value);
+        Assert.AreEqual(SubmissionState.Failed, response.State);
+        var message = response.Messages[^1];
+        Assert.AreEqual("processing", message.Step, "The failure notice of the processing follows the messages of the steps.");
+        Assert.AreEqual(SubmissionMessageSeverity.Error, message.Severity);
+        Assert.AreEqual($"The processing was interrupted and its result is unknown. Please try again. If this happens again, contact support. Reference for support: {jobId}.", message.Text["en"]);
+        Assert.IsFalse(response.Messages.Any(m => m.Step == "delivery"), "A run without a result has no delivery that could fail.");
+    }
+
+    [TestMethod]
+    public async Task ADeadAttemptAfterADeliverableRunFails()
+    {
+        // The instance died between the end of the run and the delivery: neither a delivery nor a failure was recorded.
+        var controller = CreateController();
+        var jobId = await AddAttemptAsync(ProcessingState.Success, heartbeatAgo: TimeSpan.FromMinutes(10));
+
+        var result = await controller.GetSubmissionStatus(jobId, CancellationToken.None);
+
+        var response = Assert.IsInstanceOfType<SubmissionResponse>(Assert.IsInstanceOfType<OkObjectResult>(result).Value);
+        Assert.AreEqual(SubmissionState.Failed, response.State);
+        var message = Assert.ContainsSingle(response.Messages.Where(m => m.Step == "delivery"));
+        Assert.AreEqual(SubmissionMessageSeverity.Error, message.Severity);
+        Assert.AreEqual("The processing was interrupted before geopilot created the delivery.", message.Text["en"]);
+        Assert.IsFalse(response.Messages.Any(m => m.Step == "processing"), "The run ended, only its delivery is missing.");
+    }
+
+    [TestMethod]
+    public async Task ADeadAttemptOfAnotherCallerIsNotFound()
+    {
+        var downloadStoreMock = new Mock<IDownloadFileStore>(MockBehavior.Strict);
+        var controller = CreateController(downloadFileStore: downloadStoreMock.Object);
+        var jobId = await AddAttemptAsync(null, heartbeatAgo: TimeSpan.FromMinutes(10), startedBy: await AddOtherSupplierAsync());
+
+        Assert.IsInstanceOfType<NotFoundObjectResult>(
+            await controller.GetSubmissionStatus(jobId, CancellationToken.None),
+            "A dead attempt of another caller must stay indistinguishable from one that does not exist.");
+        Assert.IsInstanceOfType<NotFoundObjectResult>(await controller.GetDownload(jobId, "validation_errorLog.log", CancellationToken.None));
+    }
+
+    [TestMethod]
+    public async Task TheDownloadsOfADeadAttemptStayAvailable()
+    {
+        var downloadStoreMock = new Mock<IDownloadFileStore>();
+        downloadStoreMock.Setup(s => s.Exists(It.IsAny<Guid>(), "validation_errorLog.log")).Returns(true);
+        downloadStoreMock.Setup(s => s.OpenFile(It.IsAny<Guid>(), "validation_errorLog.log")).Returns(new MemoryStream(Encoding.UTF8.GetBytes("log")));
+        var controller = CreateController(downloadFileStore: downloadStoreMock.Object);
+        var jobId = await AddAttemptAsync(null, heartbeatAgo: TimeSpan.FromMinutes(10), withStep: StepState.Success);
+
+        var result = await controller.GetDownload(jobId, "validation_errorLog.log", CancellationToken.None);
+
+        Assert.IsInstanceOfType<FileStreamResult>(result, "The status of the attempt lists the download, so its URL answers as long as the status does.");
     }
 
     [TestMethod]

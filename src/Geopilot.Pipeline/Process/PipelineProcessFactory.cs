@@ -291,16 +291,6 @@ public class PipelineProcessFactory : IPipelineProcessFactory, IDisposable
             return this;
         }
 
-        /// <inheritdoc />
-        IReadOnlySet<Type> IPipelineProcessBuilder.GetBindingTypes()
-        {
-            var (_, constructor, _) = PrepareProcessDescriptor();
-            return constructor.GetParameters()
-                .Select(p => p.ParameterType)
-                .Where(PipelineJobBindings.IsBindingType)
-                .ToHashSet();
-        }
-
         /// <summary>
         /// Validates a step's output actions against its process result type at load time: each
         /// <c>output_actions.property</c> must be a readable property of the result type, and each action
@@ -613,7 +603,8 @@ public class PipelineProcessFactory : IPipelineProcessFactory, IDisposable
             }
             else if (PipelineJobBindings.IsBindingType(parameterInfo.ParameterType))
             {
-                return jobBindings.Get(parameterInfo.ParameterType);
+                var stepId = this.stepConfig?.Id ?? throw new InvalidOperationException("Step Id must be provided.");
+                return jobBindings.Create(parameterInfo.ParameterType, new BindingParameter(stepId, parameterInfo.Name ?? string.Empty));
             }
             else if (ConstructorBinding.TryGetConfiguredValue(parameterInfo, processConfig, "Process", out var convertedValue))
             {

@@ -633,6 +633,31 @@ describe("Delivery tests", () => {
     });
   });
 
+  it("shows the failure notice of a dead processing and does not rerun it", () => {
+    const notice =
+      "The processing was interrupted and its result is unknown. Please try again. If this happens again, contact support. Reference for support: e2e-dead-job.";
+    const polled = startProcessingAnswering(
+      [ok(processingJob("e2e-dead-job", "running", runningValidation))],
+      [
+        ok({
+          ...processingJob("e2e-dead-job", "cancelled", cancelledValidation, "unknown"),
+          failureNotice: { de: notice, en: notice, fr: notice, it: notice },
+        }),
+      ],
+    );
+
+    stepHasError("processing", true, notice);
+    stepperStepMissingMessage("processing", "Cancelled");
+    cy.get<Interception[]>("@startProcessing.all").should("have.length", 1);
+
+    // The status is polled every two seconds, so a polling that went on shows within three.
+    cy.then(() => {
+      const pollsAtEnd = polled();
+      cy.wait(3000);
+      cy.then(() => expect(polled(), "status polls").to.equal(pollsAtEnd));
+    });
+  });
+
   it("shows the failure notice when the rerun is refused", () => {
     startProcessingAnswering(
       [

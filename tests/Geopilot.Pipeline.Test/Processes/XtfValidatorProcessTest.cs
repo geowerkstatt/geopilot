@@ -11,8 +11,6 @@ namespace Geopilot.Pipeline.Test.Processes;
 [TestClass]
 public class XtfValidatorProcessTest
 {
-    private sealed record RefMappings(IReadOnlyList<RefMappingEntry> Entries) : IRefMappings;
-
     private Mock<IIlivalidatorClient> ilivalidatorClientMock;
     private IlivalidatorArgs? capturedArgs;
     private IPipelineFile? capturedTransferFile;
@@ -398,7 +396,8 @@ public class XtfValidatorProcessTest
     [TestMethod]
     public async Task RunThrowsWhenTheStepConfiguresARefMappingNextToTheBoundOne()
     {
-        var process = CreateProcess(null, null, success: true, refMapping: "ilidata:DMAV_RefData_Mapping", refMappingFromPortal: true, refMappings: new RefMappings([]));
+        var refMappings = new CountingRefMappings([]);
+        var process = CreateProcess(null, null, success: true, refMapping: "ilidata:DMAV_RefData_Mapping", refMappingFromPortal: true, refMappings: refMappings);
 
         // Otherwise it would stay open which mapping applies. Also with an empty binding, so the conflict shows
         // before the first entry is added in the admin portal.
@@ -406,6 +405,7 @@ public class XtfValidatorProcessTest
 
         Assert.Contains("refMapping", exception.Message);
         Assert.Contains("refMappingFromPortal", exception.Message);
+        Assert.AreEqual(0, refMappings.Calls, "The checks come before the mapping is read.");
     }
 
     [TestMethod]
@@ -423,7 +423,7 @@ public class XtfValidatorProcessTest
     public async Task RunThrowsWhenTheStepConfiguresARefMappingFileNextToTheBoundOne()
     {
         var mapping = new PipelineFile(Path.Combine("TestData", "Ilitools", "refmapping.xtf"), "refmapping.xtf");
-        var process = CreateProcess(null, null, success: true, refMappingFile: mapping, refMappingFromPortal: true, refMappings: new RefMappings([]));
+        var process = CreateProcess(null, null, success: true, refMappingFile: mapping, refMappingFromPortal: true, refMappings: new CountingRefMappings([]));
 
         var exception = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => process.RunAsync(new Mock<IPipelineFile>().Object, [], [], null, CancellationToken.None));
 
@@ -446,7 +446,7 @@ public class XtfValidatorProcessTest
     [TestMethod]
     public async Task SendsNoRefMappingFileWhenTheBoundMappingIsEmpty()
     {
-        var process = CreateProcess(null, null, success: true, refMappingFromPortal: true, refMappings: new RefMappings([]));
+        var process = CreateProcess(null, null, success: true, refMappingFromPortal: true, refMappings: new CountingRefMappings([]));
 
         await process.RunAsync(CreateTransferFile(), [], [], scope: "449", CancellationToken.None);
 
@@ -457,29 +457,33 @@ public class XtfValidatorProcessTest
     [TestMethod]
     public async Task SendsNoBoundMappingWithoutFlag()
     {
-        var process = CreateProcess(null, null, success: true, refMappings: new RefMappings(
+        var refMappings = new CountingRefMappings(
         [
             new RefMappingEntry("449", ["ilidata:dmav_Gemeinden95_V1_0", "ilidata:dmav_LFP3_449"], "Sauge"),
             new RefMappingEntry("BE", ["ilidata:dmav_LFP2_BE"], null),
-        ]));
+        ]);
+        var process = CreateProcess(null, null, success: true, refMappings: refMappings);
 
         await process.RunAsync(CreateTransferFile(), [], [], scope: "449", CancellationToken.None);
 
         Assert.IsNull(capturedRefMappingFile, "The mapping file must only be sent when refMappingFromPortal is true.");
         Assert.IsNull(capturedArgs?.RefMapping, "A mapping file must not come with a mapping reference.");
+        Assert.AreEqual(0, refMappings.Calls, "Without the opt-in the mapping is never read.");
     }
 
     [TestMethod]
     public async Task SendsTheBoundMappingAsRefMappingFile()
     {
-        var process = CreateProcess(null, null, success: true, refMappingFromPortal: true, refMappings: new RefMappings(
+        var refMappings = new CountingRefMappings(
         [
             new RefMappingEntry("449", ["ilidata:dmav_Gemeinden95_V1_0", "ilidata:dmav_LFP3_449"], "Sauge"),
             new RefMappingEntry("BE", ["ilidata:dmav_LFP2_BE"], null),
-        ]));
+        ]);
+        var process = CreateProcess(null, null, success: true, refMappingFromPortal: true, refMappings: refMappings);
 
         await process.RunAsync(CreateTransferFile(), [], [], scope: "449", CancellationToken.None);
 
+        Assert.AreEqual(1, refMappings.Calls, "With the opt-in the validation reads the mapping exactly once.");
         Assert.IsNotNull(capturedRefMappingFile);
         Assert.IsNull(capturedArgs?.RefMapping, "A mapping file must not come with a mapping reference.");
 
