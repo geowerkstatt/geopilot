@@ -1,0 +1,13 @@
+[
+  {
+    "oid": "boundary-point",
+    "changeType": "deleted",
+    "valueType": "geometry",
+    "interlisName": "DMAV_FixpunkteAVKategorie3_V1_0.FixpunkteAVKategorie3.LFP3",
+    "attributePath": "Geometrie",
+    "oldValue": "POINT (2600000 1200000)",
+    "newValue": null,
+    "oldLocation": "POINT (2600000 1200000)",
+    "oldExactLocation": "01ZZ"
+  }
+]
