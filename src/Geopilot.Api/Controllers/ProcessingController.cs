@@ -112,7 +112,7 @@ public class ProcessingController : ControllerBase
     [HttpGet("{jobId}")]
     [SwaggerResponse(StatusCodes.Status200OK, "The job with the specified jobId was found.", typeof(ProcessingJobResponse), "application/json")]
     [SwaggerResponse(StatusCodes.Status400BadRequest, "The server cannot process the request due to invalid or malformed request.", typeof(ValidationProblemDetails), "application/json")]
-    [SwaggerResponse(StatusCodes.Status404NotFound, "The jobId is unknown, or the job retention since its job ended has passed.", typeof(ProblemDetails), "application/json")]
+    [SwaggerResponse(StatusCodes.Status404NotFound, "The jobId is unknown, or the job retention has passed since the job ended or, if the processing is dead, since its last heartbeat.", typeof(ProblemDetails), "application/json")]
     public async Task<IActionResult> GetStatus(Guid jobId, CancellationToken cancellationToken)
     {
         logger.LogTrace("Status for job <{JobId}> requested.", jobId);

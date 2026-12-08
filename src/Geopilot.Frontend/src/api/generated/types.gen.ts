@@ -2761,7 +2761,7 @@ export type GetApiV2ProcessingByJobIdErrors = {
    */
   400: ValidationProblemDetails;
   /**
-   * The jobId is unknown, or the job retention since its job ended has passed.
+   * The jobId is unknown, or the job retention has passed since the job ended or, if the processing is dead, since its last heartbeat.
    */
   404: ProblemDetails;
 };
