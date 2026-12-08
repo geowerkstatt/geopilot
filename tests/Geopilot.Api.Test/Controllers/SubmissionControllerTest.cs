@@ -485,6 +485,23 @@ public class SubmissionControllerTest
     }
 
     [TestMethod]
+    public async Task ReportsTheFailureNoticeOfAProcessingThatCrashedAfterItsSteps()
+    {
+        var controller = CreateController(withUrlHelper: true);
+        var jobId = await AddAttemptAsync(ProcessingState.Failed, withStep: StepState.Success, runOutcome: RunOutcomeKind.Crashed, failureReason: "Could not create /srv/geopilot/assets/staging.");
+
+        var result = await controller.GetSubmissionStatus(jobId, CancellationToken.None);
+
+        var response = Assert.IsInstanceOfType<SubmissionResponse>(Assert.IsInstanceOfType<OkObjectResult>(result).Value);
+        Assert.AreEqual(SubmissionState.Failed, response.State);
+        var message = response.Messages[^1];
+        Assert.AreEqual("processing", message.Step, "The notice follows the messages of the steps.");
+        Assert.AreEqual(SubmissionMessageSeverity.Error, message.Severity);
+        Assert.AreEqual($"A technical error occurred during the processing. Please contact support. Reference for support: {jobId}.", message.Text["en"]);
+        Assert.DoesNotContain("/srv/geopilot", JsonSerializer.Serialize(response), "The text of an exception stays in the protocol.");
+    }
+
+    [TestMethod]
     public async Task AttemptOfAnotherSupplierIsNotFound()
     {
         var controller = CreateController();
@@ -827,7 +844,9 @@ public class SubmissionControllerTest
         string? clientReference = null,
         StepState? withStep = null,
         PermissionToDeliver permission = PermissionToDeliver.Permitted,
-        string? stepError = null)
+        string? stepError = null,
+        RunOutcomeKind? runOutcome = null,
+        string? failureReason = null)
     {
         var starter = startedBy ?? supplier;
         var run = new Recording
@@ -843,6 +862,8 @@ public class SubmissionControllerTest
             SubmissionMandateKey = mandateKey,
             ClientReference = clientReference,
             DeliveryFailure = deliveryFailure,
+            RunOutcome = runOutcome,
+            FailureReason = failureReason,
             UploadId = uploadId,
             UploadStorageLocation = "https://storage.example.com/uploads",
             UploadInitiatedAt = DateTime.UtcNow,

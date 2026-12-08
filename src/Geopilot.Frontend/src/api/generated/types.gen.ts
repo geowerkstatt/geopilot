@@ -1623,11 +1623,11 @@ export type SubmissionDownload = {
 };
 
 /**
- * Something the run reported about one of its steps.
+ * Something the run reported about one of its steps, about the processing as a whole or about the delivery.
  */
 export type SubmissionMessage = {
   /**
-   * The step that reported it.
+   * The step that reported it. `processing` when a technical error outside the steps, the timeout or a shutdown of geopilot ended the processing. `delivery` when geopilot could not create the delivery.
    */
   step: string;
   severity: SubmissionMessageSeverity;

@@ -465,6 +465,10 @@ public class SubmissionController : ControllerBase
             downloads.AddRange(step.Downloads.Select(download => new SubmissionDownload(step.Id, download.OriginalFileName, download.Url)));
         }
 
+        // The notice belongs to no step, so it names the processing as a whole.
+        if (jobResponse.FailureNotice is not null)
+            messages.Add(new SubmissionMessage("processing", SubmissionMessageSeverity.Error, jobResponse.FailureNotice));
+
         // A delivery the caller created by hand after geopilot could not supersedes the failure.
         if (deliveryId is null && deliveryFailure is not null)
         {

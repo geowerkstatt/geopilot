@@ -22,9 +22,9 @@ public record SubmissionResponse(
     IReadOnlyList<SubmissionDownload> Downloads);
 
 /// <summary>
-/// Something the run reported about one of its steps.
+/// Something the run reported about one of its steps, about the processing as a whole or about the delivery.
 /// </summary>
-/// <param name="Step">The step that reported it.</param>
+/// <param name="Step">The step that reported it. <c>processing</c> when a technical error outside the steps, the timeout or a shutdown of geopilot ended the processing. <c>delivery</c> when geopilot could not create the delivery.</param>
 /// <param name="Severity">How much it weighs.</param>
 /// <param name="Text">The message, per language.</param>
 public record SubmissionMessage(string Step, SubmissionMessageSeverity Severity, LocalizedText Text);
