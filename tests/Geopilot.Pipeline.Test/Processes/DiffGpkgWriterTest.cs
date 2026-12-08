@@ -1,5 +1,6 @@
 ﻿using Geopilot.Pipeline.Processes.XtfDiff;
 using Microsoft.Data.Sqlite;
+using System.Buffers.Binary;
 
 namespace Geopilot.Pipeline.Test.Processes;
 
@@ -136,6 +137,196 @@ public class DiffGpkgWriterTest
         CollectionAssert.AreEqual(
             new[] { "a|added|object|added", "b|added|geometry|changed", "c|deleted|attribute|deleted", "c|deleted|object|deleted" },
             (await ReadRowsAsync()).Select(row => $"{row.Oid}|{row.ChangeType}|{row.ValueType}|{row.ObjectChangeType}").ToArray());
+    }
+
+    [TestMethod]
+    public async Task CopiesEachPartOfTheExactLocationsIntoTheTableOfItsKind()
+    {
+        var changes = await ReadChangesAsync("xtfDiffToolDiff.json");
+
+        await WriteAsync(changes);
+
+        var rows = await ReadRowsAsync();
+        CollectionAssert.AreEqual(
+            new[] { "new_lines 2", "new_points 7", "new_polygons 4", "no_location 24", "old_lines 2", "old_points 7", "old_polygons 4" },
+            rows.GroupBy(row => row.Table).Select(table => $"{table.Key} {table.Count()}").ToArray());
+
+        var withoutLocation = changes.Where(change => change.OldExactLocation is null && change.NewExactLocation is null);
+        var expected = ExpectedRowsOfGolden("old", changes, change => change.OldExactLocation)
+            .Concat(ExpectedRowsOfGolden("new", changes, change => change.NewExactLocation))
+            .Concat(withoutLocation.Select((change, index) => ExpectedRow("no_location", index + 1, null, change, changes)))
+            .OrderBy(row => row.Table, StringComparer.Ordinal)
+            .ThenBy(row => row.Fid)
+            .ToArray();
+        CollectionAssert.AreEqual(expected, rows);
+    }
+
+    [TestMethod]
+    public async Task CopiesPartsOfEitherByteOrderUnchanged()
+    {
+        var arc = Line(8, bigEndian: true, 2600000, 1200000, 2600005, 1200005, 2600010, 1200000);
+        var chord = Line(2, bigEndian: false, 2600010, 1200000, 2600000, 1200000);
+        var oldSurface = Collection(10, bigEndian: true, Collection(9, bigEndian: false, arc, chord));
+        var newLine = Line(2, bigEndian: false, 2600000, 1200000, 2600010, 1200000);
+        var newArc = Line(8, bigEndian: true, 2600010, 1200000, 2600015, 1200005, 2600020, 1200000);
+        var newCurves = Collection(11, bigEndian: true, newLine, newArc);
+
+        await WriteAsync([Change("d", DiffChangeType.Changed, DiffValueType.Geometry) with { OldExactLocation = oldSurface, NewExactLocation = newCurves }]);
+
+        CollectionAssert.AreEqual(
+            new[] { $"new_lines {Convert.ToHexString(Gpkg(11, newLine, newArc))}", $"old_polygons {Convert.ToHexString(Gpkg(12, oldSurface))}" },
+            Geometries(await ReadRowsAsync()));
+    }
+
+    [TestMethod]
+    public async Task SplitsACollectionByKind()
+    {
+        var point = Point(2600000, 1200000, bigEndian: false);
+        var arc = Line(8, bigEndian: false, 2600000, 1200000, 2600005, 1200005, 2600010, 1200000);
+        var surface = Collection(10, bigEndian: false, Line(8, bigEndian: false, 2600000, 1200000, 2600010, 1200000, 2600000, 1200000));
+
+        await WriteAsync([Change("e", DiffChangeType.Added, DiffValueType.Object) with { NewExactLocation = Collection(7, bigEndian: false, point, arc, surface) }]);
+
+        CollectionAssert.AreEqual(
+            new[] { $"new_lines {Convert.ToHexString(Gpkg(11, arc))}", $"new_points {Convert.ToHexString(Gpkg(4, point))}", $"new_polygons {Convert.ToHexString(Gpkg(12, surface))}" },
+            Geometries(await ReadRowsAsync()));
+    }
+
+    [TestMethod]
+    public async Task MergesTheSurfacesOfACollectionIntoOneMultiSurface()
+    {
+        var polygon = Polygon(bigEndian: false, [2600000, 1200000, 2600010, 1200000, 2600010, 1200010, 2600000, 1200000]);
+        var firstCurved = Collection(10, bigEndian: false, Line(8, bigEndian: false, 2600020, 1200000, 2600030, 1200000, 2600020, 1200000));
+        var secondCurved = Collection(10, bigEndian: false, Line(8, bigEndian: false, 2600040, 1200000, 2600050, 1200000, 2600040, 1200000));
+        var collection = Collection(7, bigEndian: false, Collection(12, bigEndian: false, polygon, firstCurved), secondCurved);
+
+        await WriteAsync([Change("f", DiffChangeType.Added, DiffValueType.Object) with { NewExactLocation = collection }]);
+
+        CollectionAssert.AreEqual(
+            new[] { $"new_polygons {Convert.ToHexString(Gpkg(12, polygon, firstCurved, secondCurved))}" },
+            Geometries(await ReadRowsAsync()));
+    }
+
+    [TestMethod]
+    public async Task PutsALocationOfOneStateOnlyIntoTheTablesOfThatState()
+    {
+        var point = Point(2600000, 1200000, bigEndian: false);
+
+        await WriteAsync([Change("g", DiffChangeType.Added, DiffValueType.Geometry) with { NewExactLocation = point }]);
+
+        CollectionAssert.AreEqual(new[] { $"new_points {Convert.ToHexString(Gpkg(4, point))}" }, Geometries(await ReadRowsAsync()));
+    }
+
+    [TestMethod]
+    public async Task PutsAChangeWithAnEmptyLocationIntoNoLocation()
+    {
+        await WriteAsync([Change("h", DiffChangeType.Added, DiffValueType.Geometry) with { NewExactLocation = Collection(7, bigEndian: false) }]);
+
+        CollectionAssert.AreEqual(new[] { "no_location NULL" }, Geometries(await ReadRowsAsync()));
+    }
+
+    [TestMethod]
+    [DataRow("01E90300000000000020D6434100000000804F32410000000000007940", "1001", DisplayName = "POINT Z")]
+    [DataRow("01010000000000000020D643", "ends", DisplayName = "Cut off")]
+    [DataRow("010200000000000010", "ends", DisplayName = "Count beyond the bytes")]
+    [DataRow("02010000000000000020D6434100000000804F3241", "byte order", DisplayName = "Unknown byte order")]
+    [DataRow("01010000000000000020D6434100000000804F324100", "after", DisplayName = "Byte after the geometry")]
+    public async Task RejectsAnUnreadableLocationWithoutWritingAFile(string hex, string cause)
+    {
+        var change = Change("i", DiffChangeType.Changed, DiffValueType.Geometry) with { NewExactLocation = Convert.FromHexString(hex) };
+
+        var exception = await Assert.ThrowsExactlyAsync<InvalidDataException>(() => WriteAsync([change]));
+
+        StringAssert.Contains(exception.Message, cause);
+        Assert.IsFalse(File.Exists(gpkgPath), "An unreadable location leaves no file behind.");
+    }
+
+    // The golden diff has only little endian and no GEOMETRYCOLLECTION, so the type at the top decides the table.
+    private static IEnumerable<Row> ExpectedRowsOfGolden(string state, IReadOnlyList<DiffChange> changes, Func<DiffChange, byte[]?> exactLocationOf) =>
+        changes
+            .SelectMany(change => exactLocationOf(change) is { } wkb ? new[] { (Change: change, Wkb: wkb) } : [])
+            .GroupBy(located => $"{state}_{KindOfGolden(located.Wkb).Table}")
+            .SelectMany(table => table.Select((located, index) => ExpectedRow(table.Key, index + 1, Convert.ToHexString(ExpectedGeometryOfGolden(located.Wkb)), located.Change, changes)));
+
+    // A single type becomes a multi type with one part, a multi type keeps its count and its parts.
+    private static byte[] ExpectedGeometryOfGolden(byte[] wkb)
+    {
+        var (_, multiType, isMulti) = KindOfGolden(wkb);
+        return isMulti ? GpkgWithCount(multiType, BinaryPrimitives.ReadUInt32LittleEndian(wkb.AsSpan(5, 4)), wkb[9..]) : Gpkg(multiType, wkb);
+    }
+
+    private static (string Table, uint MultiType, bool IsMulti) KindOfGolden(byte[] wkb) =>
+        BinaryPrimitives.ReadUInt32LittleEndian(wkb.AsSpan(1, 4)) switch
+        {
+            1 => ("points", 4, false),
+            4 => ("points", 4, true),
+            2 or 8 or 9 => ("lines", 11, false),
+            5 or 11 => ("lines", 11, true),
+            3 or 10 => ("polygons", 12, false),
+            6 or 12 => ("polygons", 12, true),
+            var type => throw new InvalidOperationException($"The golden diff has the unexpected WKB type {type}."),
+        };
+
+    private static Row ExpectedRow(string table, long fid, string? geom, DiffChange change, IReadOnlyList<DiffChange> changes)
+    {
+        var objectChange = changes.FirstOrDefault(other => other.ObjectId == change.ObjectId && other.ValueType == DiffValueType.Object);
+        return new Row(
+            table,
+            fid,
+            geom,
+            change.ObjectId,
+            change.ChangeType.ToString().ToLowerInvariant(),
+            change.ValueType.ToString().ToLowerInvariant(),
+            change.InterlisName,
+            change.AttributePath,
+            change.OldValue,
+            change.NewValue,
+            (objectChange?.ChangeType ?? DiffChangeType.Changed).ToString().ToLowerInvariant());
+    }
+
+    private static string[] Geometries(IEnumerable<Row> rows) => rows.Select(row => $"{row.Table} {row.Geom ?? "NULL"}").ToArray();
+
+    private static byte[] Point(double x, double y, bool bigEndian) => [.. Head(1, bigEndian), .. DoubleBytes(x, bigEndian), .. DoubleBytes(y, bigEndian)];
+
+    private static byte[] Line(uint type, bool bigEndian, params double[] xy) => [.. Head(type, bigEndian), .. Points(bigEndian, xy)];
+
+    private static byte[] Polygon(bool bigEndian, params double[][] rings) =>
+        [.. Head(3, bigEndian), .. UIntBytes((uint)rings.Length, bigEndian), .. rings.SelectMany(ring => Points(bigEndian, ring))];
+
+    private static byte[] Collection(uint type, bool bigEndian, params byte[][] parts) =>
+        [.. Head(type, bigEndian), .. UIntBytes((uint)parts.Length, bigEndian), .. parts.SelectMany(part => part)];
+
+    private static byte[] Gpkg(uint multiType, params byte[][] parts) => GpkgWithCount(multiType, (uint)parts.Length, [.. parts.SelectMany(part => part)]);
+
+    // The GeoPackage header has the magic GP, version 0, the flags for little endian without envelope and SRS 2056.
+    private static byte[] GpkgWithCount(uint multiType, uint count, byte[] parts) =>
+        [0x47, 0x50, 0x00, 0x01, 0x08, 0x08, 0x00, 0x00, .. Head(multiType, bigEndian: false), .. UIntBytes(count, bigEndian: false), .. parts];
+
+    private static byte[] Points(bool bigEndian, double[] xy) =>
+        [.. UIntBytes((uint)(xy.Length / 2), bigEndian), .. xy.SelectMany(coordinate => DoubleBytes(coordinate, bigEndian))];
+
+    private static byte[] Head(uint type, bool bigEndian) => [bigEndian ? (byte)0 : (byte)1, .. UIntBytes(type, bigEndian)];
+
+    private static byte[] UIntBytes(uint value, bool bigEndian)
+    {
+        var bytes = new byte[4];
+        if (bigEndian)
+            BinaryPrimitives.WriteUInt32BigEndian(bytes, value);
+        else
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes, value);
+
+        return bytes;
+    }
+
+    private static byte[] DoubleBytes(double value, bool bigEndian)
+    {
+        var bytes = new byte[8];
+        if (bigEndian)
+            BinaryPrimitives.WriteDoubleBigEndian(bytes, value);
+        else
+            BinaryPrimitives.WriteDoubleLittleEndian(bytes, value);
+
+        return bytes;
     }
 
     private static DiffChange Change(string oid, DiffChangeType changeType, DiffValueType valueType) => new()

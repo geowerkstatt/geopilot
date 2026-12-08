@@ -1,5 +1,6 @@
 ﻿using Geopilot.PipelineCore.Pipeline;
 using Microsoft.Data.Sqlite;
+using System.Diagnostics;
 using System.Text.Json;
 
 namespace Geopilot.Pipeline.Processes.XtfDiff;
@@ -54,20 +55,26 @@ internal static class DiffGpkgWriter
             ('new_polygons', 'geom', 'gpkg_geom_MULTISURFACE', 'http://www.geopackage.org/spec/#extension_geometry_types', 'read-write');
         """;
 
-    private const string InsertIntoNoLocation = """
-        INSERT INTO no_location (oid, changeType, valueType, interlisName, attributePath, oldValue, newValue, objectChangeType)
-        VALUES ($oid, $changeType, $valueType, $interlisName, $attributePath, $oldValue, $newValue, $objectChangeType)
-        """;
+    private const string FeatureValues = "(geom, oid, changeType, valueType, interlisName, attributePath, oldValue, newValue, objectChangeType) VALUES ($geom, $oid, $changeType, $valueType, $interlisName, $attributePath, $oldValue, $newValue, $objectChangeType)";
+
+    private const string NoLocationValues = "(oid, changeType, valueType, interlisName, attributePath, oldValue, newValue, objectChangeType) VALUES ($oid, $changeType, $valueType, $interlisName, $attributePath, $oldValue, $newValue, $objectChangeType)";
+
+    private const string NoLocation = "no_location";
 
     /// <summary>
-    /// Writes the changes into a new GeoPackage at the local path of <paramref name="gpkg"/>, one row per change
-    /// in the order of the diff.
+    /// Writes the changes into a new GeoPackage at the local path of <paramref name="gpkg"/>. A change gets a row in
+    /// each table that a part of its exact locations falls into, or one in <c>no_location</c> without any part; the
+    /// rows of a table follow the order of the diff.
     /// </summary>
     /// <param name="changes">The changes as <see cref="DiffFileReader"/> reads them.</param>
     /// <param name="gpkg">The file to create, which must not exist yet.</param>
     /// <param name="cancellationToken">Cancels the writing.</param>
+    /// <exception cref="InvalidDataException">An exact location is a WKB that <see cref="GpkgGeometry"/> cannot
+    /// split. The file is not created then.</exception>
     public static async Task WriteAsync(IReadOnlyList<DiffChange> changes, IPipelineFile gpkg, CancellationToken cancellationToken)
     {
+        // All locations are split before the file exists, so an unreadable one leaves no file behind.
+        var rows = changes.SelectMany(PlaceIntoTables).ToList();
         var changeTypesOfObjects = FindChangeTypesOfObjects(changes);
         var path = await gpkg.GetLocalPathAsync(cancellationToken);
 
@@ -81,16 +88,73 @@ internal static class DiffGpkgWriter
             await schema.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        await using var insertIntoNoLocation = connection.CreateCommand();
-        insertIntoNoLocation.CommandText = InsertIntoNoLocation;
-        foreach (var change in changes)
+        foreach (var rowsOfTable in rows.GroupBy(row => row.Table))
         {
-            Bind(insertIntoNoLocation, change, changeTypesOfObjects.GetValueOrDefault(change.ObjectId, DiffChangeType.Changed));
-            await insertIntoNoLocation.ExecuteNonQueryAsync(cancellationToken);
+            await using var insert = connection.CreateCommand();
+            SetInsertInto(insert, rowsOfTable.Key);
+            foreach (var row in rowsOfTable)
+            {
+                Bind(insert, row, changeTypesOfObjects.GetValueOrDefault(row.Change.ObjectId, DiffChangeType.Changed));
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
         }
 
         await transaction.CommitAsync(cancellationToken);
     }
+
+    // A row in each table that a part of the exact locations falls into, or one in no_location without any part.
+    private static IEnumerable<GpkgRow> PlaceIntoTables(DiffChange change)
+    {
+        List<GpkgRow> rows = [.. PlaceParts("old", change, change.OldExactLocation), .. PlaceParts("new", change, change.NewExactLocation)];
+        return rows.Count > 0 ? rows : [new GpkgRow(NoLocation, change, null)];
+    }
+
+    // The parts of one state grouped by kind, each group as one multi geometry, for example in old_polygons.
+    private static IEnumerable<GpkgRow> PlaceParts(string state, DiffChange change, byte[]? exactLocation) =>
+        exactLocation is null
+            ? []
+            : GpkgGeometry.Split(exactLocation)
+                .GroupBy(part => part.Kind)
+                .Select(kind => new GpkgRow($"{state}_{TableSuffixOf(kind.Key)}", change, GpkgGeometry.ToMulti(kind.Key, [.. kind.Select(part => part.Wkb)])));
+
+    // A table name cannot be a parameter, and CA2100 accepts only a constant statement in each assignment.
+    private static void SetInsertInto(SqliteCommand insert, string table)
+    {
+        switch (table)
+        {
+            case "old_points":
+                insert.CommandText = $"INSERT INTO old_points {FeatureValues}";
+                break;
+            case "old_lines":
+                insert.CommandText = $"INSERT INTO old_lines {FeatureValues}";
+                break;
+            case "old_polygons":
+                insert.CommandText = $"INSERT INTO old_polygons {FeatureValues}";
+                break;
+            case "new_points":
+                insert.CommandText = $"INSERT INTO new_points {FeatureValues}";
+                break;
+            case "new_lines":
+                insert.CommandText = $"INSERT INTO new_lines {FeatureValues}";
+                break;
+            case "new_polygons":
+                insert.CommandText = $"INSERT INTO new_polygons {FeatureValues}";
+                break;
+            case NoLocation:
+                insert.CommandText = $"INSERT INTO {NoLocation} {NoLocationValues}";
+                break;
+            default:
+                throw new UnreachableException($"The GeoPackage of the diff has no table <{table}>.");
+        }
+    }
+
+    private static string TableSuffixOf(GeometryKind kind) => kind switch
+    {
+        GeometryKind.Point => "points",
+        GeometryKind.Curve => "lines",
+        GeometryKind.Surface => "polygons",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+    };
 
     /// <summary>
     /// Finds for each object the change type of its change with <see cref="DiffValueType.Object"/>, so that a
@@ -105,9 +169,13 @@ internal static class DiffGpkgWriter
         return changeTypesOfObjects;
     }
 
-    private static void Bind(SqliteCommand insert, DiffChange change, DiffChangeType objectChangeType)
+    private static void Bind(SqliteCommand insert, GpkgRow row, DiffChangeType objectChangeType)
     {
+        var change = row.Change;
         insert.Parameters.Clear();
+        if (row.Geom is not null)
+            insert.Parameters.AddWithValue("$geom", row.Geom);
+
         insert.Parameters.AddWithValue("$oid", change.ObjectId);
         insert.Parameters.AddWithValue("$changeType", JsonValue(change.ChangeType));
         insert.Parameters.AddWithValue("$valueType", JsonValue(change.ValueType));
@@ -130,4 +198,10 @@ internal static class DiffGpkgWriter
         // Pooling off: a pooled connection keeps the file open after disposal, so the pipeline could not delete its working directory.
         Pooling = false,
     }.ToString();
+
+    /// <summary>
+    /// A row to insert: the change, the table it goes into and its GeoPackage geometry, which
+    /// <c>no_location</c> has none of.
+    /// </summary>
+    private sealed record GpkgRow(string Table, DiffChange Change, byte[]? Geom);
 }
