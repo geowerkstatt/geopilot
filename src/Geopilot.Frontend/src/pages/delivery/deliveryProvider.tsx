@@ -32,6 +32,7 @@ import { DeliverySelectMandate } from "./deliverySelectMandate.tsx";
 import { DeliverySubmit } from "./deliverySubmit.tsx";
 import {
   getConditionMessages,
+  getFailureMessages,
   isCancelledByShutdown,
   isProcessingDeliverable,
   isUnreachableError,
@@ -353,7 +354,7 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
         if (job.state === StepState.Pending || job.state === StepState.Running) {
           setTimeout(() => pollProcessingStatusUntilFinished(run, abortController), 2000);
         } else if (isCancelledByShutdown(job) && run.reruns < maxReruns) {
-          rerunProcessing(run, abortController);
+          rerunProcessing(run, job, abortController);
         } else {
           setIsProcessing(false);
 
@@ -371,14 +372,7 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
             setStepStatus(DeliveryStepEnum.Processing, DeliveryStepState.DeliveryRestriction, restrictionMessages);
             setStepStatus(DeliveryStepEnum.Delivery, DeliveryStepState.Skipped, ["deliveryBlocked"]);
           } else {
-            const errorMessages = getConditionMessages(job.steps, StepState.Error);
-            setStepStatus(
-              DeliveryStepEnum.Processing,
-              DeliveryStepState.Error,
-              errorMessages.length > 0
-                ? errorMessages
-                : [job.state === StepState.Cancelled ? "stepStateCancelled" : "stepStateFailed"],
-            );
+            setStepStatus(DeliveryStepEnum.Processing, DeliveryStepState.Error, getFailureMessages(job));
           }
         }
       })
@@ -394,7 +388,12 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
   };
 
   // The shutdown cancelled the job, not its data, so a new job starts with the same upload and mandate.
-  const rerunProcessing = (run: ProcessingRun, abortController: AbortController, outage?: Outage) => {
+  const rerunProcessing = (
+    run: ProcessingRun,
+    cancelledJob: NormalizedProcessingJobResponse,
+    abortController: AbortController,
+    outage?: Outage,
+  ) => {
     fetchApi<ProcessingJobResponse>("/api/v2/processing", {
       method: "POST",
       body: JSON.stringify({ mandateId: run.mandateId, uploadId: run.uploadId } satisfies StartJobRequest),
@@ -411,11 +410,11 @@ export const DeliveryProvider: FC<PropsWithChildren> = ({ children }) => {
         retryWhileUnreachable(
           error,
           outage,
-          next => rerunProcessing(run, abortController, next),
+          next => rerunProcessing(run, cancelledJob, abortController, next),
           () => {
             // An expired upload, a faster second tab or a long outage: the processing stays cancelled.
             setIsProcessing(false);
-            setStepStatus(DeliveryStepEnum.Processing, DeliveryStepState.Error, ["stepStateCancelled"]);
+            setStepStatus(DeliveryStepEnum.Processing, DeliveryStepState.Error, getFailureMessages(cancelledJob));
           },
         );
       });
