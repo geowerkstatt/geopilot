@@ -32,7 +32,7 @@ Was aus einem [Laufausgang](#laufausgang) für die [Verarbeitung](#verarbeitung)
 
 ## Fehlerhinweis
 
-Ein fester Text für den Lieferanten bei einem Schritt der [Pipeline](#pipeline), der scheitert, ohne zu sagen, warum: Der Schritt hat eine Exception ausgelöst, oder eine Bedingung aus `fail_conditions` ohne `message` hat gegriffen. Er sagt, dass der Schritt gescheitert ist, und nennt die Id der [Verarbeitung](#verarbeitung) als Referenz für den Support. Die Ursache steht nur im [Protokoll](#protokoll), das der Support im Admin-Portal unter dieser Id öffnet. Im Code: `FailureNotice`. Fehlermeldung heisst im Code der Text der Exception (`ErrorMessage`), und der steht nur im Protokoll.
+Ein fester Text für den Lieferanten bei einem Schritt der [Pipeline](#pipeline), der scheitert, ohne zu sagen, warum: Der Schritt hat eine Exception ausgelöst, oder eine Bedingung aus `fail_conditions` ohne `message` hat gegriffen. Er sagt, dass der Schritt gescheitert ist, und nennt die Id der [Verarbeitung](#verarbeitung) als Referenz für den Support. Auch die Verarbeitung selbst bekommt einen Fehlerhinweis, wenn ein technischer Fehler ausserhalb der Schritte, die Zeitüberschreitung oder das Herunterfahren sie beendet. Er nennt diesen Grund, der aus dem [Laufausgang](#laufausgang) folgt, und ebenfalls die Id. Die Einzelheiten der Ursache, etwa die Exception, stehen nur im [Protokoll](#protokoll), das der Support im Admin-Portal unter dieser Id öffnet. Im Code: `FailureNotice`, für einen Schritt in `StepResultResponse`, für die Verarbeitung in `ProcessingJobResponse`. Fehlermeldung heisst im Code der Text der Exception (`ErrorMessage`), und der steht nur im Protokoll.
 
 _Vermeiden_: Fehlermeldung
 
