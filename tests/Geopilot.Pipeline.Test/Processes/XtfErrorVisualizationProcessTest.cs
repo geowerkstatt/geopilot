@@ -84,7 +84,7 @@ public class XtfErrorVisualizationProcessTest
     [TestMethod]
     public async Task IncludeMapOnlyOmitsTree()
     {
-        var process = new XtfErrorVisualizationProcess(include: ["map"]);
+        var process = new XtfErrorVisualizationProcess(include: [ErrorView.Map]);
         var xtfLog = new PipelineFile(XtfLogPath, "errorLogWithErrors.xtf");
 
         var processResult = await process.RunAsync(xtfLog, CancellationToken.None).ConfigureAwait(false);
@@ -98,7 +98,7 @@ public class XtfErrorVisualizationProcessTest
     [TestMethod]
     public async Task IncludeTreeOnlyOmitsMap()
     {
-        var process = new XtfErrorVisualizationProcess(include: ["tree"]);
+        var process = new XtfErrorVisualizationProcess(include: [ErrorView.Tree]);
         var xtfLog = new PipelineFile(XtfLogPath, "errorLogWithErrors.xtf");
 
         var processResult = await process.RunAsync(xtfLog, CancellationToken.None).ConfigureAwait(false);
@@ -112,7 +112,7 @@ public class XtfErrorVisualizationProcessTest
     [TestMethod]
     public async Task TreeUsesConfiguredGroupBy()
     {
-        var process = new XtfErrorVisualizationProcess(include: ["tree"], groupBy: [TreeField.Class]);
+        var process = new XtfErrorVisualizationProcess(include: [ErrorView.Tree], groupBy: [TreeField.Class]);
         var xtfLog = new PipelineFile(XtfLogPath, "errorLogWithErrors.xtf");
 
         var processResult = await process.RunAsync(xtfLog, CancellationToken.None).ConfigureAwait(false);
@@ -126,7 +126,7 @@ public class XtfErrorVisualizationProcessTest
     [TestMethod]
     public async Task TreeUsesConfiguredFilterBy()
     {
-        var process = new XtfErrorVisualizationProcess(include: ["tree"], filterBy: [TreeField.Class, TreeField.ErrorType]);
+        var process = new XtfErrorVisualizationProcess(include: [ErrorView.Tree], filterBy: [TreeField.Class, TreeField.ErrorType]);
         var xtfLog = new PipelineFile(XtfLogPath, "errorLogWithErrors.xtf");
 
         var processResult = await process.RunAsync(xtfLog, CancellationToken.None).ConfigureAwait(false);
@@ -141,7 +141,7 @@ public class XtfErrorVisualizationProcessTest
     [TestMethod]
     public async Task MapUsesConfiguredBaseMapLayerIds()
     {
-        var process = new XtfErrorVisualizationProcess(include: ["map"], baseMapLayerIds: ["ch.kantone.cadastralwebmap-farbe"]);
+        var process = new XtfErrorVisualizationProcess(include: [ErrorView.Map], baseMapLayerIds: ["ch.kantone.cadastralwebmap-farbe"]);
         var xtfLog = new PipelineFile(XtfLogPath, "errorLogWithErrors.xtf");
 
         var processResult = await process.RunAsync(xtfLog, CancellationToken.None).ConfigureAwait(false);

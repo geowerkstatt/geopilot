@@ -1,87 +1,69 @@
 ﻿using Geopilot.Pipeline.Ilitools;
-using System.Text.Json;
+using System.Collections.Immutable;
 
 namespace Geopilot.Pipeline.Process;
 
 /// <summary>
-/// What the host binds to one job when it starts, besides its files: data it reads for the job, e.g. from its
-/// database. A process asks for a binding with a constructor parameter of the binding's interface and gets
-/// <see langword="null"/> where the host bound none. To add a binding, define its interface and list it in
-/// <see cref="BindingTypes"/> with its key and content in the protocol; the process factory and the startup check
+/// What the host binds to one processing besides its files: data it reads for the processing, e.g. from its
+/// database, only when a step asks for it. A process asks for a binding with a constructor parameter of the binding's
+/// interface and gets its own instance per parameter, or <see langword="null"/> where the host bound none. To add a
+/// binding, define its interface and list it in <see cref="BindingTypes"/>; the process factory and the startup check
 /// pick it up from there.
 /// </summary>
 internal sealed class PipelineJobBindings
 {
-    private static readonly Dictionary<Type, BindingType> BindingTypes = new()
+    private static readonly HashSet<Type> BindingTypes = [typeof(IRefMappings)];
+
+    private readonly ImmutableDictionary<Type, Func<BindingParameter, object>> factories;
+
+    private PipelineJobBindings(ImmutableDictionary<Type, Func<BindingParameter, object>> factories)
     {
-        [typeof(IRefMappings)] = new("refMapping", binding => ((IRefMappings)binding).Entries),
-    };
-
-    private readonly List<object> bindings;
-
-    /// <summary>
-    /// No bindings at all, what a job gets from a caller outside the host.
-    /// </summary>
-    public static PipelineJobBindings None { get; } = new();
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="PipelineJobBindings"/> class.
-    /// </summary>
-    /// <param name="bindings">The bindings of the job, at most one per binding type.</param>
-    /// <exception cref="ArgumentException">A binding implements none or several of the binding types, or two
-    /// bindings implement the same one.</exception>
-    public PipelineJobBindings(params IEnumerable<object> bindings)
-    {
-        ArgumentNullException.ThrowIfNull(bindings);
-
-        this.bindings = bindings.ToList();
-        var bindingTypes = this.bindings.Select(BindingTypeOf).ToList();
-        if (bindingTypes.Count != bindingTypes.Distinct().Count())
-            throw new ArgumentException("A job takes at most one binding per binding type.", nameof(bindings));
+        this.factories = factories;
     }
+
+    /// <summary>
+    /// No bindings at all, what a processing gets from a caller outside the host.
+    /// </summary>
+    public static PipelineJobBindings None { get; } = new(ImmutableDictionary<Type, Func<BindingParameter, object>>.Empty);
 
     /// <summary>
     /// Whether a constructor parameter of <paramref name="type"/> receives a binding instead of a configured value.
     /// </summary>
-    public static bool IsBindingType(Type type) => BindingTypes.ContainsKey(type);
+    public static bool IsBindingType(Type type) => BindingTypes.Contains(type);
 
     /// <summary>
-    /// The binding of <paramref name="bindingType"/>, or <see langword="null"/> where the host bound none.
+    /// These bindings plus one of <typeparamref name="TBinding"/>, which <paramref name="factory"/> creates anew for
+    /// every constructor parameter of that type.
     /// </summary>
-    public object? Get(Type bindingType)
+    /// <typeparam name="TBinding">The interface of the binding.</typeparam>
+    /// <param name="factory">Creates the instance for a constructor parameter.</param>
+    /// <exception cref="ArgumentException"><typeparamref name="TBinding"/> is not a binding type, or these bindings
+    /// already hold one of it.</exception>
+    public PipelineJobBindings With<TBinding>(Func<BindingParameter, TBinding> factory)
+        where TBinding : class
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        if (!IsBindingType(typeof(TBinding)))
+            throw new ArgumentException($"<{typeof(TBinding).FullName}> is not a binding type.", nameof(factory));
+
+        return new(factories.Add(typeof(TBinding), factory));
+    }
+
+    /// <summary>
+    /// A new instance of the binding of <paramref name="bindingType"/> for <paramref name="parameter"/>, or
+    /// <see langword="null"/> where the host bound none.
+    /// </summary>
+    public object? Create(Type bindingType, BindingParameter parameter)
     {
         ArgumentNullException.ThrowIfNull(bindingType);
 
-        return bindings.FirstOrDefault(bindingType.IsInstanceOfType);
-    }
-
-    /// <summary>
-    /// The bindings as the execution protocol keeps them: a JSON object with one key per binding, e.g.
-    /// <c>refMapping</c> with its entries, or <see langword="null"/> where the host bound none.
-    /// </summary>
-    public string? ToSnapshotJson()
-    {
-        if (bindings.Count == 0)
-            return null;
-
-        var snapshot = bindings
-            .Select(binding => BindingTypes[BindingTypeOf(binding)].ToSnapshotEntry(binding))
-            .ToDictionary();
-        return JsonSerializer.Serialize(snapshot, JsonSerializerOptions.Web);
-    }
-
-    private static Type BindingTypeOf(object binding)
-    {
-        var types = BindingTypes.Keys.Where(type => type.IsInstanceOfType(binding)).ToList();
-        return types.Count == 1
-            ? types[0]
-            : throw new ArgumentException($"<{binding.GetType().FullName}> must implement exactly one binding type.", nameof(binding));
-    }
-
-    /// <param name="Key">The key of the binding in the protocol.</param>
-    /// <param name="Content">What the protocol keeps of a binding of this type.</param>
-    private sealed record BindingType(string Key, Func<object, object> Content)
-    {
-        public KeyValuePair<string, object> ToSnapshotEntry(object binding) => new(Key, Content(binding));
+        return factories.TryGetValue(bindingType, out var factory) ? factory(parameter) : null;
     }
 }
+
+/// <summary>
+/// The constructor parameter that receives an instance of a binding.
+/// </summary>
+/// <param name="StepId">The id of the step whose process declares the parameter.</param>
+/// <param name="Name">The name of the parameter.</param>
+internal sealed record BindingParameter(string StepId, string Name);

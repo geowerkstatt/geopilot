@@ -70,7 +70,7 @@ Startet der Container ohne root (z.B. `docker run --user 1654` oder in OpenShift
 
 ### Pipeline-Konfiguration
 
-geopilot verwendet eine YAML-Konfigurationsdatei, um den Validierungs- und Lieferprozess als [Pipeline](./GLOSSARY.md#pipeline) zu definieren. Diese Datei beschreibt die verfügbaren Prozesse (z.B. INTERLIS-Validierung), deren Konfiguration sowie die Schritte, die bei einer Datenlieferung ausgeführt werden. Ein Beispiel befindet sich unter [`src/Geopilot.Api/PipelineDefinitions/basicPipeline_01.yaml`](./src/Geopilot.Api/PipelineDefinitions/basicPipeline_01.yaml).
+geopilot verwendet eine YAML-Konfigurationsdatei, um den Validierungs- und Lieferprozess als [Pipeline](./GLOSSARY.md#pipeline) zu definieren. Diese Datei beschreibt die verfügbaren Prozesse (z.B. INTERLIS-Validierung), deren Konfiguration sowie die Schritte, die bei einer Datenlieferung ausgeführt werden. Ein Beispiel befindet sich unter [`src/Geopilot.Api/PipelineDefinitions/basicPipeline.yaml`](./src/Geopilot.Api/PipelineDefinitions/basicPipeline.yaml).
 
 Das Format der Definition, die mitgelieferten Prozessoren und das Plugin-System sind in der [Pipeline-Dokumentation](./docs/pipeline/Pipelines.md) beschrieben.
 
@@ -85,10 +85,24 @@ Beim Start mit Docker Compose wird die YAML-Datei als Volume in den Container ge
 environment:
   Pipeline__Definition: /pipelines/pipelines.yaml
 volumes:
-  - ./src/Geopilot.Api/PipelineDefinitions/basicPipeline_01.yaml:/pipelines/pipelines.yaml:ro
+  - ./src/Geopilot.Api/PipelineDefinitions/basicPipeline.yaml:/pipelines/pipelines.yaml:ro
 ```
 
 > **Wichtig:** Der Pfad in der Umgebungsvariable `Pipeline__Definition` und der Mount-Pfad in `volumes` müssen übereinstimmen. Bei einer Umbenennung oder Verschiebung der YAML-Datei müssen beide Stellen entsprechend angepasst werden.
+
+### Schema der Pipeline-Definition
+
+Das JSON-Schema [`docs/pipeline/pipeline-definition.schema.json`](./docs/pipeline/pipeline-definition.schema.json) hilft im Editor beim Schreiben einer Pipeline-Definition, siehe [Schreibhilfe im Editor](./docs/pipeline/Pipelines.md#schreibhilfe-im-editor). Der Test `PipelineDefinitionSchemaTest` erzeugt es aus den Konfigurationsklassen unter `src/Geopilot.Pipeline/Config` und aus den Prozessen und Kanälen von geopilot. Die Hover-Texte stehen in [`PipelineDefinitionHoverTexts.cs`](./tests/Geopilot.Pipeline.Test/PipelineDefinitionHoverTexts.cs).
+
+Wenn sich eine Konfigurationsklasse ändert oder ein Prozess oder Kanal dazukommt, schlägt der Test fehl, bis das Schema nachgeführt ist:
+
+1. Den Test lokal laufen lassen:
+   ```bash
+   dotnet test tests/Geopilot.Pipeline.Test --filter PipelineDefinitionSchemaTest
+   ```
+2. Wenn ein Hover-Text fehlt, nennt der Test den Schlüssel. Den Text in `PipelineDefinitionHoverTexts.cs` ergänzen und den Test wiederholen.
+3. Wenn das Schema abweicht, schreibt der Test es neu und schlägt einmal fehl. Der nächste Lauf ist grün.
+4. Das neue Schema via Git committen.
 
 ### URLs Entwicklungsumgebung 🔗
 
@@ -410,6 +424,17 @@ volumes:
 
 - **ClamAV deaktiviert (Standard):** Uploads werden ohne Virenprüfung verarbeitet. Pro Upload wird eine Warnung geloggt.
 - **ClamAV aktiviert:** Virenprüfung vor der Verarbeitung.
+
+## Mehrere Instanzen
+
+Jede Instanz beantwortet den Status einer [Verarbeitung](./GLOSSARY.md#verarbeitung), liefert ihre Downloads und Visualisierungen aus und nimmt die Abgabe ihrer [Lieferung](./GLOSSARY.md#lieferung) an, auch wenn die Verarbeitung auf einer anderen Instanz läuft: Gelesen wird aus dem [Ausführungsprotokoll](./docs/Ausfuehrungsprotokoll.md) in der Datenbank. Ausgeführt wird eine Verarbeitung nur auf der Instanz, die sie angenommen hat. Mehr als eine Instanz setzt voraus:
+
+- Download-, Visualisierungs- und Asset-Verzeichnis samt [Staging](./GLOSSARY.md#staging) (`Storage:DownloadDirectory`, `Storage:VisualizationDirectory`, `Storage:AssetsDirectory`) sind für alle Instanzen dieselben, über einen gemeinsamen Mount, im Direct-Modus auch das Upload-Verzeichnis (`Upload:Direct:Directory`). Jede Instanz braucht dagegen ihr eigenes Arbeitsverzeichnis der Pipeline (`Storage:PipelineDirectory`), nie ein gemeinsames: Das Aufräumen löscht darin jedes Verzeichnis einer Verarbeitung, die ihr Speicher nicht kennt.
+- Der Rate-Limiter der Initiierung (`Upload:RateLimitRequests` pro `Upload:RateLimitWindowMinutes`) und `Processing:MaxConcurrentJobs` gelten pro Instanz: Zwei Instanzen nehmen bis zu doppelt so viele Initiierungen an und führen doppelt so viele Pipelines gleichzeitig aus.
+
+Ob eine Verarbeitung noch läuft, sagt ein Heartbeat, den die ausführende Instanz alle 30 Sekunden in die Datenbank schreibt. Verglichen wird mit der Uhr der Datenbank, die Uhren der Instanzen müssen nicht übereinstimmen. Solange eine Verarbeitung lebt, weist jede Instanz einen weiteren Start ihres Uploads mit `409` ab. Fällt eine Instanz aus, sind ihre laufenden Verarbeitungen verloren: Drei Minuten nach dem letzten Heartbeat antwortet ihr Status mit `404`. Der Upload bleibt und lässt sich dann erneut starten.
+
+Kann eine Instanz ihren Heartbeat nicht schreiben, bricht sie spätestens zweieinhalb Minuten nach dem letzten Erfolg alle ihre Verarbeitungen ab, bevor die anderen Instanzen sie für tot halten. Der Upload bleibt. Ist die Datenbank beim Abbruch wieder erreichbar, enden sie als `Cancelled`, sonst antwortet ihr Status drei Minuten nach dem letzten Heartbeat mit `404`. Ein Datenbankausfall von mehr als zweieinhalb Minuten bricht damit alle laufenden Verarbeitungen ab, auch wenn nur eine Instanz läuft. Die Regeln beschreibt [Lebendigkeit](./docs/Ausfuehrungsprotokoll.md#lebendigkeit).
 
 ## Löschen von Lieferungen
 

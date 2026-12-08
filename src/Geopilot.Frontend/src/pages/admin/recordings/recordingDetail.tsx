@@ -1,8 +1,8 @@
-import { FC, useCallback, useEffect, useState } from "react";
+import { FC, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Box, CircularProgress, Link, Stack, SxProps, Tab, Tabs, Theme, Typography } from "@mui/material";
-import { ReactionState, RecordingOutcomeKind, RecordingResponse } from "../../../api/generated";
+import { RecordingOutcomeKind, RecordingResponse, SummedUpReactionState } from "../../../api/generated";
 import { NEOGEO_FONTWEIGHT_BOLD, NEOGEO_FONTWEIGHT_REGULAR, px2rem } from "../../../appTheme.ts";
 import { AdminDetailHeader } from "../../../components/adminDetailHeader.tsx";
 import { useCapabilities } from "../../../components/capabilities/capabilitiesInterface.ts";
@@ -10,13 +10,15 @@ import { GeopilotBox } from "../../../components/styledComponents.ts";
 import { UserOrClientLabel } from "../../../components/userOrClientLabel.tsx";
 import useFetch from "../../../hooks/useFetch.ts";
 import { useLocalized } from "../../../hooks/useLocalized.ts";
+import { useReloadCount } from "../../../hooks/useReloadCount.ts";
 import { SummaryField } from "../deliveries/summaryField.tsx";
+import { listQueryOf, listQueryState } from "../listQuery.ts";
 import { PipelineSnapshot } from "./pipelineSnapshot.tsx";
 import { ProcessingStateLabel } from "./processingStateLabel.tsx";
 import { RecordingAttemptList } from "./recordingAttemptList.tsx";
 import { RecordingDeliveryLabel } from "./recordingDeliveryLabel.tsx";
 import { formatDuration } from "./recordingFormat.ts";
-import { listQueryOf, listQueryState, parseJobId, RecordingTab, tabFromHash } from "./recordingQuery.ts";
+import { parseJobId, RecordingTab, tabFromHash } from "./recordingQuery.ts";
 import { RecordingReactionEvents } from "./recordingReactionEvents.tsx";
 import { RecordingSteps } from "./recordingSteps.tsx";
 
@@ -70,8 +72,6 @@ const folderTabsSx: SxProps<Theme> = theme => ({
 
 const listPath = "/admin/recordings";
 const panelId = "recordingPanel";
-// How often the page loads the recording again while a reaction of its delivery is pending or running.
-const reactionRefreshInterval = 15_000;
 
 /**
  * One recording: who started its job, the other attempts of its delivery, what became of it, its preparation with the
@@ -84,42 +84,53 @@ export const RecordingDetail: FC = () => {
   const location = useLocation();
   const { fetchApi } = useFetch();
   const { localized } = useLocalized();
-  const { machineDeliveryEnabled } = useCapabilities();
+  const { machineDeliveryEnabled, hasMachineClients } = useCapabilities();
   const [loaded, setLoaded] = useState<{ jobId: string; run?: RecordingResponse }>();
+  // The address whose last load failed. Failing again shows no further message, so messages do not pile up while the
+  // page keeps loading; after a load that succeeds, or when another run loads, a failure shows again.
+  const failedUrl = useRef<string | undefined>(undefined);
 
   // The address may spell the id in capitals or without hyphens; the API answers in one form only.
   const jobId = parseJobId(jobIdParam ?? "");
 
-  const [loadCount, setLoadCount] = useState(0);
+  // shortcut: polls the whole protocol; a call for the states of the reactions alone if the steps make it slow.
+  const shownRun = loaded?.jobId === jobId ? loaded?.run : undefined;
+  const reactionsOpen = [shownRun?.forwardingState, shownRun?.notificationState].some(
+    state =>
+      state === SummedUpReactionState.Retrying ||
+      state === SummedUpReactionState.Running ||
+      state === SummedUpReactionState.Pending,
+  );
+  const loadCount = useReloadCount(reactionsOpen, loaded);
 
   useEffect(() => {
     if (!jobId) {
       return;
     }
     let current = true;
-    fetchApi<RecordingResponse>(`/api/v1/recording/${jobId}`, { errorMessageLabel: "recordingLoadingError" })
-      .then(run => current && setLoaded({ jobId, run }))
-      // useFetch has shown why. A run already shown stays when loading it again fails, as a new object, so that the
-      // page loads it again later while reactions are open; otherwise the page says that there is no such run instead
-      // of waiting.
-      .catch(() => current && setLoaded(previous => (previous?.jobId === jobId ? { ...previous } : { jobId })));
+    const url = `/api/v1/recording/${jobId}`;
+    fetchApi<RecordingResponse>(url, {
+      errorMessageLabel: failedUrl.current === url ? undefined : "recordingLoadingError",
+    })
+      .then(run => {
+        if (current) {
+          failedUrl.current = undefined;
+          setLoaded({ jobId, run });
+        }
+      })
+      // useFetch has shown why, unless it already did for the previous load (failedUrl). A run already shown stays when
+      // loading it again fails, as a new object, so that the page loads it again later while reactions are open;
+      // otherwise the page says that there is no such run instead of waiting.
+      .catch(() => {
+        if (current) {
+          failedUrl.current = url;
+          setLoaded(previous => (previous?.jobId === jobId ? { ...previous } : { jobId }));
+        }
+      });
     return () => {
       current = false;
     };
   }, [fetchApi, jobId, loadCount]);
-
-  // shortcut: polls the whole protocol; a call for the states of the reactions alone if the steps make it slow.
-  const shownRun = loaded?.jobId === jobId ? loaded?.run : undefined;
-  const reactionsOpen = [shownRun?.forwardingState, shownRun?.notificationState].some(
-    state => state === ReactionState.Pending || state === ReactionState.Running,
-  );
-  useEffect(() => {
-    if (!reactionsOpen) {
-      return;
-    }
-    const timer = setTimeout(() => setLoadCount(count => count + 1), reactionRefreshInterval);
-    return () => clearTimeout(timer);
-  }, [reactionsOpen, loaded]);
 
   const tab = tabFromHash(location.hash);
   // Switching tabs replaces the entry, so the new entry keeps the query of the list the run was opened from.
@@ -173,13 +184,18 @@ export const RecordingDetail: FC = () => {
   }
 
   const duration = formatDuration(run.startedAt, run.terminalAt);
-  // Without machine delivery the pages of the machine clients are not routed.
+  // Without machine delivery the pages of the machine clients are not routed, so the name of a client says that
+  // in place of a link. Not where hasMachineClients is false: then the capabilities could not be read.
   const startedByPath =
     run.startedBy?.userId != null
       ? `/admin/users/${run.startedBy.userId}`
       : run.startedBy?.machineClientId != null && machineDeliveryEnabled
         ? `/admin/machine-clients/${run.startedBy.machineClientId}`
         : undefined;
+  const startedBy =
+    run.startedBy?.machineClientId != null && hasMachineClients && !machineDeliveryEnabled
+      ? { ...run.startedBy, name: t("machineClientWithoutMachineDelivery", { name: run.startedBy.name }) }
+      : run.startedBy;
   const tabProps = (value: RecordingTab, label: string) => ({
     value,
     label,
@@ -216,7 +232,7 @@ export const RecordingDetail: FC = () => {
             />
           </SummaryField>
           <SummaryField label="processedBy">
-            <UserOrClientLabel userOrClient={run.startedBy} path={startedByPath} />
+            <UserOrClientLabel userOrClient={startedBy} path={startedByPath} />
           </SummaryField>
           {run.clientReference && <SummaryField label="clientReference">{run.clientReference}</SummaryField>}
           <SummaryField label="delivery">

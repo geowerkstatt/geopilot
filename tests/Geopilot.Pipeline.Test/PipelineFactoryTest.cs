@@ -21,8 +21,6 @@ public class PipelineFactoryTest
     private PipelineProcessFactory pipelineProcessFactory;
     private Mock<ILoggerFactory> loggerFactory;
 
-    private sealed record RefMappings(IReadOnlyList<RefMappingEntry> Entries) : IRefMappings;
-
     [TestInitialize]
     public void SetUp()
     {
@@ -358,21 +356,40 @@ public class PipelineFactoryTest
     }
 
     [TestMethod]
-    public void CreatePipelineBindsTheRefMappingOfTheJob()
+    public void CreatePipelineCreatesARefMappingPerStepWithoutReadingIt()
     {
-        var refMapping = new List<RefMappingEntry> { new("449", ["ilidata:dmav_LFP3_449"], "Sauge") };
+        var created = new List<CountingRefMappings>();
 
-        using var pipeline = CreateRefMappingPipelineFactory().CreatePipeline("ref_mapping", Guid.NewGuid(), new PipelineJobBindings(new RefMappings(refMapping)));
+        using var pipeline = CreateRefMappingPipelineFactory().CreatePipeline("ref_mapping", Guid.NewGuid(), RefMappingBindings(created));
 
-        Assert.AreSame(refMapping, RefMappingsOf(pipeline)?.Entries);
+        CollectionAssert.AreEqual(
+            new[] { new BindingParameter("read_step", "refMappings"), new BindingParameter("skipped_step", "refMappings") },
+            created.Select(refMappings => refMappings.Parameter).ToList());
+        CollectionAssert.AreEqual(created, pipeline.Steps.Select(RefMappingsOf).ToList(), "Each step gets an instance of its own.");
+        Assert.IsTrue(created.All(refMappings => refMappings.Calls == 0), "Creating the pipeline reads nothing.");
     }
 
     [TestMethod]
-    public void CreatePipelineBindsAnEmptyRefMapping()
+    public async Task RunReadsTheRefMappingOnlyInTheStepThatRuns()
     {
-        using var pipeline = CreateRefMappingPipelineFactory().CreatePipeline("ref_mapping", Guid.NewGuid(), new PipelineJobBindings(new RefMappings([])));
+        var created = new List<CountingRefMappings>();
+        using var pipeline = CreateRefMappingPipelineFactory().CreatePipeline("ref_mapping", Guid.NewGuid(), RefMappingBindings(created));
 
-        Assert.IsEmpty(RefMappingsOf(pipeline)?.Entries, "With the switch but without entries the process gets a binding, just an empty one.");
+        await pipeline.Run([], CancellationToken.None);
+
+        CollectionAssert.AreEqual(new[] { 1, 0 }, created.Select(refMappings => refMappings.Calls).ToList(), "The skipped step never reads the mapping.");
+    }
+
+    [TestMethod]
+    public async Task RunFailsTheStepWhoseRefMappingCannotBeRead()
+    {
+        using var pipeline = CreateRefMappingPipelineFactory().CreatePipeline("ref_mapping", Guid.NewGuid(), PipelineJobBindings.None.With<IRefMappings>(_ => new FailingRefMappings()));
+
+        await Assert.ThrowsAsync<Exception>(() => pipeline.Run([], CancellationToken.None));
+
+        var step = pipeline.Steps[0];
+        Assert.AreEqual(StepState.Error, step.State);
+        Assert.Contains(FailingRefMappings.Reason, step.ErrorMessage ?? string.Empty, "Without a retry, the step fails with the error of the read.");
     }
 
     [TestMethod]
@@ -380,24 +397,7 @@ public class PipelineFactoryTest
     {
         using var pipeline = CreateRefMappingPipelineFactory().CreatePipeline("ref_mapping", Guid.NewGuid());
 
-        Assert.IsNull(RefMappingsOf(pipeline));
-    }
-
-    [TestMethod]
-    public void GetUsedBindingTypesWithRefMappingsReturnsType()
-    {
-        var bindingTypes = CreateRefMappingPipelineFactory().GetUsedBindingTypes("ref_mapping");
-
-        CollectionAssert.AreEquivalent(new[] { typeof(IRefMappings) }, bindingTypes.ToList());
-    }
-
-    [TestMethod]
-    public void GetUsedBindingTypesWithoutRefMappingsIsEmpty()
-    {
-        var factory = CreatePipelineFactory("xtfDiffPipeline");
-        var bindingTypes = factory.GetUsedBindingTypes("xtf_diff");
-
-        Assert.IsEmpty(bindingTypes);
+        Assert.IsTrue(pipeline.Steps.All(step => RefMappingsOf(step) is null));
     }
 
     [TestMethod]
@@ -441,10 +441,18 @@ public class PipelineFactoryTest
                 display_name:
                   en: Ref mapping
                 steps:
-                  - id: ref_mapping_step
+                  - id: read_step
                     display_name:
-                      en: Ref mapping
+                      en: Read
                     process_id: ref_mapping_process
+                  - id: skipped_step
+                    display_name:
+                      en: Skipped
+                    process_id: ref_mapping_process
+                    conditions:
+                      pre:
+                        skip_conditions:
+                          - expression: "true == true"
             """;
 
         return PipelineFactory
@@ -456,8 +464,26 @@ public class PipelineFactoryTest
             .Build();
     }
 
-    private static IRefMappings? RefMappingsOf(IPipeline pipeline)
-        => ((RefMappingTestProcess)((PipelineStep)pipeline.Steps.Single()).Process).RefMappings;
+    private sealed class FailingRefMappings : IRefMappings
+    {
+        public const string Reason = "The reference data mapping could not be read.";
+
+        public Task<IReadOnlyList<RefMappingEntry>> GetEntriesAsync(CancellationToken cancellationToken)
+            => Task.FromException<IReadOnlyList<RefMappingEntry>>(new InvalidOperationException(Reason));
+    }
+
+    private static PipelineJobBindings RefMappingBindings(List<CountingRefMappings> created)
+    {
+        return PipelineJobBindings.None.With<IRefMappings>(parameter =>
+        {
+            var refMappings = new CountingRefMappings([new("449", ["ilidata:dmav_LFP3_449"], "Sauge")], parameter);
+            created.Add(refMappings);
+            return refMappings;
+        });
+    }
+
+    private static IRefMappings? RefMappingsOf(IPipelineStep step)
+        => ((RefMappingTestProcess)((PipelineStep)step).Process).RefMappings;
 
     // Loads this test assembly as a processor plugin, because GetProcessorType resolves only the built-in processes
     // from the app domain.

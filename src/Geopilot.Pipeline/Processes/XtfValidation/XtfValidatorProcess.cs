@@ -48,7 +48,7 @@ internal class XtfValidatorProcess
     /// <param name="modelRepository">Optional ZIP archive of a model repository, given as the path of a file the deployment ships. The wrapper unpacks it into its own subfolder, which <paramref name="modelDirs"/> reaches through <c>%ITF_DIR/repository</c>.</param>
     /// <param name="refMappingFile">Optional mapping that names the reference data, given as the path of a file the deployment ships and sent along with every validation in place of <paramref name="refMapping"/>; a validation with both is rejected. The reference data it names resolve through the <paramref name="modelDirs"/>.</param>
     /// <param name="refMappingFromPortal">Whether to use the <paramref name="refMappings" /> of the admin portal bound by the host. Excludes <paramref name="refMapping"/> and <paramref name="refMappingFile"/>.</param>
-    /// <param name="refMappings">The mapping the admin portal maintains, bound by the host to the job: <see langword="null"/> where the installation does not maintain it, otherwise sent along with every validation as a mapping file, unless it has no entries.</param>
+    /// <param name="refMappings">The mapping the admin portal maintains, bound by the host to the processing: <see langword="null"/> where the installation does not maintain it, otherwise read when a validation with <paramref name="refMappingFromPortal"/> runs and sent along as a mapping file, unless it has no entries.</param>
     /// <param name="ilivalidatorClient">Client of the ilitools-wrapper that runs the validation.</param>
     /// <param name="pipelineFileManager">The pipeline file manager for managing temporary files during the validation process.</param>
     /// <param name="logger">Logger instance for logging messages during the validation process.</param>
@@ -170,7 +170,8 @@ internal class XtfValidatorProcess
 
     private async Task<IPipelineFile?> WriteBoundRefMappingAsync(IRefMappings refMappings, CancellationToken cancellationToken)
     {
-        if (refMappings.Entries.Count == 0)
+        var entries = await refMappings.GetEntriesAsync(cancellationToken);
+        if (entries.Count == 0)
         {
             logger.LogInformation("The reference data mapping has no entries, so none is sent.");
             return null;
@@ -179,10 +180,10 @@ internal class XtfValidatorProcess
         var mappingFile = pipelineFileManager.GeneratePipelineFile("refMapping", "xtf");
         await using (var stream = mappingFile.OpenWriteFileStream())
         {
-            await RefMappingXtfWriter.WriteAsync(refMappings.Entries, stream, cancellationToken);
+            await RefMappingXtfWriter.WriteAsync(entries, stream, cancellationToken);
         }
 
-        logger.LogInformation($"Sending the reference data mapping of the admin portal with {refMappings.Entries.Count} entries.");
+        logger.LogInformation($"Sending the reference data mapping of the admin portal with {entries.Count} entries.");
         return mappingFile;
     }
 }

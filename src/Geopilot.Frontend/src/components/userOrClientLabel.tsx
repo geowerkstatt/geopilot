@@ -11,15 +11,17 @@ interface UserOrClientLabelProps {
   userOrClient?: { name: string; machineClientId?: number | null } | null;
   /** Where the name links to; without it the name is plain text. */
   path?: string;
+  /** Shows the icon whatever the capabilities say, for pages outside the administration, which cannot read them. */
+  showIcon?: boolean;
 }
 
 /**
- * Who delivered or started a run, or "anonymous". Where machine delivery is offered, an icon tells a user
+ * Who delivered or started a run, or "anonymous". Where a machine client is registered, an icon tells a user
  * from a machine client.
  */
-export const UserOrClientLabel: FC<UserOrClientLabelProps> = ({ userOrClient, path }) => {
+export const UserOrClientLabel: FC<UserOrClientLabelProps> = ({ userOrClient, path, showIcon }) => {
   const { t } = useTranslation();
-  const { machineDeliveryEnabled } = useCapabilities();
+  const { hasMachineClients } = useCapabilities();
 
   if (!userOrClient) {
     return (
@@ -38,7 +40,7 @@ export const UserOrClientLabel: FC<UserOrClientLabelProps> = ({ userOrClient, pa
       direction="row"
       sx={{ alignItems: "center", gap: 1, minWidth: 0 }}
       data-cy={isMachineClient ? "userOrClient-machineClient" : "userOrClient-person"}>
-      {machineDeliveryEnabled && (
+      {(showIcon || hasMachineClients) && (
         <Icon fontSize="small" titleAccess={kindLabel} color="primary" sx={{ flexShrink: 0 }} />
       )}
       {path ? (

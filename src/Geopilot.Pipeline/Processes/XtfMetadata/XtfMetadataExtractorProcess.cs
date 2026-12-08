@@ -165,7 +165,8 @@ internal class XtfMetadataExtractorProcess
         ArgumentNullException.ThrowIfNull(transferFile);
         cancellationToken.ThrowIfCancellationRequested();
 
-        // A number beyond the three fetch values passes the startup validation, so it is refused here, naming it.
+        // Names joined by a comma, such as "First, CurrentlyValid", bind as one combined value that passes the startup
+        // validation even when it is none of the three fetch values, so it is refused here, naming it.
         if (scope is not null && !Enum.IsDefined(scope.Fetch))
             throw new InvalidOperationException($"The fetch value <{scope.Fetch}> of scope is unknown. Use Single, First or CurrentlyValid.");
 

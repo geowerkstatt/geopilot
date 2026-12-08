@@ -12,10 +12,11 @@ namespace Geopilot.Pipeline;
 internal static class RawValueConverter
 {
     // Enum values arrive from YAML as strings (also inside lists), so the JSON round-trip
-    // must accept enum member names; reading is case-insensitive.
+    // must accept enum member names; reading is case-insensitive. A number, also as a string,
+    // is refused: it would bind as the member with that number, or as an undefined value, and go unnoticed.
     private static readonly JsonSerializerOptions FallbackSerializerOptions = new()
     {
-        Converters = { new JsonStringEnumConverter() },
+        Converters = { new JsonStringEnumConverter(allowIntegerValues: false) },
     };
 
     private delegate bool TryParseString(string value, out object? parsed);
@@ -76,12 +77,7 @@ internal static class RawValueConverter
                 return true;
             }
 
-            if (effectiveTargetType.IsEnum && Enum.TryParse(effectiveTargetType, s, true, out var enumValue))
-            {
-                convertedValue = enumValue;
-                return true;
-            }
-
+            // An enum name goes through the JSON round-trip below, which refuses a number where Enum.TryParse would accept it.
             if (StringConversions.TryGetValue(effectiveTargetType, out var parse) && parse(s, out convertedValue))
                 return true;
         }

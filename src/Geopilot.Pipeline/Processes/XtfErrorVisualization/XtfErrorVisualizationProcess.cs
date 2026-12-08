@@ -11,9 +11,6 @@ namespace Geopilot.Pipeline.Processes.XtfErrorVisualization;
 /// </summary>
 internal class XtfErrorVisualizationProcess
 {
-    private const string IncludeMap = "map";
-    private const string IncludeTree = "tree";
-
     private static readonly Dictionary<string, string> SuccessfulStatusMessage = new()
     {
         { "de", "Fehlervisualisierung erstellt" },
@@ -31,7 +28,7 @@ internal class XtfErrorVisualizationProcess
     /// <summary>
     /// Initializes a new instance of the <see cref="XtfErrorVisualizationProcess"/> class.
     /// </summary>
-    /// <param name="include">Views to produce ("map", "tree"). Null or empty means both.</param>
+    /// <param name="include">The views to produce (<see cref="ErrorView"/> names, case-insensitive). Null or empty means both.</param>
     /// <param name="baseMapWmtsCapabilitiesUrl">Optional override for the base map WMTS capabilities URL.</param>
     /// <param name="groupBy">Fields the frontend groups the tree items by (<see cref="TreeField"/> names, case-insensitive). Null means no grouping (a flat list).</param>
     /// <param name="filterBy">Fields the frontend offers as filters, in display order (<see cref="TreeField"/> names, case-insensitive). Null means no filters are offered.</param>
@@ -39,13 +36,11 @@ internal class XtfErrorVisualizationProcess
     /// <param name="baseMapAttributionUrl">Optional override for the URL the base map attribution links to.</param>
     /// <param name="baseMapLayerIds">Optional override for the layers requested from the base map service, drawn in this order. Null or empty means the gray swisstopo national map.</param>
     /// <param name="baseMapOpacity">Optional opacity of the base map from 0 to 1. Null means half transparent for the gray default map and opaque for configured layers.</param>
-    public XtfErrorVisualizationProcess(HashSet<string>? include = null, string? baseMapWmtsCapabilitiesUrl = null, IReadOnlyList<TreeField>? groupBy = null, IReadOnlyList<TreeField>? filterBy = null, string? baseMapAttribution = null, string? baseMapAttributionUrl = null, IReadOnlyList<string>? baseMapLayerIds = null, double? baseMapOpacity = null)
+    public XtfErrorVisualizationProcess(IReadOnlyList<ErrorView>? include = null, string? baseMapWmtsCapabilitiesUrl = null, IReadOnlyList<TreeField>? groupBy = null, IReadOnlyList<TreeField>? filterBy = null, string? baseMapAttribution = null, string? baseMapAttributionUrl = null, IReadOnlyList<string>? baseMapLayerIds = null, double? baseMapOpacity = null)
     {
-        var selected = include is { Count: > 0 }
-            ? new HashSet<string>(include, StringComparer.OrdinalIgnoreCase)
-            : null;
-        includeMap = selected?.Contains(IncludeMap) ?? true;
-        includeTree = selected?.Contains(IncludeTree) ?? true;
+        var selected = include is { Count: > 0 } ? include : null;
+        includeMap = selected?.Contains(ErrorView.Map) ?? true;
+        includeTree = selected?.Contains(ErrorView.Tree) ?? true;
         baseMapLayer = BaseMap.CreateLayer(baseMapWmtsCapabilitiesUrl, baseMapLayerIds, baseMapAttribution, baseMapAttributionUrl, baseMapOpacity);
         this.groupBy = groupBy ?? [];
         this.filterBy = filterBy ?? [];

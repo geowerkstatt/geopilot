@@ -1,6 +1,6 @@
 # DMAV-Testwelt
 
-Lokaler Smoke-Test der Pipeline `dmav_validation` aus `src/Geopilot.Api/PipelineDefinitions/basicPipeline_02.yaml`: DMAV-Validierung mit Zusatzanforderungen, Referenzdaten und GWR-Plugin, mit echten, öffentlichen Daten der Gemeinde Sauge (BFS 449).
+Lokaler Smoke-Test der Pipeline `dmav_validation` aus `src/Geopilot.Api/PipelineDefinitions/basicPipeline.yaml`: DMAV-Validierung mit Zusatzanforderungen, Referenzdaten und GWR-Plugin, mit echten, öffentlichen Daten der Gemeinde Sauge (BFS 449).
 
 ## Inhalt
 
@@ -30,7 +30,7 @@ Abgenommen am 2026-09-28: Mit vollen und zugeschnittenen Referenzdaten ergeben `
 ## Smoke-Test
 
 1. Dienste samt Plugin starten: `docker compose --profile dmav up -d`. Der Dienst `dmav-plugin` legt das GWR-Plugin ins Volume `ilitools-plugins` und beendet sich; `docker compose logs dmav-plugin` zeigt `fetched` oder `present`. Der Dienst `refdata-update` holt LFP1, Hoheitsgrenzen und Ortschaftenverzeichnis nach `repository/dmav_V1_1/refdata/`, siehe unten; ohne diesen Lauf fehlen sie, und die Validierung scheitert.
-2. Die API mit der Entwicklungs-Konfiguration starten. Sie liest `basicPipeline_02.yaml`, findet das Repository als `%REPOSITORIES/dmav@0.1.1`, das der Wrapper aus `repository/` anbietet. Das Mapping kommt aus dem Admin-Portal (Referenzdaten); der Seed legt den Eintrag für Sauge an.
+2. Die API mit der Entwicklungs-Konfiguration starten. Sie liest `basicPipeline.yaml`, findet das Repository als `%REPOSITORIES/dmav@0.1.1`, das der Wrapper aus `repository/` anbietet. Das Mapping kommt aus dem Admin-Portal (Referenzdaten); der Seed legt den Eintrag für Sauge an.
 3. Im Admin-Portal ein Mandat anlegen: öffentlich, Pipeline "DMAV-Validierung mit Zusatzanforderungen", Dateityp `.xtf`.
 4. `deliveries/DMAVTYM_Alles_V1_1_noError.xtf` liefern: alle Schritte erfolgreich, keine Fehler und Warnungen. Der erste Lauf dauert rund 3.5 Minuten, weil das Plugin die GWR-Datenbank (rund 3 GB) ins Volume `ilitools-cache` lädt, danach knapp 2 Minuten. Der Wrapper übernimmt sie nur aus einem erfolgreichen Lauf in den Cache, darum kommt `noError` zuerst.
 5. `deliveries/DMAVTYM_Alles_V1_1_withGwrError.xtf` liefern: die Validierung beschränkt die Lieferung, im Fehlerprotokoll stehen 2 x `GWRC02a` ("EGID existiert nicht im GWR") und 1 x `GWRA17`.

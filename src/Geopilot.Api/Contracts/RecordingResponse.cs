@@ -60,8 +60,8 @@ public record RecordingResponse(
     RecordingStarter? StartedBy,
     MandateReference? Mandate,
     RecordingOutcome Outcome,
-    ReactionState? ForwardingState,
-    ReactionState? NotificationState,
+    SummedUpReactionState? ForwardingState,
+    SummedUpReactionState? NotificationState,
     List<RecordingSummaryResponse> Attempts);
 
 /// <summary>
@@ -111,14 +111,14 @@ public record RecordingStepResponse(
     List<RecordingArtifactResponse> Artifacts);
 
 /// <summary>
-/// One value a step's process was given when it started: an element bound to a parameter of its run method, or a file
-/// the process configuration supplied to its constructor.
+/// One value a step's process was given: an element bound to a parameter of its run method, a file the process
+/// configuration supplied to its constructor, or what it read from a binding while it ran, after the others.
 /// </summary>
-/// <param name="Parameter">The name of the run method parameter, or of the constructor parameter for a configured file.</param>
+/// <param name="Parameter">The name of the run method parameter, or of the constructor parameter for a configured file or a binding.</param>
 /// <param name="Origin">Where the value comes from.</param>
-/// <param name="Reference">The referenced output as <c>stepId.Property</c>, or for a resource or a configured file its path below the resources directory.</param>
+/// <param name="Reference">The referenced output as <c>stepId.Property</c>, for a resource or a configured file its path below the resources directory, for a binding its key.</param>
 /// <param name="Kind">Whether the input is a value, a file or a reference to a step that was skipped, which contributes nothing.</param>
-/// <param name="Value">For a value its text, formatted with the invariant culture and cut after 500 characters.</param>
+/// <param name="Value">For a value its text, formatted with the invariant culture and cut after 500 characters; for a binding its entries as JSON, uncut.</param>
 /// <param name="FileName">For a file its original name.</param>
 /// <param name="Size">For a file its size in bytes, when known.</param>
 /// <param name="Sha256">The SHA-256 of a file as lowercase hex: for an upload when it was scanned, for a resource or a configured file always. Files of an earlier step carry none.</param>

@@ -18,7 +18,12 @@ export const CapabilitiesProvider: FC<PropsWithChildren> = ({ children }) => {
     fetchApi<CapabilitiesResponse>("/api/v1/capabilities")
       .then(setCapabilities)
       .catch(() =>
-        setCapabilities({ machineDeliveryEnabled: false, reactionSetsEnabled: false, refMappingEnabled: false }),
+        setCapabilities({
+          machineDeliveryEnabled: false,
+          hasMachineClients: false,
+          reactionSetsEnabled: false,
+          refMappingEnabled: false,
+        }),
       );
   }, [fetchApi]);
 

@@ -7,8 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Geopilot.Api.Processing;
 
 /// <summary>
-/// Derives what became of a recorded job, for display only: no execution path decides anything from the protocol
-/// (ADR 0010).
+/// Derives what became of a recorded job, only for display in the administration.
 /// </summary>
 internal static class RecordingOutcomes
 {
@@ -18,7 +17,7 @@ internal static class RecordingOutcomes
     /// Derives what became of the <paramref name="run"/>.
     /// </summary>
     /// <param name="run">The run with its steps.</param>
-    /// <param name="isRunning">Whether the job of the run is still pending or running in this instance.</param>
+    /// <param name="isRunning">Whether the run is alive in the protocol: unsettled, with a fresh heartbeat from whichever instance.</param>
     /// <param name="delivery">The delivery created for the run, live before deleted, or <see langword="null"/>.</param>
     internal static RecordingOutcome Determine(Recording run, bool isRunning, RecordingDelivery? delivery)
     {
@@ -84,19 +83,15 @@ internal static class RecordingOutcomes
     /// Loads the summed up states of the transfers and of the notifications of the <paramref name="delivery"/>, each
     /// <see langword="null"/> without delivery, without reactions of its kind or once the delivery is deleted.
     /// </summary>
-    internal static async Task<(ReactionState? Forwarding, ReactionState? Notification)> LoadReactionStatesAsync(Context context, RecordingDelivery? delivery, CancellationToken cancellationToken)
+    internal static async Task<(SummedUpReactionState? Forwarding, SummedUpReactionState? Notification)> LoadReactionStatesAsync(Context context, RecordingDelivery? delivery, CancellationToken cancellationToken)
     {
         if (delivery is null || delivery.Deleted)
             return (null, null);
 
-        var reactions = await context.DeliveryReactions
-            .AsNoTracking()
-            .Where(r => r.DeliveryId == delivery.Id)
-            .Select(r => new { r.Kind, r.State })
-            .ToListAsync(cancellationToken);
+        var reactions = context.DeliveryReactions.AsNoTracking().Where(r => r.DeliveryId == delivery.Id);
         return (
-            reactions.Where(r => r.Kind == ReactionKind.Transfer).Select(r => r.State).SummedUp(),
-            reactions.Where(r => r.Kind == ReactionKind.Notification).Select(r => r.State).SummedUp());
+            await reactions.Where(r => r.Kind == ReactionKind.Transfer).SummedUpAsync(cancellationToken),
+            await reactions.Where(r => r.Kind == ReactionKind.Notification).SummedUpAsync(cancellationToken));
     }
 
     private static RecordingOutcome Outcome(RecordingOutcomeKind kind) => new(kind, null, [], PreflightFailed: false);

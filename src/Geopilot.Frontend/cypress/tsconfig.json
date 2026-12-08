@@ -7,5 +7,5 @@
   },
   "exclude": [],
   "extends": "../tsconfig.json",
-  "include": ["**/*", "../cypress.config.ts"]
+  "include": ["**/*", "../cypress.config.ts", "../src/mui.theme.d.ts"]
 }

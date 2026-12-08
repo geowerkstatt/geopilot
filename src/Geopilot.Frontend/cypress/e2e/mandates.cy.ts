@@ -90,7 +90,7 @@ describe("Mandate tests", () => {
       expect(location.pathname).to.eq(`/admin/mandates/0`);
     });
     setInput("name.en", randomMandateName);
-    setSelect("pipelineId", 0, 1);
+    setSelect("pipelineId", 0);
     setChipInput("fileTypes", ".xml");
     setInput("extent-bottom-left-longitude", "7.3");
     setInput("extent-bottom-left-latitude", "47.13");
@@ -172,7 +172,7 @@ describe("Mandate tests", () => {
     hasError("evaluateComment", true);
 
     // Fill out all required fields while checking if errors disappear.
-    setSelect("pipelineId", 0, 1);
+    setSelect("pipelineId", 0);
     hasError("pipelineId", false);
     setChipInput("fileTypes", ".xml");
     setChipInput("fileTypes", ".xtf");
@@ -254,7 +254,7 @@ describe("Mandate tests", () => {
     hasError("name.en", false);
     hasError("name.de", false);
 
-    setSelect("pipelineId", 0, 1);
+    setSelect("pipelineId", 0);
     setAutocomplete("organisations", "Brown and Sons");
     setChipInput("fileTypes", ".xml");
     setChipInput("fileTypes", ".xtf");
@@ -322,7 +322,7 @@ describe("Mandate tests", () => {
     cy.dataCy("addMandate-button").click();
     setInput("name.en", randomMandateName);
     setInput("key", "current");
-    setSelect("pipelineId", 0, 1);
+    setSelect("pipelineId", 0);
     setAutocomplete("organisations", "Schumm, Runte and Macejkovic");
     setChipInput("fileTypes", ".xml");
     setChipInput("fileTypes", ".xtf");
@@ -464,7 +464,7 @@ describe("Mandate tests", () => {
 
     // Fill in required fields.
     setInput("name.en", randomMandateName);
-    setSelect("pipelineId", 0, 1);
+    setSelect("pipelineId", 0);
     setChipInput("fileTypes", ".xml");
     setInput("extent-bottom-left-longitude", "7.3");
     setInput("extent-bottom-left-latitude", "47.13");
@@ -740,6 +740,7 @@ describe("Mandate with a reaction set", () => {
       statusCode: 200,
       body: {
         machineDeliveryEnabled: false,
+        hasMachineClients: false,
         reactionSetsEnabled,
         refMappingEnabled: false,
       } satisfies CapabilitiesResponse,

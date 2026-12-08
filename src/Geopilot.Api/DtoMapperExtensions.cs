@@ -37,11 +37,25 @@ internal static class DtoMapperExtensions
     });
 
     /// <summary>
+    /// Notice for a pipeline step that failed without a condition message. <c>{jobId}</c> is replaced with the job id,
+    /// under which support finds the cause in the protocol.
+    /// </summary>
+    private static readonly LocalizedText FailureNoticeTemplate = new(new Dictionary<string, string>
+    {
+        ["de"] = "Bei diesem Schritt ist ein Fehler aufgetreten. Bitte wenden Sie sich an den Support. Referenz für den Support: {jobId}.",
+        ["en"] = "An error occurred in this step. Please contact support. Reference for support: {jobId}.",
+        ["fr"] = "Une erreur s'est produite lors de cette étape. Veuillez contacter le support. Référence pour le support: {jobId}.",
+        ["it"] = "Si è verificato un errore in questo passaggio. Contatta il supporto. Riferimento per il supporto: {jobId}.",
+    });
+
+    /// <summary>
     /// Maps a <see cref="ProcessingJob"/> to a <see cref="ProcessingJobResponse"/>.
     /// </summary>
     /// <param name="job">The processing job to map.</param>
     /// <param name="buildDownloadUrl">Builds an absolute download URL for a (jobId, fileName) pair.</param>
     /// <param name="buildVisualizationUrl">Builds an absolute visualization-config URL for a (jobId, fileName) pair.</param>
+    // shortcut: maps the job a start just created for its 202, a second path beside ToStatusResponse; answer the 202
+    // from the start record too once the two can differ, for instance by a field only one of them maps.
     public static ProcessingJobResponse ToResponse(this ProcessingJob job, Func<Guid, string, Uri> buildDownloadUrl, Func<Guid, string, Uri> buildVisualizationUrl)
     {
         var pipelineName = job.Pipeline?.DisplayName ?? LocalizedText.Empty;
@@ -55,8 +69,32 @@ internal static class DtoMapperExtensions
         return new ProcessingJobResponse(
             job.Id,
             job.State,
+            RunOutcome: null,
             job.MandateId,
             pipelineName,
+            steps);
+    }
+
+    /// <summary>
+    /// Maps the protocol <see cref="Recording"/> of a run, loaded with its steps and artifacts, to the same
+    /// <see cref="ProcessingJobResponse"/> the in-memory job yields, so any instance can answer for the run.
+    /// </summary>
+    /// <param name="run">The run to map.</param>
+    /// <param name="buildDownloadUrl">Builds an absolute download URL for a (jobId, fileName) pair.</param>
+    /// <param name="buildVisualizationUrl">Builds an absolute visualization-config URL for a (jobId, fileName) pair.</param>
+    public static ProcessingJobResponse ToStatusResponse(this Recording run, Func<Guid, string, Uri> buildDownloadUrl, Func<Guid, string, Uri> buildVisualizationUrl)
+    {
+        var state = run.TerminalState ?? (run.QueuedAt is null ? ProcessingState.Pending : ProcessingState.Running);
+
+        var steps = new List<StepResultResponse> { BuildPreflightStep(run.JobId, DerivePreflightState(state, run.Steps.Any(s => s.StartedAt is not null))) };
+        steps.AddRange(run.Steps.OrderBy(s => s.Order).Select(step => step.ToStatusResponse(run.JobId, buildDownloadUrl, buildVisualizationUrl)));
+
+        return new ProcessingJobResponse(
+            run.JobId,
+            state,
+            run.RunOutcome,
+            run.MandateId,
+            run.PipelineDisplayName ?? LocalizedText.Empty,
             steps);
     }
 
@@ -89,12 +127,12 @@ internal static class DtoMapperExtensions
     /// Builds the synthetic preflight step that always leads the reported steps. When preflight failed a
     /// generic status message is attached so the user sees that preparation, not a pipeline step, failed.
     /// </summary>
-    private static StepResultResponse BuildPreflightStep(ProcessingJob job)
+    private static StepResultResponse BuildPreflightStep(ProcessingJob job) => BuildPreflightStep(job.Id, DerivePreflightState(job));
+
+    private static StepResultResponse BuildPreflightStep(Guid jobId, StepState state)
     {
-        var state = DerivePreflightState(job);
-        var statusMessage = state == StepState.Error
-            ? PreflightFailedMessageTemplate.Map(text => text.Replace("{jobId}", job.Id.ToString(), StringComparison.Ordinal))
-            : null;
+        // The preflight's own text already names the job id, so it gets no failure notice.
+        var statusMessage = state == StepState.Error ? PreflightFailedMessageTemplate.WithJobId(jobId) : null;
 
         return new StepResultResponse(
             PreflightStepId,
@@ -102,6 +140,7 @@ internal static class DtoMapperExtensions
             state,
             statusMessage,
             ConditionMessage: null,
+            FailureNotice: null,
             Downloads: new List<StepDownload>(),
             Deliveries: new List<string>(),
             Visualizations: new List<StepVisualizationResponse>());
@@ -126,6 +165,36 @@ internal static class DtoMapperExtensions
             : StepState.Success,
         _ => StepState.Pending,
     };
+
+    // The protocol has no pipeline state, so a failure counts as a preflight failure when no step ever started.
+    private static StepState DerivePreflightState(ProcessingState state, bool anyStepStarted) => state switch
+    {
+        ProcessingState.Failed when !anyStepStarted => StepState.Error,
+        ProcessingState.Pending => StepState.Running,
+        _ => StepState.Success,
+    };
+
+    private static StepResultResponse ToStatusResponse(this RecordingStep step, Guid jobId, Func<Guid, string, Uri> buildDownloadUrl, Func<Guid, string, Uri> buildVisualizationUrl)
+    {
+        var artifacts = step.Artifacts.OrderBy(a => a.Id).ToList();
+
+        return new StepResultResponse(
+            step.StepId,
+            step.DisplayName,
+            step.State,
+            step.StatusMessage,
+            step.ConditionMessage,
+            FailureNoticeFor(step.State, step.ConditionMessage, jobId),
+            artifacts.Where(a => a.Kind == ArtifactKind.Download)
+                .Select(a => new StepDownload(a.OriginalFileName, buildDownloadUrl(jobId, a.PersistedFileName)))
+                .ToList(),
+            artifacts.Where(a => a.Kind == ArtifactKind.Delivery)
+                .Select(a => a.PersistedFileName)
+                .ToList(),
+            artifacts.Where(a => a.Kind == ArtifactKind.Visualization)
+                .Select(a => new StepVisualizationResponse(a.OriginalFileName, buildVisualizationUrl(jobId, a.PersistedFileName)))
+                .ToList());
+    }
 
     /// <summary>
     /// Maps a single <see cref="IPipelineStep"/> to a <see cref="StepResultResponse"/>.
@@ -154,10 +223,22 @@ internal static class DtoMapperExtensions
             step.State,
             step.StatusMessage,
             step.ConditionMessage,
+            FailureNoticeFor(step.State, step.ConditionMessage, jobId),
             downloads,
             deliveries,
             visualizations);
     }
+
+    /// <summary>
+    /// The failure notice of a step that ended in <see cref="StepState.Error"/> without a condition message: it
+    /// threw, or a fail condition without a message matched. The supplier learns nothing else about the cause,
+    /// which stays in the protocol.
+    /// </summary>
+    private static LocalizedText? FailureNoticeFor(StepState state, LocalizedText? conditionMessage, Guid jobId)
+        => state == StepState.Error && conditionMessage is null ? FailureNoticeTemplate.WithJobId(jobId) : null;
+
+    private static LocalizedText WithJobId(this LocalizedText template, Guid jobId)
+        => template.Map(text => text.Replace("{jobId}", jobId.ToString(), StringComparison.Ordinal));
 
     /// <summary>
     /// Maps the <see cref="Mandate"/> entries to <see cref="MandateSummary"/>.
@@ -190,7 +271,7 @@ internal static class DtoMapperExtensions
     /// Maps a <see cref="Recording"/> including its children to a <see cref="RecordingResponse"/>.
     /// The definition snapshot is deliberately not part of the response; it is served by its own endpoint.
     /// </summary>
-    public static RecordingResponse ToResponse(this Recording run, RecordingOutcome outcome, ReactionState? forwardingState, ReactionState? notificationState, List<RecordingSummaryResponse> attempts, IReadOnlyDictionary<string, LocalizedText> reactionDisplayNames)
+    public static RecordingResponse ToResponse(this Recording run, RecordingOutcome outcome, SummedUpReactionState? forwardingState, SummedUpReactionState? notificationState, List<RecordingSummaryResponse> attempts, IReadOnlyDictionary<string, LocalizedText> reactionDisplayNames)
     {
         return new RecordingResponse(
             run.JobId,

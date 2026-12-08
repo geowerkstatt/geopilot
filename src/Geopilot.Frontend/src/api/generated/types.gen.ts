@@ -107,13 +107,20 @@ export type BrowserAuthOptions = {
 };
 
 /**
- * The capabilities an installation offers, so the administration only shows what is configured.
+ * The capabilities an installation offers, so the administration only shows what is configured. One value comes
+ * from the data and not from the configuration: HasMachineClients.
  */
 export type CapabilitiesResponse = {
   /**
    * Whether this installation offers machine based delivery.
    */
   machineDeliveryEnabled: boolean;
+  /**
+   * Whether at least one machine client is registered, active or inactive. A client and
+   * its deliveries stay when machine based delivery is turned off, so this does not follow
+   * MachineDeliveryEnabled.
+   */
+  hasMachineClients: boolean;
   /**
    * Whether a mandate can choose a reaction set, which needs a delete window of the
    * uploaders that closes: the reactions only run once it has.
@@ -305,6 +312,20 @@ export type DeliveryDetailResponse = {
 };
 
 /**
+ * One page of deliveries, newest first.
+ */
+export type DeliveryPageResponse = {
+  /**
+   * How many deliveries match the filters, across all pages.
+   */
+  totalCount: number;
+  /**
+   * The deliveries on this page.
+   */
+  items: Array<DeliveryResponse>;
+};
+
+/**
  * How far a reaction to a delivery got.
  */
 export type DeliveryReactionResponse = {
@@ -396,8 +417,8 @@ export type DeliveryResponse = {
    * The machine client that delivered, null when a user did.
    */
   deliveredByClientId?: number | null;
-  forwardingState?: ReactionState;
-  notificationState?: ReactionState;
+  forwardingState?: SummedUpReactionState;
+  notificationState?: SummedUpReactionState;
 };
 
 /**
@@ -493,6 +514,7 @@ export const InputOrigin = {
   Resource: "resource",
   Upload: "upload",
   Configuration: "configuration",
+  Binding: "binding",
 } as const;
 
 export type InputOrigin = (typeof InputOrigin)[keyof typeof InputOrigin];
@@ -821,6 +843,7 @@ export type ProcessingJobResponse = {
    */
   jobId: string;
   state: ProcessingState;
+  runOutcome?: RunOutcomeKind;
   /**
    * The id of the mandate the job is running for, or null if no mandate has been associated yet.
    */
@@ -1033,22 +1056,22 @@ export type RecordingGroupResponse = {
 };
 
 /**
- * One value a step's process was given when it started: an element bound to a parameter of its run method, or a file
- * the process configuration supplied to its constructor.
+ * One value a step's process was given: an element bound to a parameter of its run method, a file the process
+ * configuration supplied to its constructor, or what it read from a binding while it ran, after the others.
  */
 export type RecordingInputResponse = {
   /**
-   * The name of the run method parameter, or of the constructor parameter for a configured file.
+   * The name of the run method parameter, or of the constructor parameter for a configured file or a binding.
    */
   parameter: string;
   origin: InputOrigin;
   /**
-   * The referenced output as `stepId.Property`, or for a resource or a configured file its path below the resources directory.
+   * The referenced output as `stepId.Property`, for a resource or a configured file its path below the resources directory, for a binding its key.
    */
   reference?: string | null;
   kind: InputKind;
   /**
-   * For a value its text, formatted with the invariant culture and cut after 500 characters.
+   * For a value its text, formatted with the invariant culture and cut after 500 characters; for a binding its entries as JSON, uncut.
    */
   value?: string | null;
   /**
@@ -1259,8 +1282,8 @@ export type RecordingResponse = {
   startedBy?: RecordingStarter;
   mandate?: MandateReference;
   outcome: RecordingOutcome;
-  forwardingState?: ReactionState;
-  notificationState?: ReactionState;
+  forwardingState?: SummedUpReactionState;
+  notificationState?: SummedUpReactionState;
   /**
    * The attempts of the delivery the run belongs to, newest first and this run among them. A run without Geopilot.Api.Contracts.RecordingResponse.ClientReference is the only attempt of its delivery.
    */
@@ -1414,6 +1437,26 @@ export type RefMapping = {
 };
 
 /**
+ * How the run of a processing job ended, as the execution protocol keeps it. `shutDown` means a shutdown of
+ * geopilot ended the job, not its data: the job keeps its upload, and a client may start a new job with it. Persisted
+ * as text.
+ */
+export const RunOutcomeKind = {
+  Completed: "completed",
+  TimedOut: "timedOut",
+  ShutDown: "shutDown",
+  Crashed: "crashed",
+  Interrupted: "interrupted",
+} as const;
+
+/**
+ * How the run of a processing job ended, as the execution protocol keeps it. `shutDown` means a shutdown of
+ * geopilot ended the job, not its data: the job keeps its upload, and a client may start a new job with it. Persisted
+ * as text.
+ */
+export type RunOutcomeKind = (typeof RunOutcomeKind)[keyof typeof RunOutcomeKind];
+
+/**
  * The outcome of the malware scan of a run's uploaded files. Persisted as text.
  */
 export const ScanState = {
@@ -1504,6 +1547,12 @@ export type StepResultResponse = {
    * Localized message from the step's matching condition (pre-fail, pre-skip, post-fail or post-warn). null when no condition message applies.
    */
   conditionMessage?: {
+    [key: string]: string;
+  } | null;
+  /**
+   * Fixed localized notice for a step that failed without a condition message: it names the job id as a reference for support. It never carries the text of an exception. null for every other step.
+   */
+  failureNotice?: {
     [key: string]: string;
   } | null;
   /**
@@ -1732,6 +1781,26 @@ export const SubmissionState = {
 export type SubmissionState = (typeof SubmissionState)[keyof typeof SubmissionState];
 
 /**
+ * The reactions of one kind of a delivery summed up, as the administration shows and filters them. For the transfers
+ * this is the state of the forwarding. The values come in the order of what holds the reactions up the most, so the
+ * first value any of them has is their summed up state.
+ */
+export const SummedUpReactionState = {
+  Error: "error",
+  Retrying: "retrying",
+  Running: "running",
+  Pending: "pending",
+  Done: "done",
+} as const;
+
+/**
+ * The reactions of one kind of a delivery summed up, as the administration shows and filters them. For the transfers
+ * this is the state of the forwarding. The values come in the order of what holds the reactions up the most, so the
+ * first value any of them has is their summed up state.
+ */
+export type SummedUpReactionState = (typeof SummedUpReactionState)[keyof typeof SummedUpReactionState];
+
+/**
  * The upload settings response schema.
  */
 export type UploadSettingsResponse = {
@@ -1759,6 +1828,10 @@ export type UploadedDelivery = {
    * The name of whoever delivered, the user or the machine client.
    */
   deliveredByName: string;
+  /**
+   * The machine client that delivered, null when a user did.
+   */
+  deliveredByClientId?: number | null;
   /**
    * The comment given with the delivery.
    */
@@ -1869,15 +1942,69 @@ export type GetApiV1CapabilitiesResponse = GetApiV1CapabilitiesResponses[keyof G
 export type GetApiV1DeliveryData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only deliveries made at or after this time (UTC), and before Geopilot.Api.Contracts.DeliveryQuery.To if set.
+     */
+    From?: string;
+    /**
+     * Only deliveries made before this time (UTC), and at or after Geopilot.Api.Contracts.DeliveryQuery.From if set.
+     */
+    To?: string;
+    /**
+     * Only deliveries for one of these mandates. At most 100.
+     */
+    MandateIds?: Array<number>;
+    /**
+     * Only deliveries made by one of these persons, or by one of the Geopilot.Api.Contracts.DeliveryQuery.MachineClientIds. At most 100.
+     */
+    UserIds?: Array<number>;
+    /**
+     * Only deliveries made by one of these machine clients, or by one of the Geopilot.Api.Contracts.DeliveryQuery.UserIds. At most 100.
+     */
+    MachineClientIds?: Array<number>;
+    /**
+     * Only deliveries whose transfers sum up to one of these states, as Geopilot.Api.Contracts.DeliveryResponse.ForwardingState
+     * shows it. A delivery without transfers matches none. At most 100.
+     */
+    ForwardingStates?: Array<SummedUpReactionState>;
+    /**
+     * Only deliveries whose notifications sum up to one of these states, as
+     * Geopilot.Api.Contracts.DeliveryResponse.NotificationState shows it. A delivery without notifications matches none. At most
+     * 100.
+     */
+    NotificationStates?: Array<SummedUpReactionState>;
+    /**
+     * Only deliveries whose id, written out, begins with these 1 to 9 digits: `12` matches 12, 120 and 1234, but
+     * not 312.
+     */
+    IdPrefix?: string;
+    /**
+     * The page to return, from 0 to 1,000,000, which keeps the offset of the page within a whole number.
+     */
+    Page?: number;
+    /**
+     * The number of deliveries per page, from 1 to 100.
+     */
+    PageSize?: number;
+  };
   url: "/api/v1/Delivery";
 };
 
+export type GetApiV1DeliveryErrors = {
+  /**
+   * The period ends before it starts, or the page, a filter or the id prefix is out of bounds.
+   */
+  400: ValidationProblemDetails;
+};
+
+export type GetApiV1DeliveryError = GetApiV1DeliveryErrors[keyof GetApiV1DeliveryErrors];
+
 export type GetApiV1DeliveryResponses = {
   /**
-   * A list of all deliveries.
+   * One page of deliveries, newest first.
    */
-  200: Array<DeliveryResponse>;
+  200: DeliveryPageResponse;
 };
 
 export type GetApiV1DeliveryResponse = GetApiV1DeliveryResponses[keyof GetApiV1DeliveryResponses];

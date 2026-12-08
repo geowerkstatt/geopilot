@@ -1,12 +1,11 @@
 import { FC } from "react";
 import { useTranslation } from "react-i18next";
 import { Stack } from "@mui/material";
-import { ReactionState } from "../../api/generated";
-import { reactionStateColor, reactionStateLabelKey } from "./reactionState.ts";
+import { reactionStateColor, reactionStateLabelKey, ShownReactionState } from "./reactionState.ts";
 import { ReactionStateIcon } from "./reactionStateIcon.tsx";
 
 interface ReactionStateLabelProps {
-  state: ReactionState;
+  state: ShownReactionState;
 }
 
 /** The state of a reaction, or of the reactions of one kind summed up, as an icon with its name. */

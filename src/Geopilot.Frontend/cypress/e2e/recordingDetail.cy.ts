@@ -9,8 +9,11 @@ import {
   RecordingOutcomeKind,
   RecordingStepResponse,
   StepState,
+  SummedUpReactionState,
 } from "../../src/api/generated";
-import { loginAsAdmin } from "./helpers/appHelpers";
+import { stubCapabilities } from "./helpers/adminHelpers";
+import { closeAlert, loginAsAdmin } from "./helpers/appHelpers";
+import { holdAnswersUntilClock, tickUntil } from "./helpers/clockHelpers";
 
 const jobId = "6f7cdfa3-c20a-44bc-bc6c-8771bfadcc8a";
 
@@ -27,16 +30,6 @@ const transferAttempt = {
   state: ReactionState.Done,
   message: { en: "Delivered to the target." },
 };
-
-// Moves the clock of the page on by the time between two loads until the check passes. The page sets its timer a
-// moment after an answer arrived, so a single tick could come before it.
-const tickUntil = (check: () => void) =>
-  cy.clock().then(clock =>
-    cy.wrap(null).should(() => {
-      clock.tick(15_000);
-      check();
-    }),
-  );
 
 // The seeded database holds no runs, so the run is answered from a fixture.
 describe("Recording", () => {
@@ -94,6 +87,28 @@ describe("Recording", () => {
       .should("have.text", "Machine client");
   });
 
+  it("says why the name of a machine client is no link once machine delivery is turned off", () => {
+    stubCapabilities({ machineDeliveryEnabled: false, hasMachineClients: true });
+    cy.visit(`/admin/recordings/${jobId}`);
+
+    cy.dataCy("summary-processedBy")
+      .find('[data-cy="userOrClient-machineClient"]')
+      .should("contain", "Service account geopilot-api (machine delivery turned off)")
+      .find("svg title")
+      .should("have.text", "Machine client");
+    cy.dataCy("summary-processedBy").find("a").should("not.exist");
+  });
+
+  it("adds no hint to the name of a machine client where the capabilities could not be read", () => {
+    // What the page gets where the capabilities cannot be read.
+    stubCapabilities({ machineDeliveryEnabled: false, hasMachineClients: false });
+    cy.visit(`/admin/recordings/${jobId}`);
+
+    cy.dataCy("summary-processedBy")
+      .should("contain", "Service account geopilot-api")
+      .and("not.contain", "machine delivery turned off");
+  });
+
   it("offers the reactions while they wait and shows their events once there are", () => {
     // The first attempt starts once the test says so; the page loads the run twice when it opens in development.
     let attempted = false;
@@ -103,11 +118,11 @@ describe("Recording", () => {
           attempted
             ? {
                 ...run,
-                forwardingState: ReactionState.Done,
+                forwardingState: SummedUpReactionState.Done,
                 notificationState: null,
                 reactionEvents: [transferAttempt],
               }
-            : { ...run, forwardingState: ReactionState.Pending, notificationState: null, reactionEvents: [] },
+            : { ...run, forwardingState: SummedUpReactionState.Pending, notificationState: null, reactionEvents: [] },
         ),
       );
     });
@@ -193,7 +208,7 @@ describe("Recording", () => {
         { method: "GET", pathname: `/api/v1/recording/${jobId}` },
         {
           ...run,
-          forwardingState: ReactionState.Done,
+          forwardingState: SummedUpReactionState.Done,
           reactionEvents: [
             transferAttempt,
             mailAttempt,
@@ -289,16 +304,9 @@ describe("Recording", () => {
     // The answer follows the test: the transfer waits, then loading fails, then the first attempt went through.
     let answer: "waiting" | "failing" | "attempted" = "waiting";
     const answers = { waiting: 0, failing: 0, attempted: 0 };
-    // The first answer waits for the test, so that the page sets its timer on the clock the test moves.
-    let requested = false;
-    let answerFirst: () => void = () => undefined;
-    const firstAnswerDue = new Promise<void>(resolve => {
-      answerFirst = resolve;
-    });
+    let startClock: () => void = () => undefined;
     cy.fixture("recording.json").then(run => {
-      cy.intercept({ method: "GET", pathname: `/api/v1/recording/${jobId}` }, async request => {
-        requested = true;
-        await firstAnswerDue;
+      startClock = holdAnswersUntilClock({ method: "GET", pathname: `/api/v1/recording/${jobId}` }, request => {
         answers[answer]++;
         if (answer === "failing") {
           request.reply({
@@ -308,14 +316,14 @@ describe("Recording", () => {
         } else if (answer === "attempted") {
           request.reply({
             ...run,
-            forwardingState: ReactionState.Done,
+            forwardingState: SummedUpReactionState.Done,
             notificationState: null,
             reactionEvents: [transferAttempt],
           });
         } else {
           request.reply({
             ...run,
-            forwardingState: ReactionState.Pending,
+            forwardingState: SummedUpReactionState.Pending,
             notificationState: null,
             reactionEvents: [],
           });
@@ -324,9 +332,7 @@ describe("Recording", () => {
     });
 
     cy.visit(`/admin/recordings/${jobId}#reactions`);
-    cy.wrap(null).should(() => expect(requested, "run requested").to.equal(true));
-    cy.clock(Date.now(), ["setTimeout", "clearTimeout"]);
-    cy.then(() => answerFirst());
+    cy.then(() => startClock());
     cy.dataCy("reactionEventsNone").should("be.visible");
 
     cy.then(() => {
@@ -339,6 +345,62 @@ describe("Recording", () => {
     tickUntil(() => expect(answers.attempted, "loads after the failed one").to.be.greaterThan(0));
 
     cy.dataCy("reactionEvent-0").should("be.visible");
+  });
+
+  it("reports loads that keep failing once, until one succeeds", () => {
+    // The answer follows the test: the transfer waits, then loading fails, then the first attempt failed and the
+    // transfer waits for the next one.
+    let answer: "waiting" | "failing" | "retrying" = "waiting";
+    const answers = { waiting: 0, failing: 0, retrying: 0 };
+    let startClock: () => void = () => undefined;
+    cy.fixture("recording.json").then(run => {
+      startClock = holdAnswersUntilClock({ method: "GET", pathname: `/api/v1/recording/${jobId}` }, request => {
+        answers[answer]++;
+        if (answer === "failing") {
+          request.reply({
+            statusCode: 500,
+            body: { title: "An error occurred while processing your request.", status: 500 },
+          });
+        } else {
+          const failedAttempt = {
+            ...transferAttempt,
+            state: ReactionState.Error,
+            message: { en: "The target did not answer." },
+          };
+          request.reply({
+            ...run,
+            forwardingState: answer === "retrying" ? SummedUpReactionState.Retrying : SummedUpReactionState.Pending,
+            notificationState: null,
+            reactionEvents: answer === "retrying" ? [failedAttempt] : [],
+          });
+        }
+      });
+    });
+
+    cy.visit(`/admin/recordings/${jobId}#reactions`);
+    cy.then(() => startClock());
+    cy.dataCy("reactionEventsNone").should("be.visible");
+
+    cy.then(() => {
+      answer = "failing";
+    });
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(0));
+    closeAlert("An error occurred while loading the recording");
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(1));
+
+    cy.then(() => {
+      answer = "retrying";
+    });
+    tickUntil(() => expect(answers.retrying, "loads after the failed ones").to.be.greaterThan(0));
+    cy.dataCy("reactionEvent-0").should("be.visible");
+    // The second failure in a row showed no message of its own.
+    cy.contains("An error occurred while loading the recording").should("not.exist");
+
+    cy.then(() => {
+      answer = "failing";
+    });
+    tickUntil(() => expect(answers.failing, "loads that failed").to.be.greaterThan(2));
+    cy.contains("An error occurred while loading the recording").should("be.visible");
   });
 
   it("opens another attempt of the delivery on its own page and the same tab", () => {
@@ -527,6 +589,64 @@ describe("Recording", () => {
         .should("contain", "created during processing")
         .and("not.contain", "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08")
         .and("not.contain", "not computed");
+    });
+  });
+
+  describe("with a binding a step read", () => {
+    // A whole reference data mapping as the protocol records it, uncut and far longer than a row should grow.
+    const entries = Array.from({ length: 40 }, (_, index) => ({
+      scope: `${7303 + index}`,
+      refDataUris: [`ilidata:dmav_LFP3_${7303 + index}`],
+      comment: null,
+    }));
+
+    beforeEach(() => {
+      cy.fixture("recording.json").then(run => {
+        cy.intercept(
+          { method: "GET", pathname: `/api/v1/recording/${jobId}` },
+          {
+            ...run,
+            steps: run.steps.map((step: RecordingStepResponse) => ({
+              ...step,
+              inputs: [
+                {
+                  parameter: "refMappings",
+                  origin: InputOrigin.Binding,
+                  reference: "refMapping",
+                  kind: InputKind.Value,
+                  value: JSON.stringify(entries),
+                },
+              ],
+            })),
+          },
+        );
+      });
+      cy.visit(`/admin/recordings/${jobId}`);
+      cy.dataCy("recordingStep-validation").find("[aria-expanded]").click();
+    });
+
+    it("names the binding as the source of the input", () => {
+      cy.dataCy("recordingStep-validation")
+        .contains("tr", "refMappings")
+        .should("contain", "Binding")
+        .contains(/^refMapping$/)
+        .should("be.visible");
+    });
+
+    it("keeps the whole mapping in a cell of limited height that scrolls by keyboard too", () => {
+      cy.dataCy("recordingStep-validation")
+        .find('[data-cy="bindingValue"]')
+        .should("be.visible")
+        .and("have.attr", "tabindex", "0")
+        .and("have.attr", "aria-label", "refMappings")
+        .and("contain", "ilidata:dmav_LFP3_7342")
+        .then($value => {
+          const value = $value[0];
+          expect(value.clientHeight, "height of the cell").to.be.at.most(200);
+          expect(value.scrollHeight, "height of the whole mapping").to.be.greaterThan(value.clientHeight);
+        })
+        .focus()
+        .should("have.focus");
     });
   });
 });

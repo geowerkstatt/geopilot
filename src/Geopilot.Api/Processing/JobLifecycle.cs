@@ -7,19 +7,25 @@ using Geopilot.Pipeline.Process;
 using Geopilot.PipelineCore.Pipeline;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using System.Collections.Concurrent;
 using System.Threading.Channels;
 
 namespace Geopilot.Api.Processing;
 
 /// <summary>
 /// The only writer of a processing job's state. Callers report what happened to a job (it was started, its
-/// preflight passed or failed, its run finished, its retention ran out) and the lifecycle carries out every
-/// consequence: the state change, the execution protocol, the disposal of the pipeline, the release of the upload
-/// and the machine delivery. Which of them an outcome triggers is decided by <see cref="Decide"/>; what follows
-/// every event happens without asking.
+/// preflight passed, failed or was interrupted, its run finished, its retention ran out) and the lifecycle carries
+/// out every consequence: the state change, the execution protocol, the disposal of the pipeline, the release of the
+/// upload and the machine delivery. Which of them an outcome triggers is decided by <see cref="Decide"/>; what
+/// follows every event happens without asking.
 /// </summary>
 public class JobLifecycle
 {
+    /// <summary>
+    /// Why a job is aborted whose run the database no longer considers alive.
+    /// </summary>
+    internal const string HeartbeatLost = "heartbeat lost";
+
     private readonly ILogger<JobLifecycle> logger;
     private readonly IProcessingJobStore jobStore;
     private readonly IPipelineFactory pipelineFactory;
@@ -28,7 +34,107 @@ public class JobLifecycle
     private readonly RefMappingOptions refMappingOptions;
     private readonly IServiceScopeFactory serviceScopeFactory;
 
-    private sealed record RefMappings(IReadOnlyList<RefMappingEntry> Entries) : IRefMappings;
+    private readonly ConcurrentDictionary<Guid, HeldJob> heldJobs = new();
+
+    private sealed class HeldJob : IDisposable
+    {
+        private readonly CancellationTokenSource abort = new();
+        private string? reason;
+
+        public CancellationToken Token => abort.Token;
+
+        public string? Reason => Volatile.Read(ref reason);
+
+        public void Abort(string abortReason)
+        {
+            Interlocked.CompareExchange(ref reason, abortReason, null);
+            try
+            {
+                // The token turns cancelled at once, its callbacks run on the thread pool: one that blocks or throws,
+                // such as the cancel request of a database command, must not hold up the heartbeat that aborts.
+                _ = abort.CancelAsync();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The job was released meanwhile, so there is nothing left to abort.
+            }
+        }
+
+        public void Dispose() => abort.Dispose();
+    }
+
+    /// <summary>
+    /// The time the protocol writes at the end of a job may take: unbounded, but five seconds once the host shuts down,
+    /// also when the shutdown begins while they run, so a slow database does not use up the time for stopping.
+    /// </summary>
+    private sealed class ProtocolBudget : IDisposable
+    {
+        // shortcut: fixed budget, derive it from the remaining shutdown time if 5 s turns out wrong.
+        private static readonly TimeSpan AfterShutdown = TimeSpan.FromSeconds(5);
+
+        private readonly CancellationTokenSource source = new();
+        private readonly CancellationTokenRegistration registration;
+
+        public ProtocolBudget(CancellationToken shutdown) =>
+            registration = shutdown.Register(() => source.CancelAfter(AfterShutdown));
+
+        public CancellationToken Token => source.Token;
+
+        // The registration first: disposing it waits for a callback that still uses the source.
+        public void Dispose()
+        {
+            registration.Dispose();
+            source.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The jobs this instance still holds: from the moment <see cref="StartAsync"/> has recorded the start until their
+    /// end has been carried out (<see cref="RunFinishedAsync"/>, <see cref="PreflightFailedAsync"/> or
+    /// <see cref="PreflightInterruptedAsync"/>). A snapshot.
+    /// </summary>
+    public IReadOnlyCollection<Guid> HeldJobIds => heldJobs.Keys.ToArray();
+
+    /// <summary>
+    /// The token that is cancelled when <see cref="Abort"/> is called for the job, or <see cref="CancellationToken.None"/>
+    /// for a job this instance does not hold.
+    /// </summary>
+    /// <param name="jobId">The job.</param>
+    /// <returns>The abort token of the job.</returns>
+    public CancellationToken AbortTokenOf(Guid jobId) =>
+        heldJobs.TryGetValue(jobId, out var held) ? held.Token : CancellationToken.None;
+
+    /// <summary>
+    /// The reason given to <see cref="Abort"/> for the job, or <see langword="null"/> if it was not aborted or is not held.
+    /// </summary>
+    /// <param name="jobId">The job.</param>
+    /// <returns>The reason, if any.</returns>
+    public string? AbortReasonOf(Guid jobId) =>
+        heldJobs.TryGetValue(jobId, out var held) ? held.Reason : null;
+
+    /// <summary>
+    /// Cancels the abort token of each held job in the list and remembers the reason (the first one, if a job is
+    /// aborted twice). Jobs that are not held are ignored.
+    /// </summary>
+    /// <param name="jobIds">The jobs to abort.</param>
+    /// <param name="reason">Why they are aborted.</param>
+    public void Abort(IEnumerable<Guid> jobIds, string reason)
+    {
+        ArgumentNullException.ThrowIfNull(jobIds);
+        ArgumentNullException.ThrowIfNull(reason);
+
+        foreach (var jobId in jobIds)
+        {
+            if (heldJobs.TryGetValue(jobId, out var held))
+                held.Abort(reason);
+        }
+    }
+
+    private void ReleaseHold(Guid jobId)
+    {
+        if (heldJobs.TryRemove(jobId, out var held))
+            held.Dispose();
+    }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="JobLifecycle"/> class.
@@ -56,10 +162,12 @@ public class JobLifecycle
 
     /// <summary>
     /// Starts a job for an upload against a mandate the caller has checked: creates the job, instantiates its
-    /// pipeline with what the host binds to the job (the reference data mapping, where the installation maintains
-    /// it), attaches it, records the start in the execution protocol and hands the job to the preflight. A
-    /// start that fails once the job exists leaves no job behind: it is removed again and its pipeline disposed,
-    /// while the upload stays for another start.
+    /// pipeline with what the host binds to the processing (the reference data mapping, where the installation
+    /// maintains it, read only once a step asks for it, see <see cref="CreateJobBindings"/>), attaches it, records the
+    /// start in the execution protocol and hands the job to the preflight. From the lock
+    /// on the upload to the start record it is one transaction, so of two starts of the same upload, on whichever
+    /// instances, the later one finds the run of the earlier. A start that fails once the job exists leaves no job
+    /// behind: it is removed again and its pipeline disposed, while the upload stays for another start.
     /// </summary>
     /// <param name="upload">The upload whose files the job processes.</param>
     /// <param name="mandate">The mandate the upload is processed against.</param>
@@ -71,9 +179,9 @@ public class JobLifecycle
     /// whose delivery is created by hand, if at all.</param>
     /// <returns>The pending job with its pipeline attached.</returns>
     /// <exception cref="ArgumentException">If <paramref name="deliveryFields"/> come without a
-    /// <paramref name="supplier"/> to create the delivery for.</exception>
-    /// <exception cref="JobAlreadyActiveException">If a job for the upload is still pending or running. Nothing
-    /// was created then.</exception>
+    /// <paramref name="supplier"/> to create the delivery for, or the upload no longer exists.</exception>
+    /// <exception cref="JobAlreadyActiveException">If a run of the upload is still alive (see <see cref="Liveness"/>),
+    /// on whichever instance. Nothing was created then.</exception>
     /// <remarks>
     /// Whatever creating the pipeline or writing the start record throws is rethrown: accepting a job is a promise,
     /// and without the record nothing could account for it (see <see cref="IRecorder"/>).
@@ -98,18 +206,24 @@ public class JobLifecycle
         try
         {
             using var scope = serviceScopeFactory.CreateScope();
-            var usedBindingTypes = pipelineFactory.GetUsedBindingTypes(pipelineId);
-            var bindings = await ReadJobBindingsAsync(scope.ServiceProvider, usedBindingTypes);
+            var context = scope.ServiceProvider.GetRequiredService<Context>();
+
+            // A transaction the context already has, as in the tests, is joined instead.
+            await using var transaction = context.Database.CurrentTransaction is null ? await context.Database.BeginTransactionAsync() : null;
+            await LockUploadForStartAsync(scope.ServiceProvider, context, upload.Id);
 
             // Instantiated up front (without files), so the status response can render the pipeline's steps
             // while preflight runs. The pipeline is started once preflight passes.
-            pipeline = pipelineFactory.CreatePipeline(pipelineId, job.Id, bindings);
+            pipeline = pipelineFactory.CreatePipeline(pipelineId, job.Id, CreateJobBindings(job.Id));
             jobWithPipeline = jobStore.AttachPipeline(job.Id, pipeline, mandate.Id);
 
             // Not through CarryOutAsync, which would swallow the failure: the record must exist before anything
             // can crash the job.
             await scope.ServiceProvider.GetRequiredService<IRecorder>()
-                .RecordJobStartedAsync(jobWithPipeline, mandate, supplier, upload, bindings.ToSnapshotJson());
+                .RecordJobStartedAsync(jobWithPipeline, mandate, supplier, upload);
+
+            if (transaction is not null)
+                await transaction.CommitAsync();
         }
         catch
         {
@@ -118,69 +232,113 @@ public class JobLifecycle
             throw;
         }
 
+        // Only now, with the first heartbeat written: the heartbeat aborts a held job whose run it cannot find alive.
+        heldJobs[job.Id] = new HeldJob();
         await preflightQueue.WriteAsync(new PreflightRequest(job.Id, upload.Id));
         return jobWithPipeline;
     }
 
     /// <summary>
-    /// Reads what the host binds to a job that starts now. A binding that no step receives is not read. The job
-    /// keeps what was read, so an entry changed later does not reach a job that already started.
+    /// Locks the upload for the transaction of a start, so a second start of it waits for the first on whichever
+    /// instance, and refuses the start while a run of the upload is alive. A dead or settled run does not hold its upload.
     /// </summary>
-    internal async Task<PipelineJobBindings> ReadJobBindingsAsync(IServiceProvider services, IReadOnlySet<Type> usedBindingTypes)
+    /// <exception cref="ArgumentException">If the upload no longer exists.</exception>
+    /// <exception cref="JobAlreadyActiveException">If a run of the upload is alive.</exception>
+    private static async Task LockUploadForStartAsync(IServiceProvider services, Context context, Guid uploadId)
     {
-        var bindings = new List<object>();
+        if (!await services.GetRequiredService<IUploadStore>().LockUploadAsync(uploadId))
+            throw new ArgumentException($"Upload with id <{uploadId}> not found.", nameof(uploadId));
 
-        if (refMappingOptions.Enabled && usedBindingTypes.Contains(typeof(IRefMappings)))
-        {
-            // Not disposed here: the scope owns the context, and the recorder resolves the same instance afterwards.
-            var context = services.GetRequiredService<Context>();
-            var entries = await context.RefMappings
-                .AsNoTracking()
-                .OrderBy(entry => entry.Id)
-                .Select(entry => new RefMappingEntry(entry.Scope, entry.RefDataUris, entry.Comment))
-                .ToListAsync();
-            bindings.Add(new RefMappings(entries));
-        }
+        if (await context.Recordings.Where(r => r.UploadId == uploadId).WhereAlive(context.Deliveries.IgnoreQueryFilters()).AnyAsync())
+            throw new JobAlreadyActiveException(uploadId);
+    }
 
-        return bindings.Count == 0 ? PipelineJobBindings.None : new PipelineJobBindings(bindings);
+    /// <summary>
+    /// What the host binds to a processing that starts now: the reference data mapping, where the installation
+    /// maintains it. Nothing is read yet. The first step that asks for the mapping reads it, and every later step of
+    /// the processing gets the same entries, also when one changes in between.
+    /// </summary>
+    /// <param name="jobId">The job of the processing.</param>
+    internal PipelineJobBindings CreateJobBindings(Guid jobId)
+    {
+        if (!refMappingOptions.Enabled)
+            return PipelineJobBindings.None;
+
+        var entries = new Lazy<Task<IReadOnlyList<RefMappingEntry>>>(ReadRefMappingsAsync);
+        return PipelineJobBindings.None.With<IRefMappings>(parameter =>
+            new StepRefMappings(cancellationToken => entries.Value.WaitAsync(cancellationToken), jobId, parameter, serviceScopeFactory, logger));
+    }
+
+    // Without the token of a step, so a step that gives up waiting does not fail the steps after it.
+    private async Task<IReadOnlyList<RefMappingEntry>> ReadRefMappingsAsync()
+    {
+        using var scope = serviceScopeFactory.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<Context>().RefMappings
+            .AsNoTracking()
+            .OrderBy(entry => entry.Id)
+            .Select(entry => new RefMappingEntry(entry.Scope, entry.RefDataUris, entry.Comment))
+            .ToListAsync();
     }
 
     /// <summary>
     /// Reports that the pipeline of a job stopped running, however it ended, or that a host shutdown ended the job
     /// before its run began (<see cref="RunOutcome.ShutDown"/>), and carries out every consequence: the job's
-    /// terminal state, the machine delivery, the execution protocol, the disposal of the pipeline and, as
-    /// <see cref="Decide"/> says, the release of the upload. Apart from its argument checks it never throws: each
+    /// terminal state, the machine delivery (not for a job that was aborted), the execution protocol, the disposal
+    /// of the pipeline and, as <see cref="Decide"/> says, the release of the upload. A job aborted by then ends
+    /// <see cref="RunOutcome.Interrupted"/> with the reason of the abort, whatever its run reported. A run the
+    /// database no longer considers alive ends like an aborted one and stays dead (see <see cref="ConfirmRunAsync"/>),
+    /// and a run whose terminal state could not be written keeps its upload, as does an attempt for which neither its
+    /// delivery nor the reason it failed could be written. Apart from its argument checks it never throws: each
     /// consequence is guarded on its own, because the caller is the processing or the preflight loop, which an
     /// escaping exception would stop.
     /// </summary>
     /// <param name="pipeline">The pipeline whose run ended. It is disposed here.</param>
     /// <param name="runOutcome">How the run ended.</param>
     /// <param name="cancellationToken">Signals a host shutdown: it cuts the machine delivery short and limits the
-    /// protocol write to a short budget.</param>
+    /// protocol writes to a short budget.</param>
     public async Task RunFinishedAsync(IPipeline pipeline, RunOutcome runOutcome, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(pipeline);
         ArgumentNullException.ThrowIfNull(runOutcome);
 
         var jobId = pipeline.JobId;
-        var job = jobStore.GetJob(jobId);
-        var decision = Decide(runOutcome);
+        try
+        {
+            var job = jobStore.GetJob(jobId);
+            using var protocolBudget = new ProtocolBudget(cancellationToken);
+            var runAlive = await ConfirmRunAsync(jobId, protocolBudget.Token);
 
-        if (!jobStore.TryPipelineFinished(jobId, decision.State))
-            logger.LogWarning("Job <{JobId}> did not successfully transition to <{State}>: it is unknown or has already ended.", jobId, decision.State);
+            // An abort after the run's last check ends it all the same, also while the run still lives, so the attempt
+            // of an aborted job settles as cancelled instead of waiting for a delivery it never gets.
+            var abortReason = AbortReasonOf(jobId);
+            var outcome = runAlive && abortReason is null ? runOutcome : new RunOutcome.Interrupted(abortReason ?? HeartbeatLost);
+            var decision = Decide(outcome);
 
-        if (decision.State.IsDeliverable() && job?.DeliveryIntent is { } deliveryIntent)
-            await CreateDeliveryAsync(jobId, deliveryIntent, cancellationToken);
+            if (!jobStore.TryPipelineFinished(jobId, decision.State))
+                logger.LogWarning("Job <{JobId}> did not successfully transition to <{State}>: it is unknown or has already ended.", jobId, decision.State);
 
-        // During a shutdown a slow database must not use up the time the host grants for stopping.
-        // shortcut: fixed budget, derive it from the remaining shutdown time if 5 s turns out wrong.
-        using var protocolCts = cancellationToken.IsCancellationRequested ? new CancellationTokenSource(TimeSpan.FromSeconds(5)) : new CancellationTokenSource();
-        await RecordProtocolAsync(jobId, recorder => recorder.RecordRunFinishedAsync(jobId, pipeline.Steps, decision.State, DescribeFailure(runOutcome), protocolCts.Token));
+            // The terminal state goes first: the delivery gate reads it from the protocol.
+            var recorded = false;
+            if (runAlive)
+                await RecordProtocolAsync(jobId, async recorder => recorded = await recorder.RecordRunFinishedAsync(jobId, pipeline.Steps, decision.State, outcome.Kind, DescribeFailure(outcome), protocolBudget.Token));
 
-        DisposePipeline(jobId, pipeline);
+            // Not for a job aborted meanwhile, whose upload another instance may already process again. An attempt
+            // nobody may deliver needs no delivery to settle (see Liveness).
+            var settled = true;
+            if (recorded && decision.State.IsDeliverable() && job?.DeliveryIntent is { } deliveryIntent && AbortReasonOf(jobId) is null)
+                settled = await CreateDeliveryAsync(jobId, deliveryIntent, cancellationToken) || !job.MayDeliver;
 
-        if (decision.ReleaseUpload)
-            await ReleaseUploadAsync(jobId, job?.UploadId);
+            DisposePipeline(jobId, pipeline);
+
+            // Without its terminal state the run reads dead soon, and so does an attempt without its delivery or the
+            // reason it failed, so its upload stays for another start.
+            if (recorded && settled && decision.ReleaseUpload)
+                await ReleaseUploadAsync(jobId, job?.UploadId);
+        }
+        finally
+        {
+            ReleaseHold(jobId);
+        }
     }
 
     /// <summary>
@@ -190,44 +348,143 @@ public class JobLifecycle
     /// <param name="jobId">The job whose preflight passed.</param>
     /// <param name="scanResult">The outcome of the scan.</param>
     /// <param name="pipelineFiles">The uploaded files the run reads, registered but not fetched yet.</param>
+    /// <param name="cancellationToken">Stops the preflight while the outcome is recorded.</param>
     /// <exception cref="ArgumentException">If the job is unknown.</exception>
     /// <exception cref="InvalidOperationException">If the job is no longer pending or cannot be queued. The
     /// preflight reports such a job through <see cref="PreflightFailedAsync"/>, so it does not stay pending
     /// unnoticed.</exception>
-    public async Task PreflightPassedAsync(Guid jobId, ScanResult scanResult, IReadOnlyList<IPipelineFile> pipelineFiles)
+    /// <exception cref="RecordingUnavailableException">If the execution protocol could not record that the preflight
+    /// passed. The job is not queued then, and the preflight reports it through
+    /// <see cref="PreflightInterruptedAsync"/>.</exception>
+    /// <exception cref="OperationCanceledException">If <paramref name="cancellationToken"/> stopped the preflight
+    /// before the outcome was recorded. The job is not queued then.</exception>
+    public async Task PreflightPassedAsync(Guid jobId, ScanResult scanResult, IReadOnlyList<IPipelineFile> pipelineFiles, CancellationToken cancellationToken = default)
     {
-        await RecordProtocolAsync(jobId, recorder => recorder.RecordScanOutcomeAsync(jobId, scanResult));
+        // Not through RecordProtocolAsync, which would swallow the failure: the status of the job is read from this
+        // record, so a job the protocol cannot hold must not be queued.
+        using var scope = serviceScopeFactory.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<IRecorder>().RecordPreflightPassedAsync(jobId, scanResult, cancellationToken);
+
         jobStore.EnqueueForProcessing(jobId, pipelineFiles);
     }
 
     /// <summary>
     /// Reports that the preflight of a job failed and carries out what always follows: the failure, and the scan
     /// outcome if a scan ran, go into the execution protocol, the job turns <see cref="ProcessingState.Failed"/>,
-    /// its pipeline is disposed and its upload released right away. Never throws, because the caller is the
-    /// preflight loop.
+    /// its pipeline is disposed and its upload released right away, unless the job was aborted. A run the database no
+    /// longer considers alive ends like an interrupted preflight instead and stays dead (see
+    /// <see cref="ConfirmRunAsync"/>). Never throws, because the caller is the preflight loop.
     /// </summary>
     /// <param name="jobId">The job whose preflight failed.</param>
     /// <param name="failureReason">Why the preflight failed, as written to the execution protocol.</param>
     /// <param name="scanResult">The outcome of the scan if one ran, otherwise <see langword="null"/>.</param>
-    public async Task PreflightFailedAsync(Guid jobId, string failureReason, ScanResult? scanResult)
+    /// <param name="cancellationToken">Signals a host shutdown: it limits the confirmation of the run to a short budget.</param>
+    public async Task PreflightFailedAsync(Guid jobId, string failureReason, ScanResult? scanResult, CancellationToken cancellationToken)
     {
-        var job = jobStore.GetJob(jobId);
-
-        await RecordProtocolAsync(jobId, async recorder =>
+        try
         {
-            if (scanResult is not null)
-                await recorder.RecordScanOutcomeAsync(jobId, scanResult);
+            var job = jobStore.GetJob(jobId);
+            using var protocolBudget = new ProtocolBudget(cancellationToken);
+            var runAlive = await ConfirmRunAsync(jobId, protocolBudget.Token);
 
-            await recorder.RecordPreflightFailedAsync(jobId, failureReason);
-        });
+            await RecordProtocolAsync(jobId, async recorder =>
+            {
+                if (scanResult is not null)
+                    await recorder.RecordScanOutcomeAsync(jobId, scanResult);
 
-        if (!jobStore.TryMarkAsFailed(jobId))
-            logger.LogWarning("Job <{JobId}> was not marked as failed: it is unknown or already in a terminal state.", jobId);
+                if (runAlive)
+                    await recorder.RecordPreflightFailedAsync(jobId, failureReason);
+            });
 
-        // The pipeline was instantiated up front but never queued, so no run will dispose it.
-        DisposePipeline(jobId, job?.Pipeline);
+            var marked = runAlive ? jobStore.TryMarkAsFailed(jobId) : jobStore.TryMarkAsCancelled(jobId);
+            if (!marked)
+                logger.LogWarning("Job <{JobId}> was not marked as ended: it is unknown or already in a terminal state.", jobId);
 
-        await ReleaseUploadAsync(jobId, job?.UploadId);
+            // The pipeline was instantiated up front but never queued, so no run will dispose it.
+            DisposePipeline(jobId, job?.Pipeline);
+
+            if (runAlive)
+                await ReleaseUploadAsync(jobId, job?.UploadId);
+        }
+        finally
+        {
+            ReleaseHold(jobId);
+        }
+    }
+
+    /// <summary>
+    /// Reports that the preflight of a job was interrupted because the database failed it (the upload could not be read,
+    /// or the execution protocol could not record that the preflight passed, see
+    /// <see cref="RecordingUnavailableException"/>), and carries out what follows. Nothing is wrong with the upload, so
+    /// the job ends like after a timeout: the protocol gets its terminal state as far as the database
+    /// allows and the run is still alive (see <see cref="ConfirmRunAsync"/>), the job turns
+    /// <see cref="ProcessingState.Cancelled"/>, its pipeline is disposed, and its upload stays for another start until
+    /// the age-based sweep in UploadCleanupService collects it. Never throws, because the caller is the preflight loop.
+    /// </summary>
+    /// <param name="jobId">The job whose preflight was interrupted.</param>
+    /// <param name="reason">Why, as written to the execution protocol.</param>
+    /// <param name="cancellationToken">Signals a host shutdown: it limits the protocol writes to a short budget.</param>
+    public async Task PreflightInterruptedAsync(Guid jobId, string reason, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var job = jobStore.GetJob(jobId);
+            using var protocolBudget = new ProtocolBudget(cancellationToken);
+
+            if (await ConfirmRunAsync(jobId, protocolBudget.Token))
+                await RecordProtocolAsync(jobId, recorder => recorder.RecordRunFinishedAsync(jobId, job?.Pipeline?.Steps ?? [], ProcessingState.Cancelled, RunOutcomeKind.Interrupted, reason, protocolBudget.Token));
+
+            if (!jobStore.TryMarkAsCancelled(jobId))
+                logger.LogWarning("Job <{JobId}> was not marked as cancelled: it is unknown or already in a terminal state.", jobId);
+
+            // The pipeline was instantiated up front but never queued, so no run will dispose it.
+            DisposePipeline(jobId, job?.Pipeline);
+        }
+        finally
+        {
+            ReleaseHold(jobId);
+        }
+    }
+
+    /// <summary>
+    /// Confirms the run of a job whose end is about to be carried out with one more heartbeat, which only a run that is
+    /// still alive gets. Otherwise the job is aborted: an instance that stood still for longer than
+    /// <see cref="Liveness.DeadAfter"/>, a frozen container for instance, must neither revive a run the others consider
+    /// dead nor release an upload another instance may already process again. A database that is unavailable is not
+    /// taken for a dead run, so a short outage does not discard the result of a healthy run: the heartbeat is tried
+    /// again until the job is aborted, which the heartbeat service does once <see cref="Liveness.AbortAfter"/> has
+    /// passed without a write, or until <paramref name="cancellationToken"/> ends the wait.
+    /// </summary>
+    /// <returns>Whether the run is still alive; <see langword="false"/> also when the wait for the database ended.</returns>
+    private async Task<bool> ConfirmRunAsync(Guid jobId, CancellationToken cancellationToken)
+    {
+        // Checked between the rounds only: a job aborted before its end must still get its terminal state, if it lives.
+        var abortToken = AbortTokenOf(jobId);
+        while (true)
+        {
+            try
+            {
+                using var scope = serviceScopeFactory.CreateScope();
+                if (await scope.ServiceProvider.GetRequiredService<IRecorder>().RecordHeartbeatAsync(jobId, cancellationToken))
+                    return true;
+
+                break;
+            }
+            catch (RecordingUnavailableException ex) when (!abortToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                // Each round already tried three times, with the pauses of the recorder.
+                logger.LogWarning(ex, "The run of job <{JobId}> could not be confirmed while the database is unavailable; trying again.", jobId);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not confirm the run of job <{JobId}>.", jobId);
+                break;
+            }
+        }
+
+        logger.LogError("The run of job <{JobId}> could not be confirmed alive; aborting the job, which keeps its upload and records no end.", jobId);
+        Abort([jobId], HeartbeatLost);
+        return false;
     }
 
     /// <summary>
@@ -245,8 +502,12 @@ public class JobLifecycle
     /// Nothing else answers that caller, who polls the attempt, so a refusal or an error is recorded on the job and in
     /// the execution protocol instead of only being logged.
     /// </summary>
-    private Task CreateDeliveryAsync(Guid jobId, DeliveryIntent deliveryIntent, CancellationToken cancellationToken) =>
-        CarryOutAsync(jobId, "create the delivery", LogLevel.Warning, async services =>
+    /// <returns>Whether the attempt has its answer in the database: the delivery exists, the reason it was not created
+    /// is recorded, or the data allow none.</returns>
+    private async Task<bool> CreateDeliveryAsync(Guid jobId, DeliveryIntent deliveryIntent, CancellationToken cancellationToken)
+    {
+        var answered = false;
+        await CarryOutAsync(jobId, "create the delivery", LogLevel.Warning, async services =>
         {
             DeliveryCreationResult result;
             try
@@ -257,7 +518,7 @@ public class JobLifecycle
             catch (Exception ex)
             {
                 // Otherwise the attempt would report a delivery in progress until the job is retired.
-                await RecordDeliveryFailureAsync(jobId, DeliveryCreationResult.UnexpectedFailureDescription);
+                answered = await RecordDeliveryFailureAsync(jobId, DeliveryCreationResult.UnexpectedFailureDescription);
                 logger.LogError(ex, "Creating the delivery for job <{JobId}> failed unexpectedly.", jobId);
                 return;
             }
@@ -265,35 +526,43 @@ public class JobLifecycle
             switch (result.Status)
             {
                 case DeliveryCreationStatus.Created:
+                    answered = true;
                     logger.LogInformation("Created delivery <{DeliveryId}> for job <{JobId}>.", result.DeliveryId, jobId);
                     break;
 
                 case DeliveryCreationStatus.AlreadyDelivered:
+                    answered = true;
                     logger.LogInformation("Job <{JobId}> was already delivered as <{DeliveryId}>, so the attempt adopts it.", jobId, result.DeliveryId);
                     break;
 
                 case DeliveryCreationStatus.JobNotDeliverable:
                     // Data that did not pass: the run's own state already says so, and the attempt reports it as
                     // rejected rather than as a failed creation.
+                    answered = true;
                     logger.LogInformation("Job <{JobId}> did not allow a delivery, so none was created.", jobId);
                     break;
 
                 default:
-                    await RecordDeliveryFailureAsync(jobId, result.DescribeFailure());
+                    answered = await RecordDeliveryFailureAsync(jobId, result.DescribeFailure());
                     logger.LogWarning("Could not create the delivery for job <{JobId}>: {Status}.", jobId, result.Status);
                     break;
             }
         });
+        return answered;
+    }
 
     /// <summary>
     /// Records why geopilot could not create the delivery: on the job, for the caller polling the attempt, and in the
     /// execution protocol, which keeps it beyond the job's retention. The protocol write takes a scope of its own,
     /// so it does not save along whatever the failed creation left in its database context.
     /// </summary>
-    private async Task RecordDeliveryFailureAsync(Guid jobId, string reason)
+    /// <returns>Whether the execution protocol kept the reason.</returns>
+    private async Task<bool> RecordDeliveryFailureAsync(Guid jobId, string reason)
     {
         jobStore.RecordDeliveryFailure(jobId, reason);
-        await RecordProtocolAsync(jobId, recorder => recorder.RecordDeliveryFailedAsync(jobId, reason));
+        var recorded = false;
+        await RecordProtocolAsync(jobId, async recorder => recorded = await recorder.RecordDeliveryFailedAsync(jobId, reason));
+        return recorded;
     }
 
     /// <summary>
@@ -348,6 +617,7 @@ public class JobLifecycle
         RunOutcome.TimedOut => $"Job timed out after {processingOptions.JobTimeout}.",
         RunOutcome.ShutDown => "host shutdown",
         RunOutcome.Crashed crashed => crashed.Reason,
+        RunOutcome.Interrupted interrupted => interrupted.Reason,
         RunOutcome.Completed { State: ProcessingState.Pending or ProcessingState.Running } completed => $"The pipeline returned in the non-terminal state <{completed.State}>.",
         _ => null,
     };
@@ -355,10 +625,12 @@ public class JobLifecycle
     /// <summary>
     /// Releases the uploaded files of the job. Only a known job carries the upload id. The release is a network
     /// call to the upload storage; the age-based sweep in UploadCleanupService picks up whatever it leaves behind.
+    /// A job that was aborted (<see cref="Abort"/>) keeps its upload whatever its outcome, even when the abort came
+    /// after the outcome: another instance may already process the same upload again.
     /// </summary>
     private async Task ReleaseUploadAsync(Guid jobId, Guid? uploadId)
     {
-        if (uploadId is not { } id)
+        if (uploadId is not { } id || AbortReasonOf(jobId) is not null)
             return;
 
         await CarryOutAsync(jobId, "release the upload", LogLevel.Error, services =>
@@ -369,10 +641,12 @@ public class JobLifecycle
     /// Decides what an outcome means for its job. A run that failed or was restricted by its own logic, a
     /// crashing process included, would end the same way a second time, so its upload goes right away. So does
     /// the upload of a deliverable run, whose delivery files are staged by now. A run that was
-    /// <see cref="ProcessingState.Cancelled"/> (job timeout, host shutdown) says nothing about the data, so its
-    /// upload stays for a second start until the age-based sweep in UploadCleanupService collects it. A failed
-    /// preflight always releases its upload right away (<see cref="PreflightFailedAsync"/>), so it needs no
-    /// decision.
+    /// <see cref="ProcessingState.Cancelled"/> (job timeout, host shutdown, interrupted because the execution
+    /// protocol could not record it or the job was aborted) says nothing about the data, so its upload stays for a
+    /// second start until the age-based sweep in UploadCleanupService collects it. A preflight that failed always
+    /// releases its upload right away (<see cref="PreflightFailedAsync"/>) and an interrupted one always keeps it
+    /// (<see cref="PreflightInterruptedAsync"/>), so neither needs a decision. An aborted job keeps its upload in any
+    /// case (see <see cref="ReleaseUploadAsync"/>).
     /// </summary>
     internal static JobDecision Decide(RunOutcome runOutcome) => runOutcome switch
     {
@@ -384,7 +658,7 @@ public class JobLifecycle
 
         RunOutcome.Completed(ProcessingState.Failed) => new JobDecision(ProcessingState.Failed, ReleaseUpload: true),
 
-        RunOutcome.Completed(ProcessingState.Cancelled) or RunOutcome.TimedOut or RunOutcome.ShutDown => new JobDecision(ProcessingState.Cancelled, ReleaseUpload: false),
+        RunOutcome.Completed(ProcessingState.Cancelled) or RunOutcome.TimedOut or RunOutcome.ShutDown or RunOutcome.Interrupted => new JobDecision(ProcessingState.Cancelled, ReleaseUpload: false),
 
         // A pipeline that returns without a terminal state is a defect in our code, so it ends like a crash.
         RunOutcome.Crashed or RunOutcome.Completed(ProcessingState.Pending or ProcessingState.Running) => new JobDecision(ProcessingState.Failed, ReleaseUpload: true),

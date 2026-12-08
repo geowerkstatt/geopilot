@@ -297,6 +297,11 @@ public class FileDropChannelTest
     {
         public string Name => name;
 
+        public string Sha256 => string.Empty;
+
+        public Task<long> GetSizeAsync(CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The file drop reads no size.");
+
         public Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
             => Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes(content)));
     }
@@ -305,7 +310,12 @@ public class FileDropChannelTest
     {
         public string Name => name;
 
+        public string Sha256 => string.Empty;
+
         public string TemporaryFolder { get; private set; } = string.Empty;
+
+        public Task<long> GetSizeAsync(CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The file drop reads no size.");
 
         public Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
         {
@@ -318,6 +328,11 @@ public class FileDropChannelTest
     {
         public string Name => name;
 
+        public string Sha256 => string.Empty;
+
+        public Task<long> GetSizeAsync(CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The file drop reads no size.");
+
         public Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
             => throw new IOException($"{name} is gone.");
     }
@@ -325,6 +340,11 @@ public class FileDropChannelTest
     private sealed class CancellingFile(string name, CancellationTokenSource cancellation) : IDeliveryFile
     {
         public string Name => name;
+
+        public string Sha256 => string.Empty;
+
+        public Task<long> GetSizeAsync(CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The file drop reads no size.");
 
         public async Task<Stream> OpenReadAsync(CancellationToken cancellationToken)
         {

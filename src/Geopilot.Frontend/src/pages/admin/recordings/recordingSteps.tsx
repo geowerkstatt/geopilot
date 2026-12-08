@@ -24,6 +24,7 @@ import {
   StepState,
 } from "../../../api/generated";
 import { TranslationKey } from "../../../appInterfaces";
+import { px2rem } from "../../../appTheme.ts";
 import { DetailTable, nameColumnWidth } from "../../../components/detailTable.tsx";
 import { StepIcon } from "../../../components/stepIcon.tsx";
 import { useLocalized } from "../../../hooks/useLocalized.ts";
@@ -40,7 +41,11 @@ const inputOriginLabelKey: Record<InputOrigin, TranslationKey> = {
   [InputOrigin.Resource]: "inputOriginResource",
   [InputOrigin.Upload]: "inputOriginUpload",
   [InputOrigin.Configuration]: "inputOriginConfiguration",
+  [InputOrigin.Binding]: "inputOriginBinding",
 };
+
+// A binding is recorded uncut and may hold the whole reference data mapping, so its value scrolls within this height.
+const bindingValueMaxHeight = px2rem(200);
 
 // A delivered file shows the hash of the preparation also where an earlier step passed it on, so a reader sees that a
 // step got exactly the delivered file. The protocol records it only at the step that took the file from the upload.
@@ -154,9 +159,20 @@ export const RecordingSteps: FC<RecordingStepsProps> = ({ run }) => {
                                     : undefined
                                 }>
                                 {input.kind === InputKind.Absent && t("stepStateSkipped")}
-                                {input.kind === InputKind.Value && (
-                                  <TechnicalText>{formatInputValue(input)}</TechnicalText>
-                                )}
+                                {input.kind === InputKind.Value &&
+                                  (input.origin === InputOrigin.Binding ? (
+                                    // A table cell ignores max-height, so a box limits it; focusable to scroll by keyboard.
+                                    <Box
+                                      tabIndex={0}
+                                      role="region"
+                                      aria-label={input.parameter}
+                                      data-cy="bindingValue"
+                                      sx={{ maxHeight: bindingValueMaxHeight, overflow: "auto" }}>
+                                      <TechnicalText>{formatInputValue(input)}</TechnicalText>
+                                    </Box>
+                                  ) : (
+                                    <TechnicalText>{formatInputValue(input)}</TechnicalText>
+                                  ))}
                                 {input.kind === InputKind.File && formatInputValue(input)}
                               </TableCell>
                               <TableCell sx={{ color: hash ? undefined : "text.secondary" }}>

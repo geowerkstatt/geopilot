@@ -1,4 +1,5 @@
-﻿using Geopilot.Api.Processing;
+﻿using Geopilot.Api.Models;
+using Geopilot.Api.Processing;
 using Geopilot.Pipeline;
 using Geopilot.PipelineCore.Pipeline;
 using Moq;
@@ -62,6 +63,72 @@ public class DtoMapperExtensionsTest
     }
 
     [TestMethod]
+    [DataRow(ProcessingState.Failed, false, StepState.Error, DisplayName = "Failed before any step started")]
+    [DataRow(ProcessingState.Failed, true, StepState.Success, DisplayName = "Failed with a started step")]
+    [DataRow(ProcessingState.Cancelled, false, StepState.Success, DisplayName = "Cancelled in preflight")]
+    public void PreflightStateOfAStatusFollowsTheProtocol(ProcessingState terminalState, bool stepStarted, StepState expected)
+    {
+        // The protocol has no pipeline state: only a failure before any step started is the preflight's.
+        var run = new Recording
+        {
+            JobId = Guid.NewGuid(),
+            TerminalState = terminalState,
+            Steps = [new RecordingStep { StepId = "step_a", State = stepStarted ? StepState.Error : StepState.Pending, StartedAt = stepStarted ? DateTime.UtcNow : null }],
+        };
+
+        var preflight = run.ToStatusResponse(BuildDownloadUrl, BuildVisualizationUrl).Steps[0];
+
+        Assert.AreEqual(expected, preflight.State);
+        Assert.IsNull(preflight.FailureNotice, "The preflight's own text already names the job id.");
+    }
+
+    [TestMethod]
+    [DataRow(StepState.Error, false, "Could not reach /srv/geopilot/upload.", true, DisplayName = "Threw")]
+    [DataRow(StepState.Error, false, null, true, DisplayName = "Fail condition without a message")]
+    [DataRow(StepState.Error, true, null, false, DisplayName = "Fail condition with a message")]
+    [DataRow(StepState.Success, false, null, false)]
+    [DataRow(StepState.Warning, false, null, false)]
+    [DataRow(StepState.DeliveryRestriction, false, null, false)]
+    [DataRow(StepState.Skipped, false, null, false)]
+    [DataRow(StepState.Cancelled, false, null, false, DisplayName = "Cancelled by the timeout or a shutdown")]
+    [DataRow(StepState.Running, false, null, false)]
+    [DataRow(StepState.Pending, false, null, false)]
+    public void FailureNoticeOfAStep(StepState state, bool withConditionMessage, string? errorMessage, bool expectsNotice)
+    {
+        var statusMessage = TestHelpers.Localized("2 errors");
+        var conditionMessage = withConditionMessage ? TestHelpers.Localized("The validation was not successful.") : null;
+        var job = BuildJob(ProcessingState.Failed, BuildPipeline(ProcessingState.Failed, [BuildStep("step_a", state, statusMessage, conditionMessage, errorMessage)]));
+        var run = new Recording
+        {
+            JobId = job.Id,
+            TerminalState = ProcessingState.Failed,
+            Steps = [new RecordingStep { StepId = "step_a", State = state, StatusMessage = statusMessage, ConditionMessage = conditionMessage, ErrorMessage = errorMessage }],
+        };
+
+        var fromJob = job.ToResponse(BuildDownloadUrl, BuildVisualizationUrl).Steps[1];
+        var fromProtocol = run.ToStatusResponse(BuildDownloadUrl, BuildVisualizationUrl).Steps[1];
+
+        foreach (var step in new[] { fromJob, fromProtocol })
+        {
+            Assert.AreEqual(statusMessage, step.StatusMessage, "A failure notice comes beside the status message, not in its place.");
+            if (!expectsNotice)
+            {
+                Assert.IsNull(step.FailureNotice);
+                continue;
+            }
+
+            Assert.IsNotNull(step.FailureNotice);
+            foreach (var language in new[] { "de", "en", "fr", "it" })
+            {
+                var text = step.FailureNotice[language];
+                Assert.IsNotNull(text, $"Missing failure notice for <{language}>.");
+                Assert.Contains(job.Id.ToString(), text, $"The failure notice for <{language}> must name the job id.");
+                Assert.DoesNotContain("/srv/geopilot", text, "The text of an exception stays in the protocol.");
+            }
+        }
+    }
+
+    [TestMethod]
     [DataRow(ProcessingState.Pending, ProcessingState.Pending, "Pending", "Running,Pending")]
     [DataRow(ProcessingState.Running, ProcessingState.Pending, "Pending,Pending", "Running,Pending,Pending")]
     [DataRow(ProcessingState.Running, ProcessingState.Running, "Running,Pending", "Success,Running,Pending")]
@@ -120,6 +187,8 @@ public class DtoMapperExtensionsTest
                 text.Contains(job.Id.ToString(), StringComparison.Ordinal),
                 $"Preflight failure message for <{language}> must contain the job id.");
         }
+
+        Assert.IsNull(preflight.FailureNotice, "The preflight's own text already names the job id.");
     }
 
     [TestMethod]
@@ -139,9 +208,11 @@ public class DtoMapperExtensionsTest
     private static IPipeline BuildPipeline(ProcessingState state, params string[] stepIds) =>
         BuildPipeline(state, stepIds, stepIds.Select(_ => StepState.Pending).ToArray());
 
-    private static IPipeline BuildPipeline(ProcessingState state, string[] stepIds, StepState[] stepStates)
+    private static IPipeline BuildPipeline(ProcessingState state, string[] stepIds, StepState[] stepStates) =>
+        BuildPipeline(state, stepIds.Zip(stepStates, (id, stepState) => BuildStep(id, stepState)).ToList());
+
+    private static IPipeline BuildPipeline(ProcessingState state, List<IPipelineStep> steps)
     {
-        var steps = stepIds.Zip(stepStates, BuildStep).ToList();
         var pipelineMock = new Mock<IPipeline>();
         pipelineMock.SetupGet(p => p.DisplayName).Returns(LocalizedText.Empty);
         pipelineMock.SetupGet(p => p.State).Returns(state);
@@ -149,13 +220,15 @@ public class DtoMapperExtensionsTest
         return pipelineMock.Object;
     }
 
-    private static IPipelineStep BuildStep(string id, StepState state)
+    private static IPipelineStep BuildStep(string id, StepState state, LocalizedText? statusMessage = null, LocalizedText? conditionMessage = null, string? errorMessage = null)
     {
         var stepMock = new Mock<IPipelineStep>();
         stepMock.SetupGet(s => s.Id).Returns(id);
         stepMock.SetupGet(s => s.DisplayName).Returns(LocalizedText.Empty);
         stepMock.SetupGet(s => s.State).Returns(state);
-        stepMock.SetupGet(s => s.StatusMessage).Returns((LocalizedText?)null);
+        stepMock.SetupGet(s => s.StatusMessage).Returns(statusMessage);
+        stepMock.SetupGet(s => s.ConditionMessage).Returns(conditionMessage);
+        stepMock.SetupGet(s => s.ErrorMessage).Returns(errorMessage);
         stepMock.SetupGet(s => s.Downloads).Returns(new List<PersistedFile>());
         stepMock.SetupGet(s => s.DeliveryFiles).Returns(new List<PersistedFile>());
         stepMock.SetupGet(s => s.Visualizations).Returns(new List<StepVisualization>());

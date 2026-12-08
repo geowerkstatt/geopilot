@@ -6,8 +6,9 @@ using Geopilot.PipelineCore.Pipeline.Process;
 namespace Geopilot.Pipeline.Processes.RefMappingTest;
 
 /// <summary>
-/// Test process that takes the reference data mapping the host binds to a job. The parameter is not nullable, so a
-/// step validates only because the runtime knows the type, not because it may leave the parameter empty.
+/// Test process that takes the reference data mapping the host binds to a processing and reads it when it runs. The
+/// parameter is not nullable, so a step validates only because the runtime knows the type, not because it may leave
+/// the parameter empty.
 /// </summary>
 internal class RefMappingTestProcess
 {
@@ -19,7 +20,11 @@ internal class RefMappingTestProcess
     public IRefMappings RefMappings { get; }
 
     [PipelineProcessRun]
-    public Task<RefMappingTestResult> RunAsync(CancellationToken cancellationToken) => Task.FromResult(new RefMappingTestResult());
+    public async Task<RefMappingTestResult> RunAsync(CancellationToken cancellationToken)
+    {
+        await RefMappings.GetEntriesAsync(cancellationToken);
+        return new RefMappingTestResult();
+    }
 }
 
 /// <summary>
