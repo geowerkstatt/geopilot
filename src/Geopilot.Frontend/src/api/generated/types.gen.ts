@@ -845,9 +845,7 @@ export type ProcessingJobResponse = {
   state: ProcessingState;
   runOutcome?: RunOutcomeKind;
   /**
-   * Why the processing ended without a result of its steps: a fixed text with the job id as
-   * the reference for support, never the text of an exception. So far only a dead processing has one, with the run
-   * outcome `unknown`; otherwise null.
+   * Fixed localized notice for a job that a technical error outside the steps, the timeout or a shutdown ended, or whose processing is dead: it names the reason and the job id as a reference for support. It never carries the text of an exception. null for every other job.
    */
   failureNotice?: {
     [key: string]: string;

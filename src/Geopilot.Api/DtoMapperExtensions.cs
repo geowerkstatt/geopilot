@@ -49,6 +49,40 @@ internal static class DtoMapperExtensions
     });
 
     /// <summary>
+    /// Notice for a job that a technical error outside the steps ended. <c>{jobId}</c> is replaced with the job id.
+    /// </summary>
+    private static readonly LocalizedText TechnicalErrorNoticeTemplate = new(new Dictionary<string, string>
+    {
+        ["de"] = "Bei der Verarbeitung ist ein technischer Fehler aufgetreten. Bitte wenden Sie sich an den Support. Referenz für den Support: {jobId}.",
+        ["en"] = "A technical error occurred during the processing. Please contact support. Reference for support: {jobId}.",
+        ["fr"] = "Une erreur technique s'est produite lors du traitement. Veuillez contacter le support. Référence pour le support: {jobId}.",
+        ["it"] = "Si è verificato un errore tecnico durante l'elaborazione. Contatta il supporto. Riferimento per il supporto: {jobId}.",
+    });
+
+    /// <summary>
+    /// Notice for a job that exceeded <c>Processing:JobTimeout</c>. <c>{jobId}</c> is replaced with the job id.
+    /// </summary>
+    private static readonly LocalizedText TimeoutNoticeTemplate = new(new Dictionary<string, string>
+    {
+        ["de"] = "Die Verarbeitung hat die maximale Dauer überschritten und wurde abgebrochen. Bitte wenden Sie sich an den Support. Referenz für den Support: {jobId}.",
+        ["en"] = "The processing exceeded the maximum duration and was cancelled. Please contact support. Reference for support: {jobId}.",
+        ["fr"] = "Le traitement a dépassé la durée maximale et a été interrompu. Veuillez contacter le support. Référence pour le support: {jobId}.",
+        ["it"] = "L'elaborazione ha superato la durata massima ed è stata interrotta. Contatta il supporto. Riferimento per il supporto: {jobId}.",
+    });
+
+    /// <summary>
+    /// Notice for a job that a shutdown of geopilot ended. It advises to try again: whoever reads it got it from a
+    /// running instance. <c>{jobId}</c> is replaced with the job id.
+    /// </summary>
+    private static readonly LocalizedText ShutdownNoticeTemplate = new(new Dictionary<string, string>
+    {
+        ["de"] = "Die Verarbeitung wurde wegen Wartungsarbeiten an geopilot abgebrochen. Bitte versuchen Sie es erneut. Referenz für den Support: {jobId}.",
+        ["en"] = "The processing was cancelled due to maintenance work on geopilot. Please try again. Reference for support: {jobId}.",
+        ["fr"] = "Le traitement a été interrompu en raison de travaux de maintenance sur geopilot. Veuillez réessayer. Référence pour le support: {jobId}.",
+        ["it"] = "L'elaborazione è stata interrotta a causa di lavori di manutenzione su geopilot. Riprova. Riferimento per il supporto: {jobId}.",
+    });
+
+    /// <summary>
     /// Failure notice of a dead processing, whose result is unknown. <c>{jobId}</c> is replaced with the job id, under
     /// which support finds the run in the protocol.
     /// </summary>
@@ -264,11 +298,17 @@ internal static class DtoMapperExtensions
         => state == StepState.Error && conditionMessage is null ? FailureNoticeTemplate.WithJobId(jobId) : null;
 
     /// <summary>
-    /// The failure notice of the processing, derived from the run outcome alone so no text of an exception reaches the
-    /// response. So far only a dead processing has one; #1116 adds the other run outcomes.
+    /// The failure notice of a job that did not end at a step. It derives from the run outcome alone, so the text of
+    /// an exception never reaches it. A completed run gets none: its steps report the result themselves.
     /// </summary>
-    private static LocalizedText? FailureNoticeFor(RunOutcomeKind? runOutcome, Guid jobId)
-        => runOutcome == RunOutcomeKind.Unknown ? DeadProcessingFailureNoticeTemplate.WithJobId(jobId) : null;
+    private static LocalizedText? FailureNoticeFor(RunOutcomeKind? runOutcome, Guid jobId) => runOutcome switch
+    {
+        RunOutcomeKind.Crashed or RunOutcomeKind.Interrupted => TechnicalErrorNoticeTemplate.WithJobId(jobId),
+        RunOutcomeKind.TimedOut => TimeoutNoticeTemplate.WithJobId(jobId),
+        RunOutcomeKind.ShutDown => ShutdownNoticeTemplate.WithJobId(jobId),
+        RunOutcomeKind.Unknown => DeadProcessingFailureNoticeTemplate.WithJobId(jobId),
+        _ => null,
+    };
 
     private static LocalizedText WithJobId(this LocalizedText template, Guid jobId)
         => template.Map(text => text.Replace("{jobId}", jobId.ToString(), StringComparison.Ordinal));

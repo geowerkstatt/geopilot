@@ -334,6 +334,26 @@ describe("Delivery tests", () => {
     stepperStepMissingMessage("processing", notice);
   });
 
+  it("shows the failure notice of a processing that failed after its steps", () => {
+    const notice =
+      "A technical error occurred during the processing. Please contact support. Reference for support: e2e-crashed-job.";
+    const crashedJob: ProcessingJobResponse = {
+      ...processingJob(
+        "e2e-crashed-job",
+        "failed",
+        [processingStep("validation", "XTF Validation", "success")],
+        "crashed",
+      ),
+      failureNotice: { en: notice, de: notice },
+    };
+
+    runMockedProcessingJob(crashedJob);
+
+    resultStepHasIcon("validation", "success");
+    stepHasError("processing", true, notice);
+    stepperStepMissingMessage("processing", "Failed");
+  });
+
   it("disables delivery without files", () => {
     const successJob = processingJob("e2e-success-job", "success", [
       processingStep("xtf_matching", "XTF Matching", "success"),
@@ -519,6 +539,12 @@ describe("Delivery tests", () => {
   const rerunNotice = "The processing was cancelled due to maintenance work on geopilot and rerun with the same files.";
   const runningValidation = [processingStep("validation", "XTF Validation", "running")];
   const cancelledValidation = [processingStep("validation", "XTF Validation", "cancelled")];
+  const shutdownNotice =
+    "The processing was cancelled due to maintenance work on geopilot. Please try again. Reference for support: e2e-shutdown-job.";
+  const cancelledByShutdown: ProcessingJobResponse = {
+    ...processingJob("e2e-shutdown-job", "cancelled", cancelledValidation, "shutDown"),
+    failureNotice: { en: shutdownNotice, de: shutdownNotice },
+  };
   const ok = (body: ProcessingJobResponse): StaticResponse => ({ statusCode: 200, body });
   const requestBodies = (interceptions: Interception[]) =>
     interceptions.map(({ request }) => (typeof request.body === "string" ? JSON.parse(request.body) : request.body));
@@ -578,13 +604,14 @@ describe("Delivery tests", () => {
     });
   });
 
-  it("gives up after two reruns", () => {
+  it("gives up after two reruns and shows the failure notice", () => {
     startProcessingAnswering(
       [ok(processingJob("e2e-shutdown-job", "running", runningValidation))],
-      [ok(processingJob("e2e-shutdown-job", "cancelled", cancelledValidation, "shutDown"))],
+      [ok(cancelledByShutdown)],
     );
 
-    stepHasError("processing", true, "Cancelled");
+    stepHasError("processing", true, shutdownNotice);
+    stepperStepMissingMessage("processing", "Cancelled");
     stepperStepMissingMessage("processing", rerunNotice);
     cy.get<Interception[]>("@startProcessing.all").should("have.length", 3);
   });
@@ -631,17 +658,18 @@ describe("Delivery tests", () => {
     });
   });
 
-  it("shows the cancelled message when the rerun is refused", () => {
+  it("shows the failure notice when the rerun is refused", () => {
     startProcessingAnswering(
       [
         ok(processingJob("e2e-shutdown-job", "running", runningValidation)),
         { statusCode: 404, body: { detail: "The upload was not found." } satisfies ProblemDetails },
       ],
-      [ok(processingJob("e2e-shutdown-job", "cancelled", cancelledValidation, "shutDown"))],
+      [ok(cancelledByShutdown)],
     );
 
     cy.get<Interception[]>("@startProcessing.all").should("have.length", 2);
-    stepHasError("processing", true, "Cancelled");
+    stepHasError("processing", true, shutdownNotice);
+    stepperStepMissingMessage("processing", "Cancelled");
   });
 
   const unreachableNotice = "geopilot is currently unreachable. The status of the processing is still being checked.";
@@ -797,14 +825,15 @@ describe("Delivery tests", () => {
   it("gives up rerunning after fifteen minutes", () => {
     startProcessingAnswering(
       [ok(processingJob("e2e-shutdown-job", "running", runningValidation)), unavailable],
-      [ok(processingJob("e2e-shutdown-job", "cancelled", cancelledValidation, "shutDown"))],
+      [ok(cancelledByShutdown)],
       fakeClockAndDate,
     );
     stepperStepShowsMessage("processing", unreachableNotice);
 
     // The retry after two seconds sets off at once, its failure arrives with the clock at fifteen minutes.
     cy.tick(15 * 60 * 1000);
-    stepHasError("processing", true, "Cancelled");
+    stepHasError("processing", true, shutdownNotice);
+    stepperStepMissingMessage("processing", "Cancelled");
     stepperStepMissingMessage("processing", unreachableNotice);
     passAMinuteStartedTimes(3);
   });

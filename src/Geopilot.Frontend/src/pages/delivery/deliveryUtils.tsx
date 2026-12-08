@@ -7,6 +7,7 @@ import {
   StepResultResponse,
   StepState,
 } from "../../api/generated";
+import { TranslationKey } from "../../appInterfaces";
 import { themeSpacing } from "../../appTheme.ts";
 
 const APP_HEADER_HEIGHT = "60px";
@@ -89,4 +90,17 @@ export function getConditionMessages(steps: StepResultResponse[], state: StepSta
     .filter(step => step.state === state)
     .map(step => step.conditionMessage)
     .filter((message): message is LocalizedText => message != null);
+}
+
+/**
+ * What the processing node shows for a job that failed or was cancelled: the messages of its failed conditions and its
+ * failure notice, or only its state when it has neither.
+ */
+export function getFailureMessages(job: NormalizedProcessingJobResponse): (TranslationKey | LocalizedText)[] {
+  const messages = [...getConditionMessages(job.steps, StepState.Error), job.failureNotice].filter(
+    (message): message is LocalizedText => message != null,
+  );
+  return messages.length > 0
+    ? messages
+    : [job.state === StepState.Cancelled ? "stepStateCancelled" : "stepStateFailed"];
 }

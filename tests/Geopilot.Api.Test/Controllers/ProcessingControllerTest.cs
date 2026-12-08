@@ -193,6 +193,20 @@ public sealed class ProcessingControllerTest
     }
 
     [TestMethod]
+    public async Task StatusOfARunThatCrashedAfterItsSteps()
+    {
+        // The steps succeeded, then staging the delivery files threw.
+        var run = await AddRunAsync(terminalState: ProcessingState.Failed, queued: true, steps: ["validation"], stepState: StepState.Success, runOutcome: RunOutcomeKind.Crashed, failureReason: "Could not create /srv/geopilot/assets/staging.");
+
+        var response = await GetStatusAsync(run.JobId);
+
+        Assert.AreEqual(ProcessingState.Failed, response.State);
+        Assert.AreEqual($"A technical error occurred during the processing. Please contact support. Reference for support: {run.JobId}.", response.FailureNotice?["en"]);
+        Assert.IsNull(response.Steps[1].FailureNotice, "The step itself succeeded.");
+        Assert.DoesNotContain("/srv/geopilot", JsonSerializer.Serialize(response), "The text of an exception stays in the protocol.");
+    }
+
+    [TestMethod]
     public async Task StatusOfADeadRun()
     {
         var run = await AddRunAsync(heartbeatAgo: TimeSpan.FromMinutes(10), queued: true, steps: ["validation"], stepState: StepState.Running);
@@ -648,6 +662,7 @@ public sealed class ProcessingControllerTest
         string[]? steps = null,
         StepState? stepState = null,
         RunOutcomeKind? runOutcome = null,
+        string? failureReason = null,
         string? submissionMandateKey = null,
         PermissionToDeliver? permission = null)
     {
@@ -667,6 +682,7 @@ public sealed class ProcessingControllerTest
             QueuedAt = queued ? DateTime.UtcNow : null,
             PipelineDisplayName = withDisplayName ? PipelineName : null,
             RunOutcome = runOutcome,
+            FailureReason = failureReason,
             SubmissionMandateKey = submissionMandateKey,
             PermissionToDeliver = permission,
         };

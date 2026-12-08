@@ -13,9 +13,7 @@ namespace Geopilot.Api.Contracts;
 /// after a failed preflight and for a job that ended before geopilot recorded it. <c>shutDown</c> means a shutdown of
 /// geopilot ended the job, not its data, and a client may start a new job with the same upload. <c>unknown</c> means the
 /// processing is dead: no instance works on it any more and its result is unknown; the state is then <c>cancelled</c>.</param>
-/// <param name="FailureNotice">Why the processing ended without a result of its steps: a fixed text with the job id as
-/// the reference for support, never the text of an exception. So far only a dead processing has one, with the run
-/// outcome <c>unknown</c>; otherwise <see langword="null"/>.</param>
+/// <param name="FailureNotice">Fixed localized notice for a job that a technical error outside the steps, the timeout or a shutdown ended, or whose processing is dead: it names the reason and the job id as a reference for support. It never carries the text of an exception. <see langword="null"/> for every other job.</param>
 /// <param name="MandateId">The id of the mandate the job is running for, or <see langword="null"/> if no mandate has been associated yet.</param>
 /// <param name="PipelineName">The localized display name of the pipeline. Empty if no pipeline has been associated yet.</param>
 /// <param name="Steps">The result of each pipeline step, in execution order.</param>
