@@ -15,6 +15,14 @@ internal class XtfDiffResult
     /// </summary>
     public required IPipelineFile[] Diff { get; init; }
 
+    /// <summary>
+    /// The changes as the GeoPackage <c>diff.gpkg</c> in LV95, with their exact locations and arcs, to look at in a GIS:
+    /// one file, or none when the two states could not be compared, have no changes, or have locations that cannot be
+    /// drawn exactly. The log warns about the last case, which an ilitools-wrapper older than v1.1.28 causes, or a
+    /// geometry type such as one with Z.
+    /// </summary>
+    public required IPipelineFile[] GpkgDiff { get; init; }
+
     public required IPipelineFile Log { get; init; }
 }
 

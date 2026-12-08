@@ -365,6 +365,7 @@ public class ProcessingRunnerTest
                 ComparisonState = ComparisonState.NotComparable,
                 StatusMessage = LocalizedText.Empty,
                 Diff = [],
+                GpkgDiff = [],
                 Log = new PipelineFile(WriteTempFile("XTF files use different INTERLIS models"), "diffLog.log"),
             },
         };
