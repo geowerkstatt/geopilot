@@ -1,4 +1,4 @@
-﻿namespace Geopilot.Pipeline.Processes.XtfDiffVisualization;
+﻿namespace Geopilot.Pipeline.Processes.XtfDiff;
 
 /// <summary>
 /// One entry of the diff as the list of the visualization shows it: the change of one property of one

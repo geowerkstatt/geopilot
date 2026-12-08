@@ -2,7 +2,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
-namespace Geopilot.Pipeline.Processes.XtfDiffVisualization;
+namespace Geopilot.Pipeline.Processes.XtfDiff;
 
 /// <summary>
 /// Reads a diff in the JSON format of the XTF-Diff-Tool (its <c>OutputFileDescription.md</c>), including the
