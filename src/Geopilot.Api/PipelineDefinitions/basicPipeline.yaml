@@ -748,6 +748,9 @@ pipelines:
           - property: Diff
             actions:
               - Download
+          - property: GpkgDiff
+            actions:
+              - Download
           - property: Log
             actions:
               - Download
