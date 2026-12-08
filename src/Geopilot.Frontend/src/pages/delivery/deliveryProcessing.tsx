@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import BlockIcon from "@mui/icons-material/Block";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import FileDownloadIcon from "@mui/icons-material/FileDownload";
-import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Stack, Typography } from "@mui/material";
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Stack, Typography } from "@mui/material";
 import { StepResultResponse, StepState } from "../../api/generated";
 import { Button } from "../../components/buttons.tsx";
 import { ScrollMarginContext } from "../../components/scrollMargin/ScrollMarginContext.tsx";
@@ -121,15 +121,6 @@ export const DeliveryProcessing = () => {
 
   return (
     <DeliveryContent title="processing" buttons={buttons} hideBox={true}>
-      {/* The stepper hides its messages below md. A section, not a div, keeps the first step the first-of-type
-          accordion the theme rounds. */}
-      {processingResponse?.failureNotice && (
-        <Box component="section" sx={{ mb: 2 }}>
-          <Alert severity="error" data-cy="processing-failureNotice">
-            {localized(processingResponse.failureNotice)}
-          </Alert>
-        </Box>
-      )}
       {steps.map((step, index) => {
         const isExpandable = stepIsExpandable(step);
         const isExpanded = isExpandable && expandedStepIds.has(step.id);
