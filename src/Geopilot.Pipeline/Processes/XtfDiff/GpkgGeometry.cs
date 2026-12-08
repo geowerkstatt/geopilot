@@ -8,6 +8,10 @@ namespace Geopilot.Pipeline.Processes.XtfDiff;
 /// </summary>
 internal static class GpkgGeometry
 {
+    // The XTF-Diff-Tool nests a few levels. A WKB nested thousands of levels deep would overflow the stack, which
+    // ends the whole process instead of only leaving the GeoPackage out.
+    private const int MaxDepth = 32;
+
     // The magic GP, version 0, the flags for little endian without envelope and SRS 2056.
     private static readonly byte[] Header = [0x47, 0x50, 0x00, 0x01, 0x08, 0x08, 0x00, 0x00];
 
@@ -17,11 +21,11 @@ internal static class GpkgGeometry
     /// one part.
     /// </summary>
     /// <exception cref="InvalidDataException">The WKB has a type other than the 2D types of the XTF-Diff-Tool,
-    /// an unknown byte order, ends early or has bytes after its geometry.</exception>
+    /// an unknown byte order, nests deeper than 32 levels, ends early or has bytes after its geometry.</exception>
     public static IReadOnlyList<WkbPart> Split(byte[] wkb)
     {
         var parts = new List<WkbPart>();
-        var end = Split(wkb, 0, parts);
+        var end = Split(wkb, 0, parts, 0);
         if (end < wkb.Length)
             throw new InvalidDataException($"The WKB has {wkb.Length - end} byte(s) after its geometry.");
 
@@ -51,20 +55,22 @@ internal static class GpkgGeometry
     }
 
     // Adds the parts of the geometry at the offset and returns the offset after it.
-    private static int Split(byte[] wkb, int offset, List<WkbPart> parts)
+    private static int Split(byte[] wkb, int offset, List<WkbPart> parts, int depth)
     {
+        CheckDepth(depth);
         var (bigEndian, type) = ReadHead(wkb, offset);
         if (IsContainer(type))
-            return SkipEach(wkb, offset + 5, bigEndian, part => Split(wkb, part, parts));
+            return SkipEach(wkb, offset + 5, bigEndian, part => Split(wkb, part, parts, depth + 1));
 
-        var end = Skip(wkb, offset);
+        var end = Skip(wkb, offset, depth);
         parts.Add(new WkbPart(KindOf(type), wkb.AsMemory(offset, end - offset)));
         return end;
     }
 
     // Returns the offset after the geometry at the offset.
-    private static int Skip(byte[] wkb, int offset)
+    private static int Skip(byte[] wkb, int offset, int depth)
     {
+        CheckDepth(depth);
         var (bigEndian, type) = ReadHead(wkb, offset);
         var position = offset + 5;
         return type switch
@@ -72,7 +78,7 @@ internal static class GpkgGeometry
             1 => SkipBytes(wkb, position, 16),
             2 or 8 => SkipPoints(wkb, position, bigEndian),
             3 => SkipEach(wkb, position, bigEndian, ring => SkipPoints(wkb, ring, bigEndian)),
-            _ when type is 9 or 10 || IsContainer(type) => SkipEach(wkb, position, bigEndian, element => Skip(wkb, element)),
+            _ when type is 9 or 10 || IsContainer(type) => SkipEach(wkb, position, bigEndian, element => Skip(wkb, element, depth + 1)),
             _ => throw Unsupported(type),
         };
     }
@@ -86,6 +92,12 @@ internal static class GpkgGeometry
             position = skipElement(position);
 
         return position;
+    }
+
+    private static void CheckDepth(int depth)
+    {
+        if (depth > MaxDepth)
+            throw new InvalidDataException($"The WKB nests its geometries deeper than {MaxDepth} levels.");
     }
 
     private static int SkipPoints(byte[] wkb, int position, bool bigEndian)

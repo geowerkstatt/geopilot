@@ -241,6 +241,19 @@ public class DiffGpkgWriterTest
         Assert.IsFalse(File.Exists(gpkgPath), "An unreadable location leaves no file behind.");
     }
 
+    [TestMethod]
+    public async Task RejectsALocationNestedTooDeeplyWithoutWritingAFile()
+    {
+        // 40 levels still fit on the stack. Thousands would overflow it and end the whole process.
+        var nested = Enumerable.Range(0, 40).Aggregate(Point(2600000, 1200000, bigEndian: false), (inner, _) => Collection(7, bigEndian: false, inner));
+        var change = Change("j", DiffChangeType.Changed, DiffValueType.Geometry) with { NewExactLocation = nested };
+
+        var exception = await Assert.ThrowsExactlyAsync<InvalidDataException>(() => WriteAsync([change]));
+
+        StringAssert.Contains(exception.Message, "deeper");
+        Assert.IsFalse(File.Exists(gpkgPath), "A location nested too deeply leaves no file behind.");
+    }
+
     // The golden diff has only little endian and no GEOMETRYCOLLECTION, so the type at the top decides the table.
     private static IEnumerable<Row> ExpectedRowsOfGolden(string state, IReadOnlyList<DiffChange> changes, Func<DiffChange, byte[]?> exactLocationOf) =>
         changes
