@@ -33,8 +33,7 @@ public interface IRecorder
     /// <param name="mandate">The mandate the job was started for.</param>
     /// <param name="supplier">The user or machine client that started the job, or <see langword="null"/> when it was started anonymously on a public mandate.</param>
     /// <param name="upload">The upload whose files the job processes.</param>
-    /// <param name="bindings">What the host bound to the job as JSON (see <see cref="Recording.Bindings"/>), or <see langword="null"/> when it bound nothing.</param>
-    Task RecordJobStartedAsync(ProcessingJob job, Mandate mandate, Supplier? supplier, UploadInfo upload, string? bindings = null);
+    Task RecordJobStartedAsync(ProcessingJob job, Mandate mandate, Supplier? supplier, UploadInfo upload);
 
     /// <summary>
     /// Records the outcome of the malware scan and the per-file hashes it computed. Soft.
@@ -84,6 +83,17 @@ public interface IRecorder
     /// <param name="order">The position of the step within the pipeline, starting at 0.</param>
     /// <param name="inputs">What the process is given, in the order of its parameters.</param>
     Task RecordStepInputsAsync(Guid jobId, IPipelineStep pipelineStep, int order, IReadOnlyList<StepInput> inputs);
+
+    /// <summary>
+    /// Appends to the row of a step what its process read from a binding of the host while it ran, after the inputs
+    /// it was given. Unlike the other writes for a step it does not create a missing step row, which the start record
+    /// creates; without one it logs and writes nothing. Soft.
+    /// </summary>
+    /// <param name="jobId">The job the step belongs to.</param>
+    /// <param name="stepId">The id of the step whose process read the binding.</param>
+    /// <param name="input">What the process read, with the origin <see cref="InputOrigin.Binding"/>.</param>
+    /// <param name="cancellationToken">Stops the run, and with it the write.</param>
+    Task RecordBindingInputAsync(Guid jobId, string stepId, StepInput input, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Updates the step row with its terminal state, timing, messages, condition evaluations and the

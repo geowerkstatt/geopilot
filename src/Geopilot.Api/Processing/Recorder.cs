@@ -45,7 +45,7 @@ public class Recorder : IRecorder
     }
 
     /// <inheritdoc/>
-    public async Task RecordJobStartedAsync(ProcessingJob job, Mandate mandate, Supplier? supplier, UploadInfo upload, string? bindings = null)
+    public async Task RecordJobStartedAsync(ProcessingJob job, Mandate mandate, Supplier? supplier, UploadInfo upload)
     {
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(mandate);
@@ -59,7 +59,6 @@ public class Recorder : IRecorder
             JobId = job.Id,
             PipelineId = pipelineId,
             Definition = pipelineFactory.GetDefinitionSnapshotJson(pipelineId),
-            Bindings = bindings,
             AppVersion = AppVersion,
             MandateId = mandate.Id,
             UserId = supplier?.UserId,
@@ -219,6 +218,31 @@ public class Recorder : IRecorder
 
             row.Inputs.AddRange(inputs.Select(input => NewInputRow(input, run.Files)));
             await context.SaveChangesAsync();
+        }
+        catch (Exception ex)
+        {
+            LogWriteFailed(jobId, ex);
+        }
+    }
+
+    /// <inheritdoc/>
+    public async Task RecordBindingInputAsync(Guid jobId, string stepId, StepInput input, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stepId);
+        ArgumentNullException.ThrowIfNull(input);
+
+        try
+        {
+            var row = await context.RecordingSteps
+                .SingleOrDefaultAsync(s => s.StepId == stepId && context.Recordings.Any(r => r.Id == s.RecordingId && r.JobId == jobId), cancellationToken);
+            if (row is null)
+            {
+                logger.LogWarning("No step row exists for job <{JobId}>, step <{StepId}>; skipping what it read from a binding.", jobId, stepId);
+                return;
+            }
+
+            row.Inputs.Add(NewInputRow(input, []));
+            await context.SaveChangesAsync(cancellationToken);
         }
         catch (Exception ex)
         {

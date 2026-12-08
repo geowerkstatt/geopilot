@@ -22,17 +22,6 @@ namespace Geopilot.Api.Processing;
 [TestClass]
 public class JobLifecycleTest
 {
-    public interface IPipelineFactoryDouble : IPipelineFactory
-    {
-        new IReadOnlySet<Type> GetUsedBindingTypes(string pipelineId);
-
-        /// <summary>
-        /// Implements the internal <see cref="IPipelineFactory.GetUsedBindingTypes"/> method using the public <see cref="IPipelineFactoryDouble.GetUsedBindingTypes"/>
-        /// above to enable mock setups without exposing internal members to the generated assembly of Moq.
-        /// </summary>
-        IReadOnlySet<Type> IPipelineFactory.GetUsedBindingTypes(string pipelineId) => GetUsedBindingTypes(pipelineId);
-    }
-
     private const string PipelineId = "pipe_a";
 
     // One per test: mandate keys are unique, and the tests run in parallel.
@@ -44,7 +33,7 @@ public class JobLifecycleTest
     private DirectUploadStorage uploadStorage;
     private UploadStore uploadStore;
     private ProcessingJobStore jobStore;
-    private Mock<IPipelineFactoryDouble> pipelineFactory;
+    private Mock<IPipelineFactory> pipelineFactory;
     private Channel<PreflightRequest> preflightQueue;
     private Recorder recorder;
     private ServiceProvider services;
@@ -102,7 +91,7 @@ public class JobLifecycleTest
         jobStore = new ProcessingJobStore();
 
         preflightQueue = Channel.CreateUnbounded<PreflightRequest>();
-        pipelineFactory = new Mock<IPipelineFactoryDouble>();
+        pipelineFactory = new Mock<IPipelineFactory>();
         pipelineFactory.Setup(f => f.GetDefinitionSnapshotJson(It.IsAny<string>())).Returns("{}");
         recorder = new Recorder(context, pipelineFactory.Object, uploadStorage, Mock.Of<IHttpContextAccessor>(), Mock.Of<ILogger<Recorder>>());
 
@@ -258,75 +247,74 @@ public class JobLifecycleTest
     }
 
     [TestMethod]
-    public async Task ReadJobBindingsBindsNoRefMappingWithoutTheSwitch()
+    public void JobBindingsHoldNoRefMappingWithoutTheSwitch()
     {
-        await AddRefMappingAsync();
+        var bindings = lifecycle.CreateJobBindings(Guid.NewGuid());
 
-        var bindings = await lifecycle.ReadJobBindingsAsync(services, new HashSet<Type> { typeof(IRefMappings) });
-
-        Assert.IsNull(bindings.Get(typeof(IRefMappings)), "Without the switch the processes do not get bound ref mappings.");
+        Assert.IsNull(bindings.Create(typeof(IRefMappings), new BindingParameter("validation", "refMappings")), "Without the switch the processes do not get bound ref mappings.");
     }
 
     [TestMethod]
-    public async Task ReadJobBindingsBindsNoRefMappingWhenUnused()
+    public async Task RefMappingIsReadWhenAStepAsksForItNotWhenItIsCreated()
     {
-        await AddRefMappingAsync();
         lifecycle = CreateLifecycle(refMappingEnabled: true);
+        var refMappings = CreateRefMappings(lifecycle.CreateJobBindings(Guid.NewGuid()), "validation");
 
-        var bindings = await lifecycle.ReadJobBindingsAsync(services, new HashSet<Type>());
-
-        Assert.IsNull(bindings.Get(typeof(IRefMappings)), "Without a step reading the ref mappings, no ref mappings are bound.");
-    }
-
-    [TestMethod]
-    public async Task ReadJobBindingsBindsEveryRefMappingEntryWithTheSwitch()
-    {
+        // Added after the binding exists, so it shows only if creating the binding read nothing.
         var entry = await AddRefMappingAsync();
-        lifecycle = CreateLifecycle(refMappingEnabled: true);
-
-        var bindings = await lifecycle.ReadJobBindingsAsync(services, new HashSet<Type> { typeof(IRefMappings) });
-
-        var refMappings = Assert.IsInstanceOfType<IRefMappings>(bindings.Get(typeof(IRefMappings)));
+        var entries = await refMappings.GetEntriesAsync(CancellationToken.None);
 
         // Filtered by scope: the test database is shared with tests running in parallel.
-        var mapping = Assert.ContainsSingle(refMappings.Entries.Where(e => e.Scope == entry.Scope));
-        Assert.AreEqual(entry.Scope, mapping.Scope);
-        CollectionAssert.AreEquivalent(entry.RefDataUris, mapping.RefDataUris.ToList());
+        var mapping = Assert.ContainsSingle(entries.Where(e => e.Scope == entry.Scope));
+        CollectionAssert.AreEqual(entry.RefDataUris, mapping.RefDataUris.ToList());
         Assert.AreEqual(entry.Comment, mapping.Comment);
     }
 
     [TestMethod]
-    public async Task StartRecordsTheBoundRefMappingInTheProtocol()
+    public async Task StepsOfAProcessingGetTheEntriesOfItsFirstRead()
     {
         var entry = await AddRefMappingAsync();
-        var upload = await CreateUploadAsync();
-        SetupPipeline();
         lifecycle = CreateLifecycle(refMappingEnabled: true);
-        pipelineFactory.Setup(f => f.GetUsedBindingTypes(It.IsAny<string>())).Returns(new HashSet<Type> { typeof(IRefMappings) });
+        var bindings = lifecycle.CreateJobBindings(Guid.NewGuid());
+        var first = CreateRefMappings(bindings, "validation");
+        var second = CreateRefMappings(bindings, "revalidation");
 
-        var job = await StartJobAsync(upload);
+        await first.GetEntriesAsync(CancellationToken.None);
+        entry.Comment = "changed in the admin portal";
+        await context.SaveChangesAsync();
+        var entries = await second.GetEntriesAsync(CancellationToken.None);
 
-        var run = await ReadRunAsync(job.Id);
-        Assert.IsNotNull(run.Bindings, "With the switch the protocol keeps what the job was bound.");
-        using var bindings = JsonDocument.Parse(run.Bindings);
-
-        // Filtered by scope: the test database is shared with tests running in parallel.
-        var recorded = Assert.ContainsSingle(bindings.RootElement.GetProperty("refMapping").EnumerateArray()
-            .Where(e => e.GetProperty("scope").GetString() == entry.Scope));
-        CollectionAssert.AreEqual(entry.RefDataUris, recorded.GetProperty("refDataUris").EnumerateArray().Select(uri => uri.GetString()).ToList());
-        Assert.AreEqual(entry.Comment, recorded.GetProperty("comment").GetString());
+        Assert.AreNotSame(first, second, "Each step gets an instance of its own.");
+        Assert.AreEqual("Sauge", Assert.ContainsSingle(entries.Where(e => e.Scope == entry.Scope)).Comment);
     }
 
     [TestMethod]
-    public async Task StartRecordsNoBindingsWithoutTheSwitch()
+    public async Task EachStepRecordsWhatItReadOnceAndUncut()
     {
-        await AddRefMappingAsync();
+        // Longer than the 500 characters at which the runtime cuts the values it renders.
+        var entry = await AddRefMappingAsync(comment: new string('x', 600));
         var upload = await CreateUploadAsync();
-        SetupPipeline();
-
+        SetupPipeline(StepMock("validation"), StepMock("revalidation"));
+        lifecycle = CreateLifecycle(refMappingEnabled: true);
         var job = await StartJobAsync(upload);
+        var bindings = lifecycle.CreateJobBindings(job.Id);
+        var validation = CreateRefMappings(bindings, "validation");
 
-        Assert.IsNull((await ReadRunAsync(job.Id)).Bindings, "Without the switch the host binds nothing, so the protocol has no refMapping key.");
+        await validation.GetEntriesAsync(CancellationToken.None);
+        await validation.GetEntriesAsync(CancellationToken.None);
+        await CreateRefMappings(bindings, "revalidation").GetEntriesAsync(CancellationToken.None);
+
+        foreach (var stepId in new[] { "validation", "revalidation" })
+        {
+            var input = Assert.ContainsSingle(await ReadInputsAsync(job.Id, stepId), $"Step <{stepId}> records its read once.");
+            Assert.AreEqual(("refMappings", InputOrigin.Binding, "refMapping", InputKind.Value), (input.Parameter, input.Origin, input.Reference, input.Kind));
+
+            // Filtered by scope: the test database is shared with tests running in parallel.
+            using var value = JsonDocument.Parse(input.Value ?? string.Empty);
+            var recorded = Assert.ContainsSingle(value.RootElement.EnumerateArray().Where(e => e.GetProperty("scope").GetString() == entry.Scope));
+            CollectionAssert.AreEqual(entry.RefDataUris, recorded.GetProperty("refDataUris").EnumerateArray().Select(uri => uri.GetString()).ToList());
+            Assert.AreEqual(entry.Comment, recorded.GetProperty("comment").GetString());
+        }
     }
 
     [TestMethod]
@@ -1053,11 +1041,11 @@ public class JobLifecycleTest
     /// Lets the pipeline factory hand out a pipeline mock, which learns its job id the moment it is created. Set up
     /// on the public overload: Moq cannot see the internal one with the bindings, whose default body forwards here.
     /// </summary>
-    private Mock<IPipeline> SetupPipeline()
+    private Mock<IPipeline> SetupPipeline(params Mock<IPipelineStep>[] steps)
     {
         var pipeline = new Mock<IPipeline>();
         pipeline.SetupGet(p => p.Id).Returns(PipelineId);
-        pipeline.SetupGet(p => p.Steps).Returns(new List<IPipelineStep>());
+        pipeline.SetupGet(p => p.Steps).Returns(steps.Select(step => step.Object).ToList());
         pipelineFactory
             .Setup(f => f.CreatePipeline(PipelineId, It.IsAny<Guid>()))
             .Returns((string _, Guid jobId) =>
@@ -1117,11 +1105,33 @@ public class JobLifecycleTest
     private Task<bool> IsAnswerableAsync(Guid jobId) =>
         context.Recordings.WhereAnswerable(context.Deliveries.IgnoreQueryFilters(), TimeSpan.FromDays(1)).AnyAsync(r => r.JobId == jobId);
 
-    private async Task<RefMapping> AddRefMappingAsync()
+    private async Task<RefMapping> AddRefMappingAsync(string comment = "Sauge")
     {
-        var entry = new RefMapping() { Scope = Guid.NewGuid().ToString(), RefDataUris = ["ilidata:dmav_LFP3_449", "ilidata:dmav_HFP3_449"], Comment = "Sauge" };
+        var entry = new RefMapping() { Scope = Guid.NewGuid().ToString(), RefDataUris = ["ilidata:dmav_LFP3_449", "ilidata:dmav_HFP3_449"], Comment = comment };
         context.RefMappings.Add(entry);
         await context.SaveChangesAsync();
         return entry;
+    }
+
+    private static IRefMappings CreateRefMappings(PipelineJobBindings bindings, string stepId) =>
+        Assert.IsInstanceOfType<IRefMappings>(bindings.Create(typeof(IRefMappings), new BindingParameter(stepId, "refMappings")));
+
+    private async Task<List<RecordingInput>> ReadInputsAsync(Guid jobId, string stepId)
+    {
+        context.ChangeTracker.Clear();
+        return await context.RecordingSteps
+            .Where(s => s.StepId == stepId && context.Recordings.Any(r => r.Id == s.RecordingId && r.JobId == jobId))
+            .SelectMany(s => s.Inputs)
+            .ToListAsync();
+    }
+
+    private static Mock<IPipelineStep> StepMock(string id)
+    {
+        var step = new Mock<IPipelineStep>();
+        step.SetupGet(s => s.Id).Returns(id);
+        step.SetupGet(s => s.DisplayName).Returns(TestHelpers.Localized(id));
+        step.SetupGet(s => s.Process).Returns(new object());
+        step.SetupGet(s => s.State).Returns(StepState.Pending);
+        return step;
     }
 }

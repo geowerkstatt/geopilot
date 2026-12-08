@@ -36,8 +36,6 @@ public class JobLifecycle
 
     private readonly ConcurrentDictionary<Guid, HeldJob> heldJobs = new();
 
-    private sealed record RefMappings(IReadOnlyList<RefMappingEntry> Entries) : IRefMappings;
-
     private sealed class HeldJob : IDisposable
     {
         private readonly CancellationTokenSource abort = new();
@@ -164,8 +162,9 @@ public class JobLifecycle
 
     /// <summary>
     /// Starts a job for an upload against a mandate the caller has checked: creates the job, instantiates its
-    /// pipeline with what the host binds to the job (the reference data mapping, where the installation maintains
-    /// it), attaches it, records the start in the execution protocol and hands the job to the preflight. From the lock
+    /// pipeline with what the host binds to the processing (the reference data mapping, where the installation
+    /// maintains it, read only once a step asks for it, see <see cref="CreateJobBindings"/>), attaches it, records the
+    /// start in the execution protocol and hands the job to the preflight. From the lock
     /// on the upload to the start record it is one transaction, so of two starts of the same upload, on whichever
     /// instances, the later one finds the run of the earlier. A start that fails once the job exists leaves no job
     /// behind: it is removed again and its pipeline disposed, while the upload stays for another start.
@@ -213,18 +212,15 @@ public class JobLifecycle
             await using var transaction = context.Database.CurrentTransaction is null ? await context.Database.BeginTransactionAsync() : null;
             await LockUploadForStartAsync(scope.ServiceProvider, context, upload.Id);
 
-            var usedBindingTypes = pipelineFactory.GetUsedBindingTypes(pipelineId);
-            var bindings = await ReadJobBindingsAsync(scope.ServiceProvider, usedBindingTypes);
-
             // Instantiated up front (without files), so the status response can render the pipeline's steps
             // while preflight runs. The pipeline is started once preflight passes.
-            pipeline = pipelineFactory.CreatePipeline(pipelineId, job.Id, bindings);
+            pipeline = pipelineFactory.CreatePipeline(pipelineId, job.Id, CreateJobBindings(job.Id));
             jobWithPipeline = jobStore.AttachPipeline(job.Id, pipeline, mandate.Id);
 
             // Not through CarryOutAsync, which would swallow the failure: the record must exist before anything
             // can crash the job.
             await scope.ServiceProvider.GetRequiredService<IRecorder>()
-                .RecordJobStartedAsync(jobWithPipeline, mandate, supplier, upload, bindings.ToSnapshotJson());
+                .RecordJobStartedAsync(jobWithPipeline, mandate, supplier, upload);
 
             if (transaction is not null)
                 await transaction.CommitAsync();
@@ -258,26 +254,30 @@ public class JobLifecycle
     }
 
     /// <summary>
-    /// Reads what the host binds to a job that starts now. A binding that no step receives is not read. The job
-    /// keeps what was read, so an entry changed later does not reach a job that already started.
+    /// What the host binds to a processing that starts now: the reference data mapping, where the installation
+    /// maintains it. Nothing is read yet. The first step that asks for the mapping reads it, and every later step of
+    /// the processing gets the same entries, also when one changes in between.
     /// </summary>
-    internal async Task<PipelineJobBindings> ReadJobBindingsAsync(IServiceProvider services, IReadOnlySet<Type> usedBindingTypes)
+    /// <param name="jobId">The job of the processing.</param>
+    internal PipelineJobBindings CreateJobBindings(Guid jobId)
     {
-        var bindings = new List<object>();
+        if (!refMappingOptions.Enabled)
+            return PipelineJobBindings.None;
 
-        if (refMappingOptions.Enabled && usedBindingTypes.Contains(typeof(IRefMappings)))
-        {
-            // Not disposed here: the scope owns the context, and the recorder resolves the same instance afterwards.
-            var context = services.GetRequiredService<Context>();
-            var entries = await context.RefMappings
-                .AsNoTracking()
-                .OrderBy(entry => entry.Id)
-                .Select(entry => new RefMappingEntry(entry.Scope, entry.RefDataUris, entry.Comment))
-                .ToListAsync();
-            bindings.Add(new RefMappings(entries));
-        }
+        var entries = new Lazy<Task<IReadOnlyList<RefMappingEntry>>>(ReadRefMappingsAsync);
+        return PipelineJobBindings.None.With<IRefMappings>(parameter =>
+            new StepRefMappings(cancellationToken => entries.Value.WaitAsync(cancellationToken), jobId, parameter, serviceScopeFactory, logger));
+    }
 
-        return bindings.Count == 0 ? PipelineJobBindings.None : new PipelineJobBindings(bindings);
+    // Without the token of a step, so a step that gives up waiting does not fail the steps after it.
+    private async Task<IReadOnlyList<RefMappingEntry>> ReadRefMappingsAsync()
+    {
+        using var scope = serviceScopeFactory.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<Context>().RefMappings
+            .AsNoTracking()
+            .OrderBy(entry => entry.Id)
+            .Select(entry => new RefMappingEntry(entry.Scope, entry.RefDataUris, entry.Comment))
+            .ToListAsync();
     }
 
     /// <summary>
