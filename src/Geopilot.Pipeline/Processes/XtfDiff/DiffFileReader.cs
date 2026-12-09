@@ -2,11 +2,11 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
-namespace Geopilot.Pipeline.Processes.XtfDiffVisualization;
+namespace Geopilot.Pipeline.Processes.XtfDiff;
 
 /// <summary>
 /// Reads a diff in the JSON format of the XTF-Diff-Tool (its <c>OutputFileDescription.md</c>), including the
-/// locations the tool adds with <c>--locations</c>.
+/// locations the tool adds with <c>--locations</c> and <c>--exact-locations</c>.
 /// </summary>
 internal static class DiffFileReader
 {
@@ -79,6 +79,8 @@ internal static class DiffFileReader
             NewValue = ReadValue(element, "newValue"),
             OldLocation = ReadLocation(element, "oldLocation", position),
             NewLocation = ReadLocation(element, "newLocation", position),
+            OldExactLocation = ReadWkb(element, "oldExactLocation", position),
+            NewExactLocation = ReadWkb(element, "newExactLocation", position),
         };
     }
 
@@ -99,6 +101,22 @@ internal static class DiffFileReader
 
     private static string? ReadLocation(JsonElement element, string property, string position) =>
         ReadOptionalText(element, property, position) is { } location && !string.IsNullOrWhiteSpace(location) ? location : null;
+
+    private static byte[]? ReadWkb(JsonElement element, string property, string position)
+    {
+        if (ReadLocation(element, property, position) is not { } hex)
+            return null;
+
+        try
+        {
+            return Convert.FromHexString(hex);
+        }
+        catch (FormatException)
+        {
+            // No inner exception, as for invalid JSON: a failed step shows only the outermost and the innermost message.
+            throw new InvalidOperationException($"{position} has an {property} that is not hex.");
+        }
+    }
 
     private static string? ReadValue(JsonElement element, string property)
     {

@@ -1,4 +1,5 @@
 ﻿using Geopilot.Api.Processing;
+using Geopilot.Pipeline.Processes.XtfDiff;
 using Geopilot.Pipeline.Processes.XtfDiffVisualization;
 using Geopilot.Pipeline.Processes.XtfErrorVisualization;
 using Geopilot.Pipeline.Visualization;
@@ -99,6 +100,10 @@ public class VisualizationSerializationTest
                         ChangeType = DiffChangeType.Added,
                         ValueType = DiffValueType.Object,
                         InterlisName = "Model.Topic.Point",
+
+                        // Only the GeoPackage of the diff uses the exact locations; OpenLayers cannot read their arcs.
+                        OldExactLocation = [0x01],
+                        NewExactLocation = [0x02],
                     },
                 ],
             },

@@ -1,4 +1,6 @@
-﻿namespace Geopilot.Pipeline.Processes.XtfDiffVisualization;
+﻿using Geopilot.Pipeline.Processes.XtfDiff;
+
+namespace Geopilot.Pipeline.Processes.XtfDiffVisualization;
 
 /// <summary>
 /// The table view of the XTF diff visualization. The map beside it reads the same changes for its popup and its

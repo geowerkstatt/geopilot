@@ -31,11 +31,26 @@ Kommen beide Stände aus dem Upload, braucht die [Pipeline](../../../GLOSSARY.md
 
 Die öffentlichen Result-Properties des Prozesses stehen den nachfolgenden Schritten implizit unter ihrem Property-Namen (PascalCase) zur Verfügung und werden über `${step_output(stepId.PropertyName)}` referenziert. Soll eine Property zusätzlich behandelt werden (Download, [Lieferung](../../../GLOSSARY.md#lieferung), Statusnachricht oder Visualisierung), wird sie in `pipelines[X].steps[X].output_actions` getaggt.
 
-- `Diff`: Die Änderungen vom alten zum neuen Stand vom Typ `IPipelineFile[]`, eine Datei mit einem JSON-Array im Format des XTF-Diff-Tools ([OutputFileDescription.md](https://github.com/geowerkstatt/XTF-Diff-Tool/blob/main/OutputFileDescription.md)). Jede Änderung trägt ihre Lage im alten und im neuen Stand (`oldLocation`, `newLocation`) als WKT für die Karte, sofern es eine gibt. Leer, wenn sich die Stände nicht vergleichen lassen: `Download` bietet dann nichts an, statt wie bei einer fehlenden Datei den Lauf scheitern zu lassen. Mit `Download` wird es zum Herunterladen angeboten, mit `Delivery` geht es in die Lieferung. Ein nachfolgender Schritt bekommt die Datei auch als einzelnen Parameter, etwa die [XTF Diff Visualisierung](xtf-diff-visualisierung.md), die es als Tabelle und auf einer Karte zeigt.
+- `Diff`: Die Änderungen vom alten zum neuen Stand vom Typ `IPipelineFile[]`, eine Datei mit einem JSON-Array im Format des XTF-Diff-Tools ([OutputFileDescription.md](https://github.com/geowerkstatt/XTF-Diff-Tool/blob/main/OutputFileDescription.md)). Jede Änderung trägt ihre Lage im alten und im neuen Stand (`oldLocation`, `newLocation`) als WKT für die Karte, sofern es eine gibt, und dieselbe Lage exakt (`oldExactLocation`, `newExactLocation`): mit Kreisbögen und ungerundet, als ISO-WKB in 2D, geschrieben als Hex-String. Mehrere Geometrien ergeben eine `GEOMETRYCOLLECTION`. Die exakte Lage gibt es ab ilitools-wrapper v1.1.28. Leer, wenn sich die Stände nicht vergleichen lassen: `Download` bietet dann nichts an, statt wie bei einer fehlenden Datei den Lauf scheitern zu lassen. Mit `Download` wird es zum Herunterladen angeboten, mit `Delivery` geht es in die Lieferung. Ein nachfolgender Schritt bekommt die Datei auch als einzelnen Parameter, etwa die [XTF Diff Visualisierung](xtf-diff-visualisierung.md), die es als Tabelle und auf einer Karte zeigt.
+- `GpkgDiff`: Die Änderungen als GeoPackage `diff.gpkg` vom Typ `IPipelineFile[]`, zum Anschauen in einem GIS wie QGIS. Die Datei hat immer alle sieben Tabellen, auch leere, damit ein gespeichertes QGIS-Projekt seine Layer wiederfindet:
+
+  | Tabelle | Inhalt | Geometrie |
+  | --- | --- | --- |
+  | `old_points`, `old_lines`, `old_polygons` | Teile der exakten Lage im alten Stand | `MULTIPOINT`, `MULTICURVE`, `MULTISURFACE` |
+  | `new_points`, `new_lines`, `new_polygons` | Teile der exakten Lage im neuen Stand | ebenso |
+  | `no_location` | Änderungen ohne Lage in beiden Ständen | keine |
+
+  Eine Änderung ergibt eine Zeile in jeder Tabelle, in die ein Teil ihrer Lage fällt, in der Reihenfolge des Diffs. Die Lage wählt das Tool für jeden Stand, in dem es das Objekt gibt: bei einer Geometrieänderung die Geometrie selbst, wo es sie gibt, sonst die Geometrie des Objekts. Eine geänderte Fläche steht also in `old_polygons` und `new_polygons`, ein hinzugefügtes Objekt nur in Tabellen mit `new_`, ein gelöschtes nur in solchen mit `old_`. Auch eine reine Attributänderung, etwa eine geänderte Hausnummer, steht in `old_points` und `new_points`, als zwei gleiche Zeilen am selben Ort. So zeigen die Tabellen mit `new_` für sich alle Änderungen dort, wo die Objekte jetzt liegen, und die mit `old_` dort, wo sie vorher lagen. Wer die doppelten Zeilen am selben Ort ausblenden will, nimmt die Tabellen mit `new_` ganz und aus denen mit `old_` nur die Zeilen mit `valueType` `object` oder `geometry`, also die gelöschten Objekte und die alten Geometrien.
+
+  Neben `fid` und `geom` hat jede Tabelle die Felder des JSON als Textspalten mit denselben Namen: `oid`, `changeType`, `valueType`, `interlisName`, `attributePath`, `oldValue` und `newValue`, Listen und Strukturen als kompaktes JSON. Dazu kommt `objectChangeType`, die Art des Objekts: der `changeType` der Änderung desselben Objekts mit `valueType` `object`, sonst `changed`. Nach dieser Spalte kategorisiert, erscheint eine ergänzte Geometrie an einem geänderten Objekt als geändert und nicht als hinzugefügt. Die Namen der Tabellen und Spalten bleiben stabil, weil Lieferanten in QGIS darauf aufbauen.
+
+  Die Koordinaten stehen unverändert in LV95 (EPSG:2056), Kreisbögen bleiben Bögen. Einen Stil bringt die Datei nicht mit, und einen räumlichen Index hat sie nicht.
+
+  Leer, wenn sich die Stände nicht vergleichen lassen, und anders als `Diff` auch ohne Änderungen: Leere Tabellen zeigen in QGIS nichts, und dass es keine Änderungen gibt, sagt schon die Status-Nachricht. Leer bleibt es auch, wenn sich eine Lage nicht exakt zeichnen lässt, weil dem Diff die exakten Lagen fehlen (ein ilitools-wrapper vor v1.1.28) oder weil eine Lage einen anderen Typ hat, etwa mit Z. Eine Datei ohne diese Änderung sähe aus, als gäbe es sie nicht. In beiden Fällen schreibt geopilot eine Warnung in sein eigenes Log, das `Log` des Tools sagt nichts davon. So laufen Pipelines, die `GpkgDiff` nicht verwenden, auch mit einem älteren Wrapper. Mit `Download` wird es zum Herunterladen angeboten, mit `Delivery` geht es in die Lieferung.
 - `Log`: Das Log des Tools vom Typ `IPipelineFile`, auch wenn sich die Stände nicht vergleichen lassen. Dann nennt es den Grund, auch einen, den die Status-Nachricht nicht kennt, etwa eine doppelte TID. Nur mit `Download` erfährt ihn der Lieferant.
 - `ComparisonState`: Ob das Tool die beiden Stände vergleichen konnte:
   - `Compared`: verglichen, `Diff` listet die Änderungen, möglicherweise keine.
-  - `NotComparable`: nicht verglichen, weil die Stände verschiedene Modelle oder INTERLIS-Versionen verwenden oder eine Datei fehlerhaft ist, etwa durch eine doppelte TID. `Diff` ist leer. Verschiedene Modelle oder INTERLIS-Versionen nennt die Status-Nachricht, jeden anderen Grund nur das `Log`.
+  - `NotComparable`: nicht verglichen, weil die Stände verschiedene Modelle oder INTERLIS-Versionen verwenden oder eine Datei fehlerhaft ist, etwa durch eine doppelte TID. `Diff` und `GpkgDiff` sind leer. Verschiedene Modelle oder INTERLIS-Versionen nennt die Status-Nachricht, jeden anderen Grund nur das `Log`.
 - `StatusMessage`: Eine lokalisierte Status-Nachricht vom Typ `LocalizedText`, welche die Anzahl Änderungen nennt oder dass sich die Stände nicht vergleichen lassen, bei verschiedenen Modellen oder INTERLIS-Versionen auch warum.
 
 `NotComparable` ist kein Fehler des Schrittes: Ob es die Lieferung verhindert, entscheidet die [Pipeline](../../../GLOSSARY.md#pipeline) mit einer Condition. Vergleicht sie zwei Uploads, ist eine Datei falsch, und eine `fail_conditions` passt. Vergleicht sie mit einer früheren Lieferung, steckt meist ein Modellwechsel dahinter, und eine `warn_conditions` lässt die Lieferung zu. Wie beim [XTF Metadaten-Extraktor](xtf-metadaten.md) empfiehlt sich die Form `!= 'Compared'`, damit ein Tippfehler im Vergleichswert auffällt. Weil auch eine fehlerhafte Datei `NotComparable` ergibt, hält sie unter einer `warn_conditions` erst eine Validierung auf. Nur wenn das Tool gar kein Log schreibt, scheitert der Schritt.
@@ -121,6 +136,9 @@ pipelines:
             actions:
               - StatusMessage
           - property: Diff
+            actions:
+              - Download
+          - property: GpkgDiff
             actions:
               - Download
           - property: Log

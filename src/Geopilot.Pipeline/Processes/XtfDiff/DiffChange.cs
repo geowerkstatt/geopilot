@@ -1,8 +1,9 @@
-﻿namespace Geopilot.Pipeline.Processes.XtfDiffVisualization;
+﻿using System.Text.Json.Serialization;
+
+namespace Geopilot.Pipeline.Processes.XtfDiff;
 
 /// <summary>
-/// One entry of the diff as the list of the visualization shows it: the change of one property of one
-/// object, or an object added or deleted as a whole.
+/// One entry of the diff: the change of one property of one object, or an object added or deleted as a whole.
 /// </summary>
 internal sealed record DiffChange
 {
@@ -60,6 +61,22 @@ internal sealed record DiffChange
     /// only for a geometry change.
     /// </summary>
     public string? NewLocation { get; init; }
+
+    /// <summary>
+    /// Gets the location in the old state with its arcs and unrounded, as the ISO WKB in 2D the tool writes with
+    /// <c>--exact-locations</c>, or <see langword="null"/> without one. Only the GeoPackage of the diff uses it,
+    /// the map of the visualization cannot read arcs.
+    /// </summary>
+    [JsonIgnore]
+    public byte[]? OldExactLocation { get; init; }
+
+    /// <summary>
+    /// Gets the location in the new state with its arcs and unrounded, as the ISO WKB in 2D the tool writes with
+    /// <c>--exact-locations</c>, or <see langword="null"/> without one. Only the GeoPackage of the diff uses it,
+    /// the map of the visualization cannot read arcs.
+    /// </summary>
+    [JsonIgnore]
+    public byte[]? NewExactLocation { get; init; }
 }
 
 /// <summary>

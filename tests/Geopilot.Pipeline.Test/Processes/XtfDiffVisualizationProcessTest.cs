@@ -1,4 +1,5 @@
-﻿using Geopilot.Pipeline.Processes.XtfDiffVisualization;
+﻿using Geopilot.Pipeline.Processes.XtfDiff;
+using Geopilot.Pipeline.Processes.XtfDiffVisualization;
 using Geopilot.Pipeline.Visualization;
 
 namespace Geopilot.Pipeline.Test.Processes;

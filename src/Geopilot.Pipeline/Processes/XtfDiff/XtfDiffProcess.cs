@@ -3,7 +3,6 @@ using Geopilot.PipelineCore.Pipeline;
 using Geopilot.PipelineCore.Pipeline.Process;
 using Microsoft.Extensions.Logging;
 using System.Globalization;
-using System.Text.Json;
 
 namespace Geopilot.Pipeline.Processes.XtfDiff;
 
@@ -116,13 +115,15 @@ internal class XtfDiffProcess
         var compared = await xtfDiffClient.DiffAsync(modelDirs, oldXtf, newXtf, log, diff, cancellationToken);
         if (compared)
         {
-            var changeCount = await CountChangesAsync(diff, cancellationToken);
-            logger.LogInformation($"Comparison finished with {changeCount} change(s).");
+            // shortcut: holds the whole diff in memory for the count and the GeoPackage, a streaming reader if huge diffs strain the memory (#1054 measures them)
+            var changes = await DiffFileReader.ReadAsync(diff, cancellationToken);
+            logger.LogInformation($"Comparison finished with {changes.Count} change(s).");
             return new XtfDiffResult
             {
                 ComparisonState = ComparisonState.Compared,
-                StatusMessage = ChangesStatusMessage(changeCount),
+                StatusMessage = ChangesStatusMessage(changes.Count),
                 Diff = [diff],
+                GpkgDiff = await WriteGpkgDiffAsync(changes, cancellationToken),
                 Log = log,
             };
         }
@@ -144,17 +145,42 @@ internal class XtfDiffProcess
             ComparisonState = ComparisonState.NotComparable,
             StatusMessage = knownCauseStatusMessage ?? ComparisonFailedStatusMessage,
             Diff = [],
+            GpkgDiff = [],
             Log = log,
         };
     }
 
-    // shortcut: parses the whole diff to count its entries, a streaming count if huge diffs strain the memory (#1054 measures them)
-    private static async Task<int> CountChangesAsync(IPipelineFile diff, CancellationToken cancellationToken)
+    /// <summary>
+    /// Writes the changes as a GeoPackage, or offers none: without changes, since empty tables show nothing in a GIS, and
+    /// with a location that cannot be drawn exactly, since the GeoPackage would then look as if that change did not
+    /// exist. Only <see cref="XtfDiffResult.GpkgDiff"/> stays empty, so pipelines that do not offer it keep running.
+    /// </summary>
+    private async Task<IPipelineFile[]> WriteGpkgDiffAsync(IReadOnlyList<DiffChange> changes, CancellationToken cancellationToken)
     {
-        await using var stream = await diff.OpenReadAsync(cancellationToken);
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
-        return document.RootElement.GetArrayLength();
+        if (changes.Count == 0)
+            return [];
+
+        if (changes.Any(HasLocationWithoutExactOne))
+        {
+            logger.LogWarning("The diff is not offered as a GeoPackage, as it has locations without exact ones. That needs ilitools-wrapper v1.1.28 or newer.");
+            return [];
+        }
+
+        var gpkgDiff = pipelineFileManager.GeneratePipelineFile("diff", "gpkg");
+        try
+        {
+            await DiffGpkgWriter.WriteAsync(changes, gpkgDiff, cancellationToken);
+            return [gpkgDiff];
+        }
+        catch (InvalidDataException e)
+        {
+            logger.LogWarning($"The diff is not offered as a GeoPackage, as a location cannot be drawn exactly: {e.Message}");
+            return [];
+        }
     }
+
+    private static bool HasLocationWithoutExactOne(DiffChange change) =>
+        (change.OldLocation is not null && change.OldExactLocation is null) || (change.NewLocation is not null && change.NewExactLocation is null);
 
     private static LocalizedText ChangesStatusMessage(int changeCount)
     {

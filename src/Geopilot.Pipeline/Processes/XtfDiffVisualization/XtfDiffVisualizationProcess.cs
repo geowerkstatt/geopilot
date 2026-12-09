@@ -1,4 +1,5 @@
-﻿using Geopilot.Pipeline.Visualization;
+﻿using Geopilot.Pipeline.Processes.XtfDiff;
+using Geopilot.Pipeline.Visualization;
 using Geopilot.PipelineCore.Pipeline;
 using Geopilot.PipelineCore.Pipeline.Process;
 

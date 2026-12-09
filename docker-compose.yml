@@ -210,7 +210,7 @@ services:
       MP_SMTP_AUTH: "geopilot:geopilot"
 
   ilitools-wrapper:
-    image: ghcr.io/geowerkstatt/ilitools-wrapper:v1.1.26
+    image: ghcr.io/geowerkstatt/ilitools-wrapper:v1.1.28
     restart: unless-stopped
     ports:
       - 5555:5555
