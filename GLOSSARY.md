@@ -44,9 +44,15 @@ Eine [Verarbeitung](#verarbeitung), an der keine Instanz mehr arbeitet, bevor si
 
 _Vermeiden_: verloren, hart abgeschossen (das ist die Ursache, nicht der Zustand)
 
+## Technischer Fehler
+
+Ein Fehler, der nichts über die Daten sagt, etwa ein Speicher oder Dienst, der versagt. Ein Prozessor meldet ihn mit einer Exception: Sein Schritt endet mit `Error`, die Ursache steht im [Protokoll](#protokoll), und der Lieferant sieht den [Fehlerhinweis](#fehlerhinweis) des Schritts. Ein Ergebnis eines Prozessors, etwa «passt nicht» oder «ungültig», gilt dagegen als Urteil über die Daten. Ausserhalb der Schritte beendet ein technischer Fehler die [Verarbeitung](#verarbeitung) mit dem [Laufausgang](#laufausgang) Absturz.
+
+_Übersetzungen_: EN technical error, FR une erreur technique, IT un errore tecnico
+
 ## Fehlerhinweis
 
-Ein fester Text für den Lieferanten bei einem Schritt der [Pipeline](#pipeline), der scheitert, ohne zu sagen, warum: Der Schritt hat eine Exception ausgelöst, oder eine Bedingung aus `fail_conditions` ohne `message` hat gegriffen. Er sagt, dass der Schritt gescheitert ist, und nennt die Id der [Verarbeitung](#verarbeitung) als Referenz für den Support. Auch die Verarbeitung selbst bekommt einen Fehlerhinweis, wenn ein technischer Fehler ausserhalb der Schritte, die Zeitüberschreitung oder das Herunterfahren sie beendet oder wenn sie [tot](#tote-verarbeitung) ist. Er nennt den Grund, der aus dem [Laufausgang](#laufausgang) folgt, und ebenfalls die Id. Bei einer toten Verarbeitung sagt er, dass sie unterbrochen wurde und ihr Ergebnis unbekannt ist. Die Einzelheiten der Ursache, etwa die Exception, stehen nur im [Protokoll](#protokoll), das der Support im Admin-Portal unter dieser Id öffnet. Im Code: `FailureNotice`, für einen Schritt in `StepResultResponse`, für die Verarbeitung in `ProcessingJobResponse`. Fehlermeldung heisst im Code der Text der Exception (`ErrorMessage`), und der steht nur im Protokoll.
+Ein fester Text für den Lieferanten bei einem Schritt der [Pipeline](#pipeline), der scheitert, ohne zu sagen, warum: Der Schritt hat eine Exception ausgelöst, oder eine Bedingung aus `fail_conditions` ohne `message` hat gegriffen. Er sagt, dass der Schritt gescheitert ist, und nennt die Id der [Verarbeitung](#verarbeitung) als Referenz für den Support. Auch die Verarbeitung selbst bekommt einen Fehlerhinweis, wenn ein [technischer Fehler](#technischer-fehler) ausserhalb der Schritte, die Zeitüberschreitung oder das Herunterfahren sie beendet oder wenn sie [tot](#tote-verarbeitung) ist. Er nennt den Grund, der aus dem [Laufausgang](#laufausgang) folgt, und ebenfalls die Id. Bei einer toten Verarbeitung sagt er, dass sie unterbrochen wurde und ihr Ergebnis unbekannt ist. Die Einzelheiten der Ursache, etwa die Exception, stehen nur im [Protokoll](#protokoll), das der Support im Admin-Portal unter dieser Id öffnet. Im Code: `FailureNotice`, für einen Schritt in `StepResultResponse`, für die Verarbeitung in `ProcessingJobResponse`. Fehlermeldung heisst im Code der Text der Exception (`ErrorMessage`), und der steht nur im Protokoll.
 
 _Vermeiden_: Fehlermeldung
 

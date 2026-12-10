@@ -2,6 +2,7 @@
 using Geopilot.PipelineCore.Pipeline.Process;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
+using SQLitePCL;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
@@ -78,7 +79,7 @@ internal partial class GpkgMetadataExtractorProcess(ILogger logger)
 
             rawModels = await ReadModelsAsync(connection, cancellationToken);
         }
-        catch (SqliteException ex)
+        catch (SqliteException ex) when (IsUnreadableContent(ex))
         {
             logger.LogInformation("Failed to read models from the GPKG file <{FileName}>: {Message}", gpkgFile.OriginalFileName, ex.Message);
             return UnreadableResult;
@@ -115,6 +116,18 @@ internal partial class GpkgMetadataExtractorProcess(ILogger logger)
         // Pooling off: a pooled connection keeps the file open after disposal, so the pipeline could not delete its working directory.
         Pooling = false,
     }.ToString();
+
+    /// <summary>
+    /// Whether SQLite failed on the content of the file: it is no database, a damaged one, or one whose model table
+    /// lacks the expected columns. Any other failure, such as a file that cannot be opened, says nothing about the
+    /// file and fails the step.
+    /// </summary>
+    private static bool IsUnreadableContent(SqliteException exception)
+    {
+        // The low byte is the primary result code, also where SQLite reports an extended one.
+        var primaryResultCode = exception.SqliteErrorCode & 0xFF;
+        return primaryResultCode is raw.SQLITE_NOTADB or raw.SQLITE_CORRUPT or raw.SQLITE_ERROR;
+    }
 
     private static async Task<bool> HasModelTableAsync(SqliteConnection connection, CancellationToken cancellationToken)
     {
