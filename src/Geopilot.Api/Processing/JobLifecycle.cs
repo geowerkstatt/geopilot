@@ -556,9 +556,9 @@ public class JobLifecycle
     /// <summary>
     /// Retires a job whose retention has run out by removing it from the store. Neither its pipeline nor its
     /// upload is touched: the pipeline was disposed when the job ended (the cleanup never retires a job that is
-    /// still pending or running), and the upload was released then too, or is kept on purpose until its upload
-    /// session expires (a cancelled run, see <see cref="Decide"/>). An unknown job is fine, because the cleanup
-    /// also retires directories left behind by a restart.
+    /// still pending or running, or whose pipeline has an abandoned process), and the upload was released then too,
+    /// or is kept on purpose until its upload session expires (a cancelled run, see <see cref="Decide"/>). An unknown
+    /// job is fine, because the cleanup also retires directories left behind by a restart.
     /// </summary>
     /// <param name="jobId">The job to retire.</param>
     public void Retire(Guid jobId) => jobStore.RemoveJob(jobId);
@@ -659,7 +659,8 @@ public class JobLifecycle
     /// <summary>
     /// Disposes the pipeline of a job that ended. It frees process-owned resources (e.g. HttpClient) right away.
     /// Pipeline state, step states, status-message dictionaries and PersistedDownloads survive disposal; what goes
-    /// is the pipeline's temp directory, including the uploaded files fetched into it during the run. Guarded
+    /// is the pipeline's temp directory, including the uploaded files fetched into it during the run. A process its
+    /// step stopped waiting for keeps both until it ends (see <see cref="IPipeline.HasAbandonedProcess"/>). Guarded
     /// like every other consequence.
     /// </summary>
     private void DisposePipeline(Guid jobId, IPipeline? pipeline)

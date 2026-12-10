@@ -33,6 +33,16 @@ internal sealed class Pipeline : IPipeline
             }
         }
 
+        // A process its step stopped waiting for may still work in the directory.
+        var abandonedProcesses = RunningAbandonedProcesses().ToArray();
+        if (abandonedProcesses.Length == 0)
+            DeleteWorkingDirectory();
+        else
+            Task.WhenAll(abandonedProcesses).ContinueWith(_ => DeleteWorkingDirectory(), TaskScheduler.Default);
+    }
+
+    private void DeleteWorkingDirectory()
+    {
         try
         {
             if (Path.Exists(pipelineFileDirectory))
@@ -43,6 +53,9 @@ internal sealed class Pipeline : IPipeline
             logger.LogWarning(ex, "Failed to delete the working directory <{Directory}> of pipeline <{Pipeline}>.", pipelineFileDirectory, Id);
         }
     }
+
+    private IEnumerable<Task> RunningAbandonedProcesses()
+        => Steps.Select(step => step.AbandonedProcess).OfType<Task>().Where(process => !process.IsCompleted);
 
     private readonly string pipelineFileDirectory;
 
@@ -105,6 +118,9 @@ internal sealed class Pipeline : IPipeline
 
     /// <inheritdoc/>
     public Guid JobId { get; }
+
+    /// <inheritdoc/>
+    public bool HasAbandonedProcess => RunningAbandonedProcesses().Any();
 
     /// <inheritdoc/>
     public Func<IPipelineStep, CancellationToken, Task>? OnStepStarted { get; set; }

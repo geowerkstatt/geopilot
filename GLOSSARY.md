@@ -74,7 +74,7 @@ _Vermeiden_: Wiederaufnahme (die setzte den Lauf fort), Wiedereinreichung, Neust
 
 ## Retirement
 
-Das Entfernen einer [Verarbeitung](#verarbeitung), wenn seit dem Ende ihres Laufs `Processing:JobRetention` vergangen ist: der Eintrag im Speicher sowie ihre Downloads, Visualisierungen, Arbeits- und Staging-Verzeichnisse. [Lieferungen](#lieferung) und ihr [Protokoll](#protokoll) bleiben erhalten. Den Upload gibt das Retirement nicht frei, der ist dann schon freigegeben oder wird bis zum Ablauf seiner Session behalten. Im Code: `ProcessingJobCleanupService`, für die Verarbeitung selbst `JobLifecycle.Retire`.
+Das Entfernen einer [Verarbeitung](#verarbeitung), wenn seit dem Ende ihres Laufs `Processing:JobRetention` vergangen ist: der Eintrag im Speicher sowie ihre Downloads, Visualisierungen, Arbeits- und Staging-Verzeichnisse. [Lieferungen](#lieferung) und ihr [Protokoll](#protokoll) bleiben erhalten. Den Upload gibt das Retirement nicht frei, der ist dann schon freigegeben oder wird bis zum Ablauf seiner Session behalten. Hat die Verarbeitung einen verlassenen Prozessor, der nach ihrer Zeitüberschreitung, dem Herunterfahren oder einer Unterbrechung weiterrechnet, wartet das Retirement, bis er endet (siehe [Plugin-System](docs/pipeline/pluginSystem.md)). Im Code: `ProcessingJobCleanupService`, für die Verarbeitung selbst `JobLifecycle.Retire`, der verlassene Prozessor `IPipelineStep.AbandonedProcess`.
 
 ## Lieferberechtigt
 

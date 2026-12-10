@@ -821,6 +821,38 @@ public class ProcessingRunnerTest
     }
 
     [TestMethod]
+    public async Task JobTimeoutStopsWaitingForAProcessThatIgnoresItsTokenAndFreesItsSlot()
+    {
+        var store = new ProcessingJobStore();
+        var gate = new TaskCompletionSource();
+        var stubbornStep = BuildStubbornStep("step_1", gate.Task, fails: false);
+        using var stubbornPipeline = QueueJob(store, stubbornStep);
+        using var followingPipeline = QueueJob(store, BuildBlockingStep("step_1", Task.CompletedTask));
+
+        // One slot, so the second job runs only once the first one gave it up.
+        var jobTimeout = TimeSpan.FromSeconds(1);
+        using var runner = CreateRunner(store, jobTimeout, maxConcurrentJobs: 1);
+        await runner.StartAsync(CancellationToken.None);
+        try
+        {
+            await WaitUntilAsync(() => store.GetJob(followingPipeline.JobId)!.State != ProcessingState.Running, TimeSpan.FromSeconds(10));
+            Assert.IsTrue(stubbornPipeline.HasAbandonedProcess, "The second job ran while the process of the first one still ran.");
+        }
+        finally
+        {
+            gate.TrySetResult();
+            await runner.StopAsync(CancellationToken.None);
+        }
+
+        Assert.AreEqual(StepState.Cancelled, stubbornStep.State);
+        Assert.AreEqual(ProcessingState.Cancelled, store.GetJob(stubbornPipeline.JobId)!.State);
+        runRecorderMock.Verify(
+            r => r.RecordRunFinishedAsync(stubbornPipeline.JobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, RunOutcomeKind.TimedOut, $"Job timed out after {jobTimeout}.", It.IsAny<CancellationToken>()),
+            Times.Once);
+        Assert.AreEqual(ProcessingState.Success, store.GetJob(followingPipeline.JobId)!.State);
+    }
+
+    [TestMethod]
     public async Task HostShutdownLetsTheRunningJobFinishWithinTheDrainWindow()
     {
         var jobId = NewJob();
@@ -928,13 +960,13 @@ public class ProcessingRunnerTest
     }
 
     [TestMethod]
-    [DataRow(false, DisplayName = "step returns")]
-    [DataRow(true, DisplayName = "step throws")]
-    public async Task AbortedJobKeepsItsUploadWhateverItsStepDoesThen(bool stepThrows)
+    [DataRow(false, DisplayName = "process returns")]
+    [DataRow(true, DisplayName = "process throws")]
+    public async Task AbortedJobKeepsItsUploadWhateverItsProcessDoesThen(bool processThrows)
     {
         var store = new ProcessingJobStore();
         var gate = new TaskCompletionSource();
-        var step = BuildStubbornStep("step_1", gate.Task, stepThrows);
+        var step = BuildStubbornStep("step_1", gate.Task, processThrows);
         var (lifecycle, job) = await StartQueuedJobAsync(store, step);
 
         using var runner = CreateRunner(store, lifecycle: lifecycle);
@@ -943,7 +975,7 @@ public class ProcessingRunnerTest
         {
             await WaitUntilAsync(() => step.State == StepState.Running, TimeSpan.FromSeconds(10));
 
-            // The step ignores the abort and ends in its own way once the gate opens.
+            // The process ignores the abort and ends in its own way once the gate opens, after its step stopped waiting.
             lifecycle.Abort([job.Id], "heartbeat lost");
             gate.SetResult();
             await WaitUntilAsync(() => store.GetJob(job.Id)?.State != ProcessingState.Running, TimeSpan.FromSeconds(10));

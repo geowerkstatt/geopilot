@@ -42,7 +42,8 @@ public class ProcessingOptions
     public TimeSpan JobCleanupInterval { get; set; }
 
     /// <summary>
-    /// The duration after which a job should time out if it has not completed.
+    /// The duration after which the run of a job times out. geopilot then stops waiting for its step, also where the
+    /// process ignores its token; such a process runs on outside <see cref="MaxConcurrentJobs"/> until it ends.
     /// </summary>
     public required TimeSpan JobTimeout { get; set; }
 

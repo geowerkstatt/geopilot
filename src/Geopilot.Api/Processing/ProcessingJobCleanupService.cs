@@ -331,12 +331,28 @@ public class ProcessingJobCleanupService : BackgroundService
     /// <summary>
     /// Whether a job is past the job retention and may be retired. A job still running past it is stuck, not stale:
     /// retiring it would delete its working directory from under a run that may yet continue. It is reported and kept;
-    /// UploadCleanupService's age-based sweep is the backstop for its upload.
+    /// UploadCleanupService's age-based sweep is the backstop for its upload. So is a job whose run ended while a
+    /// process its step stopped waiting for still runs.
     /// </summary>
     private bool IsRetirable(Guid jobId, IReadOnlyDictionary<Guid, KnownRun> runs, DateTime databaseNow, DateTime now)
     {
         var retention = processingOptions.JobRetention;
         var job = jobStore.GetJob(jobId);
+        if (job?.Pipeline?.HasAbandonedProcess == true)
+        {
+            var sinceEnd = now - (job.FinishedAt ?? job.CreatedAt);
+            if (sinceEnd > retention)
+            {
+                logger.LogWarning(
+                    "Job <{JobId}> ended {Age} ago and is past the retention of {Retention}, but a process its run stopped waiting for still runs; not retiring it. The process ends on its own or when geopilot restarts.",
+                    jobId,
+                    sinceEnd,
+                    retention);
+            }
+
+            return false;
+        }
+
         if (job is not null && IsRunningHere(job))
         {
             if (now - job.CreatedAt > retention)
@@ -372,7 +388,9 @@ public class ProcessingJobCleanupService : BackgroundService
         return job is null || now - (job.FinishedAt ?? job.CreatedAt) > retention;
     }
 
-    private static bool IsRunningHere(ProcessingJob? job) => job?.State is ProcessingState.Pending or ProcessingState.Running;
+    // A process its step stopped waiting for keeps the job running here, whatever its state.
+    private static bool IsRunningHere(ProcessingJob? job)
+        => job?.State is ProcessingState.Pending or ProcessingState.Running || job?.Pipeline?.HasAbandonedProcess == true;
 
     /// <summary>
     /// Deletes an expired directory of a job, guarded like <see cref="RetireJob"/> so a failure skips only this directory.

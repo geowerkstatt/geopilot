@@ -120,7 +120,7 @@ public class ProcessingRunner : BackgroundService
                 if (pipeline.State.IsDeliverable() && workItem.MayDeliver)
                     await ExtractDeliveryFilesAsync(pipeline, pipelineContext, linkedCts.Token);
 
-                // Also when a step ignored the abort and ran to its end.
+                // Also when the abort came too late for the run to notice it.
                 abortToken.ThrowIfCancellationRequested();
                 outcome = new RunOutcome.Completed(pipeline.State);
             }
