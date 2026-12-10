@@ -2,6 +2,7 @@
 using Geopilot.Api.Processing;
 using Geopilot.Api.Services;
 using Geopilot.Pipeline;
+using Geopilot.Pipeline.Config;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -39,6 +40,7 @@ public class RecordingHeartbeatServiceTest
         context.SaveChanges();
 
         var pipelineFactory = new Mock<IPipelineFactory>();
+        pipelineFactory.SetupGet(f => f.Pipelines).Returns([new PipelineConfig { Id = PipelineId, DisplayName = TestHelpers.Localized(PipelineId), Steps = [] }]);
         pipelineFactory.Setup(f => f.GetDefinitionSnapshotJson(PipelineId)).Returns("{}");
         pipelineFactory
             .Setup(f => f.CreatePipeline(PipelineId, It.IsAny<Guid>()))

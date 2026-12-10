@@ -10,7 +10,8 @@ namespace Geopilot.Api.Processing;
 public interface IProcessingService
 {
     /// <summary>
-    /// Creates a processing job for the given upload, starts the asynchronous preflight, and queues the pipeline.
+    /// Creates a processing job for the given upload, starts the asynchronous preflight, and queues the pipeline. A
+    /// pipeline that cannot be created ends the job right away as failed, which the execution protocol then holds.
     /// </summary>
     /// <param name="uploadId">The id of the upload whose files should be processed.</param>
     /// <param name="mandateId">The mandate selecting the pipeline to run.</param>
@@ -20,7 +21,8 @@ public interface IProcessingService
     /// all. Requires a <paramref name="supplier"/>.</param>
     /// <exception cref="ArgumentException">If no upload with the specified <paramref name="uploadId"/> exists, or
     /// <paramref name="deliveryFields"/> come without a <paramref name="supplier"/>.</exception>
-    /// <exception cref="InvalidOperationException">If the job could not be started with the given mandate.</exception>
+    /// <exception cref="InvalidOperationException">If the job could not be started with the given mandate, also when
+    /// its pipeline is not in the pipeline definition.</exception>
     /// <exception cref="JobAlreadyActiveException">If a run of the upload is still alive, on whichever instance.</exception>
     Task<ProcessingJob> StartJobAsync(Guid uploadId, int mandateId, Supplier? supplier, DeliveryFields? deliveryFields);
 

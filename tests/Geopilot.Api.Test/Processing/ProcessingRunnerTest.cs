@@ -592,7 +592,6 @@ public class ProcessingRunnerTest
         var step1 = BuildEmittingStep("step_1", "log", "first.log", "first-content", OutputAction.Download);
         var step2 = BuildBlockingStep("step_2", gate.Task);
         using var pipeline = BuildPipeline(jobId, step1, step2);
-        var job = new ProcessingJob(jobId, Guid.NewGuid(), 1, DateTime.UtcNow) { Pipeline = pipeline };
 
         var (runner, store) = CreateRunnerWithStore(pipeline);
 
@@ -601,7 +600,7 @@ public class ProcessingRunnerTest
         {
             await WaitUntilAsync(() => step1.Downloads.Count > 0, TimeSpan.FromSeconds(10));
 
-            // Mid-run: step 1's download exists on disk and is exposed via the API, while step 2 has not finished.
+            // Mid-run: step 1's download exists on disk, while step 2 has not finished.
             Assert.AreEqual(StepState.Success, step1.State);
             Assert.AreNotEqual(StepState.Success, step2.State, "Step 2 must still be running while step 1's download is offered.");
             Assert.AreEqual(ProcessingState.Running, pipeline.State);
@@ -609,14 +608,9 @@ public class ProcessingRunnerTest
 
             var persistedName = step1.Downloads[0].PersistedFileName;
             Assert.IsTrue(downloadStore.Exists(jobId, persistedName), "Step 1's download must be on disk before the pipeline finishes.");
-
-            var response = job.ToResponse(
-                (id, file) => new Uri($"https://localhost/api/v2/processing/{id}/files/{file}"),
-                (id, file) => new Uri($"https://localhost/api/v2/processing/{id}/visualizations/{file}"));
-            var step1Response = response.Steps.Single(s => s.Id == "step_1");
-            Assert.HasCount(1, step1Response.Downloads);
-            Assert.AreEqual("first.log", step1Response.Downloads[0].OriginalFileName);
-            Assert.HasCount(0, step1Response.Deliveries);
+            Assert.HasCount(1, step1.Downloads);
+            Assert.AreEqual("first.log", step1.Downloads[0].OriginalFileName);
+            Assert.IsEmpty(step1.DeliveryFiles);
 
             gate.SetResult();
             await runner.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
@@ -633,12 +627,11 @@ public class ProcessingRunnerTest
     }
 
     [TestMethod]
-    public async Task StepResponseContainsDelivery()
+    public async Task StepOffersItsDeliveryFileAsADelivery()
     {
         var jobId = NewJob();
         var step1 = BuildEmittingStep("step_1", "log", "first.log", "first-content", OutputAction.Delivery);
         using var pipeline = BuildPipeline(jobId, step1);
-        var job = new ProcessingJob(jobId, Guid.NewGuid(), 1, DateTime.UtcNow) { Pipeline = pipeline };
 
         var (runner, store) = CreateRunnerWithStore(pipeline);
 
@@ -646,17 +639,9 @@ public class ProcessingRunnerTest
         await runner.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
         await runner.StopAsync(CancellationToken.None);
 
-        var response = job.ToResponse(
-            (id, file) => new Uri($"https://localhost/api/v2/processing/{id}/files/{file}"),
-            (id, file) => new Uri($"https://localhost/api/v2/processing/{id}/visualizations/{file}"));
-
-        Assert.HasCount(2, response.Steps);
-        Assert.AreEqual("preflight", response.Steps[0].Id);
-        var step1Response = response.Steps[1];
-        Assert.AreEqual("step_1", step1Response.Id);
-        Assert.HasCount(0, step1Response.Downloads);
-        Assert.HasCount(1, step1Response.Deliveries);
-        Assert.AreEqual("first.log", step1Response.Deliveries[0]);
+        Assert.IsEmpty(step1.Downloads);
+        Assert.HasCount(1, step1.DeliveryFiles);
+        Assert.AreEqual("first.log", step1.DeliveryFiles[0].PersistedFileName);
         store.Verify(s => s.TryPipelineFinished(jobId, ProcessingState.Success), Times.Once);
     }
 
@@ -1361,6 +1346,7 @@ public class ProcessingRunnerTest
     private async Task<(JobLifecycle Lifecycle, ProcessingJob Job)> StartQueuedJobAsync(ProcessingJobStore store, PipelineStep step)
     {
         var pipelineFactory = new Mock<IPipelineFactory>();
+        pipelineFactory.SetupGet(f => f.Pipelines).Returns([new PipelineConfig { Id = "test_pipeline", DisplayName = TestHelpers.Localized("test_pipeline"), Steps = [] }]);
         pipelineFactory
             .Setup(f => f.CreatePipeline("test_pipeline", It.IsAny<Guid>()))
             .Returns((string _, Guid jobId) => BuildPipeline(jobId, step));

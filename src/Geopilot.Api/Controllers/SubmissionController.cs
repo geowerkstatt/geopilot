@@ -97,7 +97,7 @@ public class SubmissionController : ControllerBase
     /// <param name="cancellationToken">Cancellation token.</param>
     [Authorize(Policy = GeopilotPolicies.Supplier)]
     [HttpPost]
-    [SwaggerResponse(StatusCodes.Status202Accepted, "The attempt was accepted and is being processed.", typeof(SubmissionResponse), "application/json")]
+    [SwaggerResponse(StatusCodes.Status202Accepted, "The attempt was accepted and is being processed, or already failed because its processing could not be started.", typeof(SubmissionResponse), "application/json")]
     [SwaggerResponse(StatusCodes.Status400BadRequest, "This installation takes the files with the request, the upload has no file with a file extension, or the delivery details violate the rules of the mandate.", typeof(ValidationProblemDetails), "application/json")]
     [SwaggerResponse(StatusCodes.Status401Unauthorized, "The caller is not authorized.")]
     [SwaggerResponse(StatusCodes.Status404NotFound, "No mandate with the given key is accessible, or the upload does not exist.")]
@@ -184,7 +184,7 @@ public class SubmissionController : ControllerBase
         }
 
         logger.LogInformation("Accepted machine delivery <{JobId}> for mandate <{MandateId}>.", job.Id, mandate.Id);
-        return Accepted(BuildStatusUrl(job.Id), BuildAcceptedResponse(job));
+        return Accepted(BuildStatusUrl(job.Id), await BuildAcceptedResponseAsync(job, cancellationToken));
     }
 
     /// <summary>
@@ -199,7 +199,7 @@ public class SubmissionController : ControllerBase
     [SelfManagedBodySize]
     [DisableFormValueModelBinding]
     [MultipartRequestBody(typeof(SubmissionMultipartRequest))]
-    [SwaggerResponse(StatusCodes.Status202Accepted, "The attempt was accepted and is being processed.", typeof(SubmissionResponse), "application/json")]
+    [SwaggerResponse(StatusCodes.Status202Accepted, "The attempt was accepted and is being processed, or already failed because its processing could not be started.", typeof(SubmissionResponse), "application/json")]
     [SwaggerResponse(StatusCodes.Status400BadRequest, "This installation expects the files to be uploaded beforehand, or the delivery details violate the rules of the mandate.", typeof(ValidationProblemDetails), "application/json")]
     [SwaggerResponse(StatusCodes.Status401Unauthorized, "The caller is not authorized.")]
     [SwaggerResponse(StatusCodes.Status404NotFound, "No mandate with the given key is accessible.")]
@@ -303,7 +303,7 @@ public class SubmissionController : ControllerBase
             accepted = true;
 
             logger.LogInformation("Accepted machine delivery <{JobId}> with {FileCount} files for mandate <{MandateId}>.", job.Id, storedFiles.Count, mandate.Id);
-            return Accepted(BuildStatusUrl(job.Id), BuildAcceptedResponse(job));
+            return Accepted(BuildStatusUrl(job.Id), await BuildAcceptedResponseAsync(job, cancellationToken));
         }
         catch (Exception ex) when (ex is InvalidDataException or RequestBodyException)
         {
@@ -414,14 +414,26 @@ public class SubmissionController : ControllerBase
         return DeliveryFieldValidator.Validate(mandate, fields, precursor);
     }
 
-    private SubmissionResponse BuildAcceptedResponse(ProcessingJob job)
-        => BuildResponse(
-            job.ToResponse(BuildDownloadUrl, BuildDownloadUrl),
-            DeriveState(job.State, job.DeliveryFailure, deliveryId: null),
-            job.DeliveryIntent?.MandateKey ?? string.Empty,
-            job.DeliveryIntent?.Fields.ClientReference,
-            job.DeliveryFailure,
-            deliveryId: null);
+    /// <summary>
+    /// The status document of an attempt that was just started, from its start record like every later status, so an
+    /// attempt that failed at its start reads the same in both. If the record cannot be read, the state the job itself
+    /// knows, without messages: the attempt runs regardless, and a client without its id would submit it again.
+    /// </summary>
+    private async Task<SubmissionResponse> BuildAcceptedResponseAsync(ProcessingJob job, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var attempt = await context.FindReportableRecordingAsync(job.Id, jobRetention, cancellationToken)
+                ?? throw new InvalidOperationException($"The execution protocol has no run of attempt <{job.Id}>, which was just started.");
+            return BuildResponse(attempt, deliveryId: null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "The start record of attempt <{JobId}> could not be read; the attempt is answered with its own state.", job.Id);
+            var intent = job.DeliveryIntent;
+            return new SubmissionResponse(job.Id, DeriveState(job.State, deliveryFailure: null, deliveryId: null), intent?.MandateKey ?? string.Empty, intent?.Fields.ClientReference, DeliveryId: null, [], []);
+        }
+    }
 
     private SubmissionResponse BuildResponse(ReportableRun attempt, int? deliveryId)
     {

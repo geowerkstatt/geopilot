@@ -5,6 +5,7 @@ using Geopilot.Api.Models;
 using Geopilot.Api.Processing;
 using Geopilot.Api.Services;
 using Geopilot.Pipeline;
+using Geopilot.Pipeline.Config;
 using Geopilot.PipelineCore.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -217,6 +218,7 @@ public class UploadPollingTest
         var pipeline = new Mock<IPipeline>(MockBehavior.Strict);
         pipeline.SetupGet(p => p.Id).Returns(pipelineId);
         pipeline.Setup(p => p.Dispose());
+        pipelineFactoryMock.SetupGet(x => x.Pipelines).Returns([new PipelineConfig { Id = pipelineId, DisplayName = TestHelpers.Localized(pipelineId), Steps = [] }]);
         pipelineFactoryMock.Setup(x => x.CreatePipeline(pipelineId, It.IsAny<Guid>())).Returns(pipeline.Object);
 
         var job = await processingService.StartJobAsync(uploadId, mandate.Id, Supplier.ForUser(user.Id), deliveryFields);

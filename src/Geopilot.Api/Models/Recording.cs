@@ -174,7 +174,8 @@ public class Recording
 
     /// <summary>
     /// Why the run failed or was cancelled, when no step says why: the preflight failure reason, a job
-    /// timeout, a host shutdown, or an error while persisting the downloads or staging the delivery files.
+    /// timeout, a host shutdown, or an error while creating the pipeline, persisting the downloads or staging the
+    /// delivery files.
     /// </summary>
     public string? FailureReason { get; set; }
 

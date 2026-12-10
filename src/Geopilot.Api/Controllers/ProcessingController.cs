@@ -3,6 +3,7 @@ using Geopilot.Api.Contracts;
 using Geopilot.Api.Exceptions;
 using Geopilot.Api.FileAccess;
 using Geopilot.Api.Processing;
+using Geopilot.PipelineCore.Pipeline;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.StaticFiles;
@@ -60,16 +61,19 @@ public class ProcessingController : ControllerBase
     /// <summary>
     /// Creates and starts a processing job for the previously uploaded files referenced by the request.
     /// </summary>
+    /// <param name="startJobRequest">The upload and the mandate to process it for.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
     [HttpPost]
-    [SwaggerResponse(StatusCodes.Status202Accepted, "The job was created and queued for background preflight and processing.", typeof(ProcessingJobResponse), "application/json")]
-    [SwaggerResponse(StatusCodes.Status400BadRequest, "The server cannot process the request due to invalid or malformed request, or the mandate is not valid for the user/upload.", typeof(ProblemDetails), "application/json")]
+    [SwaggerResponse(StatusCodes.Status202Accepted, "The job was created. Its status is the one the status endpoint returns: queued for background preflight and processing, or already failed because its pipeline could not be created.", typeof(ProcessingJobResponse), "application/json")]
+    [SwaggerResponse(StatusCodes.Status400BadRequest, "The server cannot process the request due to invalid or malformed request, or the mandate is not valid for the user/upload or names no pipeline of the pipeline definition.", typeof(ProblemDetails), "application/json")]
     [SwaggerResponse(StatusCodes.Status404NotFound, "The upload with the specified uploadId cannot be found.", typeof(ProblemDetails), "application/json")]
     [SwaggerResponse(StatusCodes.Status409Conflict, "A job for the upload is still pending or running. Retry once it has ended.", typeof(ProblemDetails), "application/json")]
     [SwaggerResponse(StatusCodes.Status500InternalServerError, "The server encountered an unexpected error while starting the job.", typeof(ProblemDetails), "application/json")]
-    public async Task<IActionResult> StartJobAsync([FromBody] StartJobRequest startJobRequest)
+    public async Task<IActionResult> StartJobAsync([FromBody] StartJobRequest startJobRequest, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(startJobRequest);
 
+        ProcessingJob job;
         try
         {
             // Open to everyone, so a valid token whose subject nobody knows yet (a person before the web
@@ -79,10 +83,8 @@ public class ProcessingController : ControllerBase
                         : null;
 
             logger.LogInformation("Starting job for upload <{UploadId}> with mandate <{MandateId}> for <{Supplier}>.", startJobRequest.UploadId, startJobRequest.MandateId, supplier?.ToString() ?? "Unauthenticated");
-            var job = await processingService.StartJobAsync(startJobRequest.UploadId, startJobRequest.MandateId, supplier, deliveryFields: null);
-            logger.LogInformation("Job with id <{JobId}> is scheduled for execution.", job.Id);
-
-            return AcceptedAtAction(nameof(GetStatus), new { jobId = job.Id }, job.ToResponse(BuildDownloadUrl, BuildVisualizationUrl).WithRunningStepWhileJobRuns());
+            job = await processingService.StartJobAsync(startJobRequest.UploadId, startJobRequest.MandateId, supplier, deliveryFields: null);
+            logger.LogInformation("Job with id <{JobId}> was accepted.", job.Id);
         }
         catch (ArgumentException ex)
         {
@@ -103,6 +105,28 @@ public class ProcessingController : ControllerBase
         {
             logger.LogError(ex, "Starting job for upload <{UploadId}> failed unexpectedly.", startJobRequest.UploadId);
             return Problem("An unexpected error occured.", statusCode: StatusCodes.Status500InternalServerError);
+        }
+
+        return AcceptedAtAction(nameof(GetStatus), new { jobId = job.Id }, await BuildAcceptedResponseAsync(job, cancellationToken));
+    }
+
+    /// <summary>
+    /// The status of a job that was just started, from its start record like every later status, so a job that failed
+    /// at its start reads the same in both. If the record cannot be read, the state the job itself knows, without steps:
+    /// the job runs regardless, and its client needs the id to ask for the status.
+    /// </summary>
+    private async Task<ProcessingJobResponse> BuildAcceptedResponseAsync(ProcessingJob job, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var report = await context.FindReportableRecordingAsync(job.Id, jobRetention, cancellationToken)
+                ?? throw new InvalidOperationException($"The execution protocol has no run of job <{job.Id}>, which was just started.");
+            return report.ToStatusResponse(BuildDownloadUrl, BuildVisualizationUrl).WithRunningStepWhileJobRuns();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "The start record of job <{JobId}> could not be read; the job is answered with its own state.", job.Id);
+            return new ProcessingJobResponse(job.Id, job.State, RunOutcome: null, FailureNotice: null, job.MandateId, job.Pipeline?.DisplayName ?? LocalizedText.Empty, []);
         }
     }
 
