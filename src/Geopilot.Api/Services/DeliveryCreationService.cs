@@ -93,7 +93,7 @@ public class DeliveryCreationService : IDeliveryCreationService
         var client = supplier.MachineClientId is int clientId ? await context.MachineClients.SingleAsync(c => c.Id == clientId, cancellationToken) : null;
 
         var mandate = await mandateService.MayDeliverAsync(run.MandateId.Value, supplier)
-            ? await context.Mandates.Include(m => m.Deliveries).FirstOrDefaultAsync(m => m.Id == run.MandateId, cancellationToken)
+            ? await context.Mandates.FirstOrDefaultAsync(m => m.Id == run.MandateId, cancellationToken)
             : null;
 
         if (mandate is null)
@@ -102,8 +102,14 @@ public class DeliveryCreationService : IDeliveryCreationService
             return new DeliveryCreationResult(DeliveryCreationStatus.MandateNotDeliverable, Message: $"Mandate with id <{run.MandateId}> not found.");
         }
 
-        var precursorDelivery = mandate.Deliveries.SingleOrDefault(d => d.Id == fields.PrecursorDeliveryId);
-        var fieldErrors = DeliveryFieldValidator.Validate(mandate, fields, precursorDelivery);
+        // shortcut: loads every delivery of the mandate the supplier sees; a lookup by id and an existence check
+        // once mandates collect thousands.
+        var visibleDeliveries = await context.Deliveries
+            .Where(d => d.Mandate.Id == mandate.Id)
+            .FilterDeliveriesVisibleTo(supplier)
+            .ToListAsync(cancellationToken);
+        var precursorDelivery = visibleDeliveries.SingleOrDefault(d => d.Id == fields.PrecursorDeliveryId);
+        var fieldErrors = DeliveryFieldValidator.Validate(mandate, fields, visibleDeliveries);
         if (fieldErrors.Count > 0)
         {
             return new DeliveryCreationResult(DeliveryCreationStatus.FieldRulesViolated, FieldErrors: fieldErrors);

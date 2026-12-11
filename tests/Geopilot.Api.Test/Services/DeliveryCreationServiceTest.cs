@@ -286,6 +286,32 @@ public class DeliveryCreationServiceTest
     }
 
     [TestMethod]
+    public async Task TakesAPrecursorOnlyFromTheOrganisationsOfTheClient()
+    {
+        var (mandate, a, b) = context.AddMandateOfTwoOrganisations(new Mandate
+        {
+            Name = TestHelpers.Localized(nameof(TakesAPrecursorOnlyFromTheOrganisationsOfTheClient)),
+            AllowDelivery = true,
+            EvaluateComment = FieldEvaluationType.NotEvaluated,
+            EvaluatePartial = FieldEvaluationType.NotEvaluated,
+            EvaluatePrecursorDelivery = FieldEvaluationType.Optional,
+        });
+        var ofOwnOrganisation = context.AddDelivery(mandate, context.AddUserIn(a));
+        var ofOtherOrganisation = context.AddDelivery(mandate, context.AddUserIn(b));
+        var supplier = Supplier.ForClient(context.AddClientIn(a).Id);
+        var jobId = SetupDeliverableJob(mandate.Id);
+        mandateServiceMock.Setup(m => m.MayDeliverAsync(mandate.Id, supplier)).ReturnsAsync(true);
+        SetupStagedAssets(jobId);
+
+        var withOtherOrganisation = await service.CreateAsync(jobId, new DeliveryFields(null, ofOtherOrganisation.Id, null), supplier, CancellationToken.None);
+        var withOwnOrganisation = await service.CreateAsync(jobId, new DeliveryFields(null, ofOwnOrganisation.Id, null), supplier, CancellationToken.None);
+
+        Assert.AreEqual(DeliveryCreationStatus.FieldRulesViolated, withOtherOrganisation.Status);
+        CollectionAssert.AreEqual(new[] { "Precursor delivery not found." }, withOtherOrganisation.FieldErrors?[nameof(DeliveryFields.PrecursorDeliveryId)]);
+        Assert.AreEqual(DeliveryCreationStatus.Created, withOwnOrganisation.Status);
+    }
+
+    [TestMethod]
     public async Task CreatesTheTransfersOfTheChosenSetOnHold()
     {
         var mandate = AddMandate(nameof(CreatesTheTransfersOfTheChosenSetOnHold));

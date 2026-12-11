@@ -80,6 +80,20 @@ internal static class ContextExtensions
         principal.Claims.First(claim => claim.Type == JwtRegisteredClaimNames.Sub).Value;
 
     /// <summary>
+    /// Filters deliveries to those the <paramref name="supplier"/> sees: their supplier, person or machine client,
+    /// shares an organisation of their mandate with it, which includes its own. Whether either of them is still
+    /// active does not matter.
+    /// </summary>
+    public static IQueryable<Delivery> FilterDeliveriesVisibleTo(this IQueryable<Delivery> deliveries, Supplier supplier)
+    {
+        var userId = supplier.UserId;
+        var clientId = supplier.MachineClientId;
+        return deliveries.Where(d => d.Mandate.Organisations.Any(o =>
+            (o.Users.Any(u => u.Id == userId) || o.MachineClients.Any(c => c.Id == clientId))
+            && (o.Users.Any(u => u.Id == d.DeliveredByUserId) || o.MachineClients.Any(c => c.Id == d.DeliveredByClientId))));
+    }
+
+    /// <summary>
     /// Filters mandates to those that accept all files or the provided file extension.
     /// </summary>
     public static IQueryable<Mandate> FilterMandatesByFileExtension(this IQueryable<Mandate> mandates, string fileExtension)

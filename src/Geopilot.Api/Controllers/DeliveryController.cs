@@ -189,7 +189,8 @@ public class DeliveryController : ControllerBase
 
         var deliveries = context.Deliveries
             .AsNoTracking()
-            .Where(d => d.Mandate != null && d.Mandate.Id == mandateId);
+            .Where(d => d.Mandate != null && d.Mandate.Id == mandateId)
+            .FilterDeliveriesVisibleTo(Supplier.ForUser(user.Id));
 
         var result = await deliveries.ToSummaries().ToListAsync();
         return Ok(result);

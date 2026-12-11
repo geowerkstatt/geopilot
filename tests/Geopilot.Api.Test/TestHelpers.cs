@@ -28,6 +28,9 @@ internal static class TestHelpers
                 ],
                 "MockAuthentication"));
 
+    public static ClaimsPrincipal CreateClaimsPrincipal(MachineClient client)
+        => new ClaimsPrincipal(new ClaimsIdentity([new Claim(JwtRegisteredClaimNames.Sub, client.AuthIdentifier)], "MockAuthentication"));
+
     public static User CreateUser(string authIdentifier, string fullName, string email, bool isAdmin = false, UserState state = UserState.Active)
         => new User
         {
@@ -70,6 +73,65 @@ internal static class TestHelpers
         context.SaveChanges();
 
         return (user, mandate);
+    }
+
+    /// <summary>
+    /// Adds the <paramref name="mandate"/>, shared by two new organisations without members.
+    /// </summary>
+    public static (Mandate Mandate, Organisation A, Organisation B) AddMandateOfTwoOrganisations(this Context context, Mandate mandate, [CallerMemberName] string callerName = "")
+    {
+        var a = new Organisation { Name = string.Join(' ', callerName, "A") };
+        var b = new Organisation { Name = string.Join(' ', callerName, "B") };
+        mandate.Organisations.Add(a);
+        mandate.Organisations.Add(b);
+        context.Mandates.Add(mandate);
+        context.SaveChanges();
+        return (mandate, a, b);
+    }
+
+    /// <summary>
+    /// Adds an active person who is a member of each of the <paramref name="organisations"/>.
+    /// </summary>
+    public static User AddUserIn(this Context context, params Organisation[] organisations)
+    {
+        var user = new User { AuthIdentifier = Guid.NewGuid().ToString(), FullName = "Member" };
+        context.Users.Add(user);
+        foreach (var organisation in organisations)
+            organisation.Users.Add(user);
+
+        context.SaveChanges();
+        return user;
+    }
+
+    /// <summary>
+    /// Adds an active machine client that is a member of the <paramref name="organisation"/>.
+    /// </summary>
+    public static MachineClient AddClientIn(this Context context, Organisation organisation)
+    {
+        var client = new MachineClient { AuthIdentifier = Guid.NewGuid().ToString(), Name = "IRONWAKE" };
+        context.MachineClients.Add(client);
+        organisation.MachineClients.Add(client);
+        context.SaveChanges();
+        return client;
+    }
+
+    /// <summary>
+    /// Adds a delivery of the <paramref name="user"/> on the <paramref name="mandate"/>.
+    /// </summary>
+    public static Delivery AddDelivery(this Context context, Mandate mandate, User user)
+        => context.AddDelivery(new Delivery { JobId = Guid.NewGuid(), Mandate = mandate, DeliveredByUser = user });
+
+    /// <summary>
+    /// Adds a delivery of the <paramref name="client"/> on the <paramref name="mandate"/>.
+    /// </summary>
+    public static Delivery AddDelivery(this Context context, Mandate mandate, MachineClient client)
+        => context.AddDelivery(new Delivery { JobId = Guid.NewGuid(), Mandate = mandate, DeliveredByClient = client });
+
+    private static Delivery AddDelivery(this Context context, Delivery delivery)
+    {
+        context.Deliveries.Add(delivery);
+        context.SaveChanges();
+        return delivery;
     }
 
     /// <summary>
