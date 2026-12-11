@@ -364,7 +364,7 @@ public class JobLifecycleTest
     }
 
     [TestMethod]
-    public async Task StartKeepsTheUploadWhenItCannotRecordTheEndOfAPipelineThatCannotBeCreated()
+    public async Task StartLeavesNoJobWhenItCannotRecordTheEndOfAPipelineThatCannotBeCreated()
     {
         var upload = await CreateUploadAsync();
         pipelineFactory
@@ -373,31 +373,10 @@ public class JobLifecycleTest
 
         // The database goes away right after the start record, through every attempt of the terminal write.
         database.Fails = sql => sql.StartsWith("UPDATE", StringComparison.Ordinal) && sql.Contains("\"TerminalState\"", StringComparison.Ordinal);
-        var job = await StartJobAsync(upload);
+        await Assert.ThrowsExactlyAsync<DbUpdateException>(() => StartJobAsync(upload));
         database.Fails = null;
 
-        // Without its terminal state the run reads dead three minutes later, and its upload can be started again.
-        Assert.IsNull((await ReadRunAsync(job.Id)).TerminalState);
-        Assert.IsEmpty(jobStore.GetJobIds());
-        await AssertUploadKeptAsync(upload.Id, true);
-    }
-
-    [TestMethod]
-    public async Task StartKeepsTheUploadWhenItCannotConfirmTheRunOfAPipelineThatCannotBeCreated()
-    {
-        var upload = await CreateUploadAsync();
-        pipelineFactory
-            .Setup(f => f.CreatePipeline(PipelineId, It.IsAny<Guid>()))
-            .Throws(new InvalidOperationException("The processor found no configuration."));
-
-        // The heartbeat before the end fails through every attempt, so nothing tells that the run is still alive.
-        database.Fails = IsHeartbeat;
-        var job = await StartJobAsync(upload);
-        database.Fails = null;
-
-        Assert.IsNull((await ReadRunAsync(job.Id)).TerminalState, "A run that could not be confirmed must not get its end.");
-        Assert.IsEmpty(jobStore.GetJobIds());
-        await AssertUploadKeptAsync(upload.Id, true);
+        await AssertStartLeftNoJobAsync(upload.Id);
     }
 
     [TestMethod]

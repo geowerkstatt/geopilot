@@ -172,7 +172,8 @@ public class JobLifecycle
     /// <para>
     /// A pipeline that cannot be created is a technical error of the processing, not of the start: the processing
     /// ends right away as <see cref="ProcessingState.Failed"/> with <see cref="RunOutcomeKind.Crashed"/>, without
-    /// steps, and only its protocol is left, which holds the cause. Its upload is released as after any crash.
+    /// steps, and only its protocol is left, which holds the cause. Its end is recorded in the transaction of the start,
+    /// and its upload is released as after any crash once both are committed.
     /// </para>
     /// </summary>
     /// <param name="upload">The upload whose files the job processes.</param>
@@ -191,6 +192,8 @@ public class JobLifecycle
     /// definition. Nothing was created then.</exception>
     /// <exception cref="JobAlreadyActiveException">If a run of the upload is still alive (see <see cref="Liveness"/>),
     /// on whichever instance. Nothing was created then.</exception>
+    /// <exception cref="DbUpdateException">If the end of a job whose pipeline could not be created could not be
+    /// recorded. Nothing was created then.</exception>
     /// <remarks>
     /// Whatever writing the start record throws is rethrown: accepting a job is a promise, and without the record
     /// nothing could account for it (see <see cref="IRecorder"/>).
@@ -233,8 +236,14 @@ public class JobLifecycle
 
             // Not through CarryOutAsync, which would swallow the failure: the record must exist before anything
             // can crash the job.
-            await scope.ServiceProvider.GetRequiredService<IRecorder>()
-                .RecordJobStartedAsync(startedJob, mandate, supplier, upload);
+            var recorder = scope.ServiceProvider.GetRequiredService<IRecorder>();
+            await recorder.RecordJobStartedAsync(startedJob, mandate, supplier, upload);
+
+            // In the transaction the run lives for sure, so its end needs no heartbeat to confirm it, and a failed end
+            // fails the start. Not an InvalidOperationException, which the web start answers with 400.
+            if (creationFailure is not null
+                && !await recorder.RecordRunFinishedAsync(job.Id, [], Decide(creationFailure).State, creationFailure.Kind, DescribeFailure(creationFailure)))
+                throw new DbUpdateException($"The end of job <{job.Id}>, whose pipeline could not be created, could not be recorded.");
 
             if (transaction is not null)
                 await transaction.CommitAsync();
@@ -277,28 +286,15 @@ public class JobLifecycle
     }
 
     /// <summary>
-    /// Ends a job whose pipeline could not be created, right after its start record: its end goes into the execution
-    /// protocol, which is all that is left of the job, and its upload is released as <see cref="Decide"/> says for a
-    /// crash. Like every end, it first confirms the run with one more heartbeat (see <see cref="ConfirmRunAsync"/>), but
-    /// without waiting for an unavailable database: the start waits for this end, and no abort would end the wait for a
-    /// job this instance does not hold. A run that could not be confirmed or whose end could not be recorded reads dead
-    /// soon and keeps its upload, as in <see cref="RunFinishedAsync"/>.
+    /// Ends a job whose pipeline could not be created, once its start and its end are committed: the execution
+    /// protocol is all that is left of the job, and its upload is released as <see cref="Decide"/> says for a crash.
     /// </summary>
     private async Task<ProcessingJob> EndWithoutPipelineAsync(ProcessingJob job, RunOutcome.Crashed crash)
     {
         var decision = Decide(crash);
         jobStore.RemoveJob(job.Id);
 
-        var runAlive = false;
-        await RecordProtocolAsync(job.Id, async recorder => runAlive = await recorder.RecordHeartbeatAsync(job.Id));
-
-        var recorded = false;
-        if (runAlive)
-            await RecordProtocolAsync(job.Id, async recorder => recorded = await recorder.RecordRunFinishedAsync(job.Id, [], decision.State, crash.Kind, DescribeFailure(crash)));
-        else
-            logger.LogError("The run of job <{JobId}> could not be confirmed alive; it records no end and keeps its upload.", job.Id);
-
-        if (recorded && decision.ReleaseUpload)
+        if (decision.ReleaseUpload)
             await ReleaseUploadAsync(job.Id, job.UploadId);
 
         return job with { State = decision.State, FinishedAt = DateTime.UtcNow };
