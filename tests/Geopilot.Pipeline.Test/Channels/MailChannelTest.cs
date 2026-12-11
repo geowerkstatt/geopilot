@@ -14,7 +14,7 @@ public class MailChannelTest
     private static readonly DeliveryInfo Delivery = new()
     {
         Id = 42,
-        JobId = Guid.NewGuid(),
+        Key = DeliveryInfo.KeyFor(Guid.NewGuid()),
         ReactionId = "info_mail",
         DeliveredAt = new DateTimeOffset(2026, 10, 20, 8, 0, 0, TimeSpan.Zero),
         Mandate = new MandateInfo { Id = 7, Name = new Dictionary<string, string> { ["de"] = "Mandat A" } },
@@ -47,8 +47,25 @@ public class MailChannelTest
         using var first = channel.BuildMessage(Delivery, []);
         using var second = channel.BuildMessage(Delivery, []);
 
-        Assert.AreEqual($"{Delivery.JobId}.info_mail@geopilot.example", first.MessageId);
+        Assert.AreEqual($"{Delivery.Key}.info_mail@geopilot.example", first.MessageId);
         Assert.AreEqual(first.MessageId, second.MessageId);
+    }
+
+    [TestMethod]
+    public void BuildMessageNamesTheJobOnlyByAKeyThatTellsJobsApart()
+    {
+        var channel = Channel(to: ["empfang@example.com"]);
+        var jobId = Guid.NewGuid();
+
+        // The same delivery id, as two instances that send from the same domain count their deliveries each on its own.
+        using var message = channel.BuildMessage(Delivery with { Key = DeliveryInfo.KeyFor(jobId) }, []);
+        using var nextAttempt = channel.BuildMessage(Delivery with { Key = DeliveryInfo.KeyFor(jobId) }, []);
+        using var ofAnotherJob = channel.BuildMessage(Delivery with { Key = DeliveryInfo.KeyFor(Guid.NewGuid()) }, []);
+
+        Assert.IsNotNull(message.MessageId);
+        Assert.DoesNotContain(jobId.ToString("N"), message.MessageId.Replace("-", string.Empty, StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase);
+        Assert.AreEqual(message.MessageId, nextAttempt.MessageId);
+        Assert.AreNotEqual(message.MessageId, ofAnotherJob.MessageId);
     }
 
     [TestMethod]

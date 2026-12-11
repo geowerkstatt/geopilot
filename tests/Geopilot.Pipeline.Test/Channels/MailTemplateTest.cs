@@ -11,7 +11,7 @@ public class MailTemplateTest
     private static readonly DeliveryInfo Delivery = new()
     {
         Id = 42,
-        JobId = Guid.NewGuid(),
+        Key = DeliveryInfo.KeyFor(Guid.NewGuid()),
         ReactionId = "info_mail",
         DeliveredAt = new DateTimeOffset(2026, 10, 20, 8, 0, 0, TimeSpan.Zero),
         Comment = "Erste Zeile & <b>fett</b>\nZweite Zeile",

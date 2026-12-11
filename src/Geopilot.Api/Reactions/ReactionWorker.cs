@@ -195,7 +195,7 @@ public class ReactionWorker : BackgroundService
                 return ChannelResult.Failure(refusal);
 
             var files = delivery.Files
-                .Select(file => (IDeliveryFile)new AssetFile(assetStore, delivery.Info.JobId, file.Name, file.Sha256))
+                .Select(file => (IDeliveryFile)new AssetFile(assetStore, delivery.JobId, file.Name, file.Sha256))
                 .ToList();
 
             // WaitAsync gives up on a channel that does not honour its token.
@@ -315,7 +315,7 @@ public class ReactionWorker : BackgroundService
         var info = new DeliveryInfo
         {
             Id = delivery.Id,
-            JobId = delivery.JobId,
+            Key = DeliveryInfo.KeyFor(delivery.JobId),
             ReactionId = reaction.ReactionId,
             DeliveredAt = new DateTimeOffset(DateTime.SpecifyKind(delivery.Date, DateTimeKind.Utc)),
             Partial = delivery.Partial,
@@ -328,7 +328,7 @@ public class ReactionWorker : BackgroundService
             Metadata = ToMetadataInfo(delivery.Metadata),
         };
         var files = delivery.Files.Select(file => (Name: file.SanitizedFilename, Sha256: Convert.ToHexStringLower(file.FileHash))).ToList();
-        return new DeliveryToForward(info, files);
+        return new DeliveryToForward(delivery.JobId, info, files);
     }
 
     // Only fields with a value go to the channel; the stored value is already normalized for its type.
@@ -391,7 +391,11 @@ public class ReactionWorker : BackgroundService
         }
     }
 
-    private sealed record DeliveryToForward(DeliveryInfo Info, IReadOnlyList<(string Name, string Sha256)> Files);
+    /// <summary>
+    /// What an attempt forwards: the files of the delivery, which the job it comes from keeps, and what the channel
+    /// learns about it.
+    /// </summary>
+    private sealed record DeliveryToForward(Guid JobId, DeliveryInfo Info, IReadOnlyList<(string Name, string Sha256)> Files);
 
     /// <summary>
     /// A delivered file in the asset directory of its job, which the channel can only read.

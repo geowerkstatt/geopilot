@@ -118,7 +118,7 @@ public class ReactionWorkerTest
         var info = probe.Delivery;
         Assert.IsNotNull(info);
         Assert.AreEqual(withPrecursor.Id, info.Id);
-        Assert.AreEqual(withPrecursor.JobId, info.JobId);
+        Assert.AreEqual(DeliveryInfo.KeyFor(withPrecursor.JobId), info.Key);
         Assert.AreEqual("weitergabe", info.ReactionId);
         Assert.AreEqual(new DateTimeOffset(DateTime.SpecifyKind(withPrecursor.Date, DateTimeKind.Utc)), info.DeliveredAt);
         Assert.IsTrue(info.Partial);

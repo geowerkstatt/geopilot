@@ -91,7 +91,7 @@ public class MailChannelIntegrationTest
     private static DeliveryInfo Delivery() => new()
     {
         Id = 42,
-        JobId = Guid.NewGuid(),
+        Key = DeliveryInfo.KeyFor(Guid.NewGuid()),
         ReactionId = "info_mail",
         DeliveredAt = DateTimeOffset.UtcNow,
         Comment = "Bitte prüfen & ablegen",
@@ -102,7 +102,7 @@ public class MailChannelIntegrationTest
     // The mail is stored once the server accepted it, but the list of Mailpit may lag behind for a moment.
     private static async Task<MailpitMessage?> FindAsync(string api, DeliveryInfo delivery)
     {
-        var messageId = $"{delivery.JobId}.{delivery.ReactionId}@geopilot.example";
+        var messageId = $"{delivery.Key}.{delivery.ReactionId}@geopilot.example";
         for (var attempt = 0; attempt < 10; attempt++)
         {
             var list = await MailpitApi.GetFromJsonAsync<MailpitList>($"{api}/api/v1/messages?limit=500");
