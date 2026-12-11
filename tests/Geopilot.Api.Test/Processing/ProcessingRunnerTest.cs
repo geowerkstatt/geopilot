@@ -592,7 +592,6 @@ public class ProcessingRunnerTest
         var step1 = BuildEmittingStep("step_1", "log", "first.log", "first-content", OutputAction.Download);
         var step2 = BuildBlockingStep("step_2", gate.Task);
         using var pipeline = BuildPipeline(jobId, step1, step2);
-        var job = new ProcessingJob(jobId, Guid.NewGuid(), 1, DateTime.UtcNow) { Pipeline = pipeline };
 
         var (runner, store) = CreateRunnerWithStore(pipeline);
 
@@ -601,7 +600,7 @@ public class ProcessingRunnerTest
         {
             await WaitUntilAsync(() => step1.Downloads.Count > 0, TimeSpan.FromSeconds(10));
 
-            // Mid-run: step 1's download exists on disk and is exposed via the API, while step 2 has not finished.
+            // Mid-run: step 1's download exists on disk, while step 2 has not finished.
             Assert.AreEqual(StepState.Success, step1.State);
             Assert.AreNotEqual(StepState.Success, step2.State, "Step 2 must still be running while step 1's download is offered.");
             Assert.AreEqual(ProcessingState.Running, pipeline.State);
@@ -609,14 +608,9 @@ public class ProcessingRunnerTest
 
             var persistedName = step1.Downloads[0].PersistedFileName;
             Assert.IsTrue(downloadStore.Exists(jobId, persistedName), "Step 1's download must be on disk before the pipeline finishes.");
-
-            var response = job.ToResponse(
-                (id, file) => new Uri($"https://localhost/api/v2/processing/{id}/files/{file}"),
-                (id, file) => new Uri($"https://localhost/api/v2/processing/{id}/visualizations/{file}"));
-            var step1Response = response.Steps.Single(s => s.Id == "step_1");
-            Assert.HasCount(1, step1Response.Downloads);
-            Assert.AreEqual("first.log", step1Response.Downloads[0].OriginalFileName);
-            Assert.HasCount(0, step1Response.Deliveries);
+            Assert.HasCount(1, step1.Downloads);
+            Assert.AreEqual("first.log", step1.Downloads[0].OriginalFileName);
+            Assert.IsEmpty(step1.DeliveryFiles);
 
             gate.SetResult();
             await runner.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
@@ -633,12 +627,11 @@ public class ProcessingRunnerTest
     }
 
     [TestMethod]
-    public async Task StepResponseContainsDelivery()
+    public async Task StepOffersItsDeliveryFileAsADelivery()
     {
         var jobId = NewJob();
         var step1 = BuildEmittingStep("step_1", "log", "first.log", "first-content", OutputAction.Delivery);
         using var pipeline = BuildPipeline(jobId, step1);
-        var job = new ProcessingJob(jobId, Guid.NewGuid(), 1, DateTime.UtcNow) { Pipeline = pipeline };
 
         var (runner, store) = CreateRunnerWithStore(pipeline);
 
@@ -646,17 +639,9 @@ public class ProcessingRunnerTest
         await runner.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
         await runner.StopAsync(CancellationToken.None);
 
-        var response = job.ToResponse(
-            (id, file) => new Uri($"https://localhost/api/v2/processing/{id}/files/{file}"),
-            (id, file) => new Uri($"https://localhost/api/v2/processing/{id}/visualizations/{file}"));
-
-        Assert.HasCount(2, response.Steps);
-        Assert.AreEqual("preflight", response.Steps[0].Id);
-        var step1Response = response.Steps[1];
-        Assert.AreEqual("step_1", step1Response.Id);
-        Assert.HasCount(0, step1Response.Downloads);
-        Assert.HasCount(1, step1Response.Deliveries);
-        Assert.AreEqual("first.log", step1Response.Deliveries[0]);
+        Assert.IsEmpty(step1.Downloads);
+        Assert.HasCount(1, step1.DeliveryFiles);
+        Assert.AreEqual("first.log", step1.DeliveryFiles[0].PersistedFileName);
         store.Verify(s => s.TryPipelineFinished(jobId, ProcessingState.Success), Times.Once);
     }
 
@@ -836,6 +821,38 @@ public class ProcessingRunnerTest
     }
 
     [TestMethod]
+    public async Task JobTimeoutStopsWaitingForAProcessThatIgnoresItsTokenAndFreesItsSlot()
+    {
+        var store = new ProcessingJobStore();
+        var gate = new TaskCompletionSource();
+        var stubbornStep = BuildStubbornStep("step_1", gate.Task, fails: false);
+        using var stubbornPipeline = QueueJob(store, stubbornStep);
+        using var followingPipeline = QueueJob(store, BuildBlockingStep("step_1", Task.CompletedTask));
+
+        // One slot, so the second job runs only once the first one gave it up.
+        var jobTimeout = TimeSpan.FromSeconds(1);
+        using var runner = CreateRunner(store, jobTimeout, maxConcurrentJobs: 1);
+        await runner.StartAsync(CancellationToken.None);
+        try
+        {
+            await WaitUntilAsync(() => store.GetJob(followingPipeline.JobId)!.State != ProcessingState.Running, TimeSpan.FromSeconds(10));
+            Assert.IsTrue(stubbornPipeline.HasAbandonedProcess, "The second job ran while the process of the first one still ran.");
+        }
+        finally
+        {
+            gate.TrySetResult();
+            await runner.StopAsync(CancellationToken.None);
+        }
+
+        Assert.AreEqual(StepState.Cancelled, stubbornStep.State);
+        Assert.AreEqual(ProcessingState.Cancelled, store.GetJob(stubbornPipeline.JobId)!.State);
+        runRecorderMock.Verify(
+            r => r.RecordRunFinishedAsync(stubbornPipeline.JobId, It.IsAny<IReadOnlyList<IPipelineStep>>(), ProcessingState.Cancelled, RunOutcomeKind.TimedOut, $"Job timed out after {jobTimeout}.", It.IsAny<CancellationToken>()),
+            Times.Once);
+        Assert.AreEqual(ProcessingState.Success, store.GetJob(followingPipeline.JobId)!.State);
+    }
+
+    [TestMethod]
     public async Task HostShutdownLetsTheRunningJobFinishWithinTheDrainWindow()
     {
         var jobId = NewJob();
@@ -943,13 +960,13 @@ public class ProcessingRunnerTest
     }
 
     [TestMethod]
-    [DataRow(false, DisplayName = "step returns")]
-    [DataRow(true, DisplayName = "step throws")]
-    public async Task AbortedJobKeepsItsUploadWhateverItsStepDoesThen(bool stepThrows)
+    [DataRow(false, DisplayName = "process returns")]
+    [DataRow(true, DisplayName = "process throws")]
+    public async Task AbortedJobKeepsItsUploadWhateverItsProcessDoesThen(bool processThrows)
     {
         var store = new ProcessingJobStore();
         var gate = new TaskCompletionSource();
-        var step = BuildStubbornStep("step_1", gate.Task, stepThrows);
+        var step = BuildStubbornStep("step_1", gate.Task, processThrows);
         var (lifecycle, job) = await StartQueuedJobAsync(store, step);
 
         using var runner = CreateRunner(store, lifecycle: lifecycle);
@@ -958,7 +975,7 @@ public class ProcessingRunnerTest
         {
             await WaitUntilAsync(() => step.State == StepState.Running, TimeSpan.FromSeconds(10));
 
-            // The step ignores the abort and ends in its own way once the gate opens.
+            // The process ignores the abort and ends in its own way once the gate opens, after its step stopped waiting.
             lifecycle.Abort([job.Id], "heartbeat lost");
             gate.SetResult();
             await WaitUntilAsync(() => store.GetJob(job.Id)?.State != ProcessingState.Running, TimeSpan.FromSeconds(10));
@@ -1361,6 +1378,7 @@ public class ProcessingRunnerTest
     private async Task<(JobLifecycle Lifecycle, ProcessingJob Job)> StartQueuedJobAsync(ProcessingJobStore store, PipelineStep step)
     {
         var pipelineFactory = new Mock<IPipelineFactory>();
+        pipelineFactory.SetupGet(f => f.Pipelines).Returns([new PipelineConfig { Id = "test_pipeline", DisplayName = TestHelpers.Localized("test_pipeline"), Steps = [] }]);
         pipelineFactory
             .Setup(f => f.CreatePipeline("test_pipeline", It.IsAny<Guid>()))
             .Returns((string _, Guid jobId) => BuildPipeline(jobId, step));

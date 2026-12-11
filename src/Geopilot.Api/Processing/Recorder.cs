@@ -51,8 +51,9 @@ public class Recorder : IRecorder
         ArgumentNullException.ThrowIfNull(mandate);
         ArgumentNullException.ThrowIfNull(upload);
 
-        var pipelineId = job.Pipeline?.Id
-            ?? throw new InvalidOperationException($"Job <{job.Id}> has no pipeline attached; the recording needs its id.");
+        // A job whose pipeline could not be created has none attached and records the pipeline of its mandate.
+        var pipelineId = job.Pipeline?.Id ?? mandate.PipelineId
+            ?? throw new InvalidOperationException($"Job <{job.Id}> has no pipeline; the recording needs its id.");
 
         var run = new Recording
         {
@@ -65,7 +66,7 @@ public class Recorder : IRecorder
             MachineClientId = supplier?.MachineClientId,
             ClientKind = ClassifyClient(),
             ClientReference = job.DeliveryIntent?.Fields.ClientReference,
-            PipelineDisplayName = job.Pipeline.DisplayName,
+            PipelineDisplayName = job.Pipeline?.DisplayName ?? pipelineFactory.Pipelines.Find(pipeline => pipeline.Id == pipelineId)?.DisplayName,
             SubmissionMandateKey = job.DeliveryIntent?.MandateKey,
             PermissionToDeliver = job.MayDeliver ? PermissionToDeliver.Permitted : PermissionToDeliver.NotPermitted,
             UploadId = upload.Id,
@@ -86,7 +87,7 @@ public class Recorder : IRecorder
             // the full picture from the moment the job is accepted: a run interrupted during preflight
             // still lists what was planned, and a row left in Pending means the step was never reached.
             // The foreign key is set by EF through the navigation.
-            Steps = job.Pipeline.Steps
+            Steps = (job.Pipeline?.Steps ?? [])
                 .Select((step, order) => NewStepRow(0, step, order))
                 .ToList(),
         };

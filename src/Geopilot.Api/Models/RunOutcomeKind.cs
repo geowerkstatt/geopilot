@@ -21,7 +21,7 @@ public enum RunOutcomeKind
 
     /// <summary>
     /// An exception outside the steps aborted the run, for instance while persisting the downloads or staging the
-    /// delivery files.
+    /// delivery files. A pipeline that could not be created at the start ends the run this way as well, without steps.
     /// </summary>
     Crashed,
 

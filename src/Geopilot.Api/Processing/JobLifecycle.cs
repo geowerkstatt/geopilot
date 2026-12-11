@@ -8,6 +8,7 @@ using Geopilot.PipelineCore.Pipeline;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using System.Collections.Concurrent;
+using System.Reflection;
 using System.Threading.Channels;
 
 namespace Geopilot.Api.Processing;
@@ -168,6 +169,12 @@ public class JobLifecycle
     /// on the upload to the start record it is one transaction, so of two starts of the same upload, on whichever
     /// instances, the later one finds the run of the earlier. A start that fails once the job exists leaves no job
     /// behind: it is removed again and its pipeline disposed, while the upload stays for another start.
+    /// <para>
+    /// A pipeline that cannot be created is a technical error of the processing, not of the start: the processing
+    /// ends right away as <see cref="ProcessingState.Failed"/> with <see cref="RunOutcomeKind.Crashed"/>, without
+    /// steps, and only its protocol is left, which holds the cause. Its end is recorded in the transaction of the start,
+    /// and its upload is released as after any crash once both are committed.
+    /// </para>
     /// </summary>
     /// <param name="upload">The upload whose files the job processes.</param>
     /// <param name="mandate">The mandate the upload is processed against.</param>
@@ -177,19 +184,28 @@ public class JobLifecycle
     /// <param name="deliveryFields">The delivery fields of a machine delivery, which geopilot then creates itself
     /// once the run allows it (see <see cref="ProcessingJob.DeliveryIntent"/>); <see langword="null"/> for a start
     /// whose delivery is created by hand, if at all.</param>
-    /// <returns>The pending job with its pipeline attached.</returns>
+    /// <returns>The pending job with its pipeline attached, or the failed job without one when its pipeline could not
+    /// be created.</returns>
     /// <exception cref="ArgumentException">If <paramref name="deliveryFields"/> come without a
     /// <paramref name="supplier"/> to create the delivery for, or the upload no longer exists.</exception>
+    /// <exception cref="InvalidOperationException">If <paramref name="pipelineId"/> is not in the pipeline
+    /// definition. Nothing was created then.</exception>
     /// <exception cref="JobAlreadyActiveException">If a run of the upload is still alive (see <see cref="Liveness"/>),
     /// on whichever instance. Nothing was created then.</exception>
+    /// <exception cref="DbUpdateException">If the end of a job whose pipeline could not be created could not be
+    /// recorded. Nothing was created then.</exception>
     /// <remarks>
-    /// Whatever creating the pipeline or writing the start record throws is rethrown: accepting a job is a promise,
-    /// and without the record nothing could account for it (see <see cref="IRecorder"/>).
+    /// Whatever writing the start record throws is rethrown: accepting a job is a promise, and without the record
+    /// nothing could account for it (see <see cref="IRecorder"/>).
     /// </remarks>
     public async Task<ProcessingJob> StartAsync(UploadInfo upload, Mandate mandate, string pipelineId, Supplier? supplier, bool mayDeliver, DeliveryFields? deliveryFields)
     {
         ArgumentNullException.ThrowIfNull(upload);
         ArgumentNullException.ThrowIfNull(mandate);
+
+        // The start can tell this up front, so it refuses the mandate instead of accepting a processing that cannot run.
+        if (!pipelineFactory.Pipelines.Exists(pipeline => pipeline.Id == pipelineId))
+            throw new InvalidOperationException($"The pipeline <{pipelineId}> of mandate <{mandate.Id}> is not in the pipeline definition.");
 
         // Bound to the job when it is created, so its run cannot end before the intent is known. The key is the one
         // the mandate carries, not the one a request spelled, so every route echoes the same value.
@@ -202,7 +218,8 @@ public class JobLifecycle
 
         var job = jobStore.CreateJob(upload.Id, mayDeliver, deliveryIntent);
         IPipeline? pipeline = null;
-        ProcessingJob jobWithPipeline;
+        RunOutcome.Crashed? creationFailure = null;
+        ProcessingJob startedJob;
         try
         {
             using var scope = serviceScopeFactory.CreateScope();
@@ -214,13 +231,19 @@ public class JobLifecycle
 
             // Instantiated up front (without files), so the status response can render the pipeline's steps
             // while preflight runs. The pipeline is started once preflight passes.
-            pipeline = pipelineFactory.CreatePipeline(pipelineId, job.Id, CreateJobBindings(job.Id));
-            jobWithPipeline = jobStore.AttachPipeline(job.Id, pipeline, mandate.Id);
+            (pipeline, creationFailure) = CreatePipeline(pipelineId, job.Id);
+            startedJob = pipeline is null ? job : jobStore.AttachPipeline(job.Id, pipeline, mandate.Id);
 
             // Not through CarryOutAsync, which would swallow the failure: the record must exist before anything
             // can crash the job.
-            await scope.ServiceProvider.GetRequiredService<IRecorder>()
-                .RecordJobStartedAsync(jobWithPipeline, mandate, supplier, upload);
+            var recorder = scope.ServiceProvider.GetRequiredService<IRecorder>();
+            await recorder.RecordJobStartedAsync(startedJob, mandate, supplier, upload);
+
+            // In the transaction the run lives for sure, so its end needs no heartbeat to confirm it, and a failed end
+            // fails the start. Not an InvalidOperationException, which the web start answers with 400.
+            if (creationFailure is not null
+                && !await recorder.RecordRunFinishedAsync(job.Id, [], Decide(creationFailure).State, creationFailure.Kind, DescribeFailure(creationFailure)))
+                throw new DbUpdateException($"The end of job <{job.Id}>, whose pipeline could not be created, could not be recorded.");
 
             if (transaction is not null)
                 await transaction.CommitAsync();
@@ -232,10 +255,49 @@ public class JobLifecycle
             throw;
         }
 
+        if (creationFailure is not null)
+            return await EndWithoutPipelineAsync(job, creationFailure);
+
         // Only now, with the first heartbeat written: the heartbeat aborts a held job whose run it cannot find alive.
         heldJobs[job.Id] = new HeldJob();
         await preflightQueue.WriteAsync(new PreflightRequest(job.Id, upload.Id));
-        return jobWithPipeline;
+        return startedJob;
+    }
+
+    /// <summary>
+    /// Creates the pipeline of a job, or the crash that ends the job when it cannot be created. The crash carries the
+    /// message of the actual cause, also where the constructor of a processor threw and reflection wrapped its exception.
+    /// </summary>
+    private (IPipeline? Pipeline, RunOutcome.Crashed? Failure) CreatePipeline(string pipelineId, Guid jobId)
+    {
+        try
+        {
+            return (pipelineFactory.CreatePipeline(pipelineId, jobId, CreateJobBindings(jobId)), null);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "The pipeline <{Pipeline}> of job <{JobId}> could not be created.", pipelineId, jobId);
+            var cause = ex;
+            while (cause is TargetInvocationException { InnerException: { } inner })
+                cause = inner;
+
+            return (null, new RunOutcome.Crashed($"The pipeline <{pipelineId}> could not be created: {cause.Message}"));
+        }
+    }
+
+    /// <summary>
+    /// Ends a job whose pipeline could not be created, once its start and its end are committed: the execution
+    /// protocol is all that is left of the job, and its upload is released as <see cref="Decide"/> says for a crash.
+    /// </summary>
+    private async Task<ProcessingJob> EndWithoutPipelineAsync(ProcessingJob job, RunOutcome.Crashed crash)
+    {
+        var decision = Decide(crash);
+        jobStore.RemoveJob(job.Id);
+
+        if (decision.ReleaseUpload)
+            await ReleaseUploadAsync(job.Id, job.UploadId);
+
+        return job with { State = decision.State, FinishedAt = DateTime.UtcNow };
     }
 
     /// <summary>
@@ -490,9 +552,9 @@ public class JobLifecycle
     /// <summary>
     /// Retires a job whose retention has run out by removing it from the store. Neither its pipeline nor its
     /// upload is touched: the pipeline was disposed when the job ended (the cleanup never retires a job that is
-    /// still pending or running), and the upload was released then too, or is kept on purpose until its upload
-    /// session expires (a cancelled run, see <see cref="Decide"/>). An unknown job is fine, because the cleanup
-    /// also retires directories left behind by a restart.
+    /// still pending or running, or whose pipeline has an abandoned process), and the upload was released then too,
+    /// or is kept on purpose until its upload session expires (a cancelled run, see <see cref="Decide"/>). An unknown
+    /// job is fine, because the cleanup also retires directories left behind by a restart.
     /// </summary>
     /// <param name="jobId">The job to retire.</param>
     public void Retire(Guid jobId) => jobStore.RemoveJob(jobId);
@@ -593,7 +655,8 @@ public class JobLifecycle
     /// <summary>
     /// Disposes the pipeline of a job that ended. It frees process-owned resources (e.g. HttpClient) right away.
     /// Pipeline state, step states, status-message dictionaries and PersistedDownloads survive disposal; what goes
-    /// is the pipeline's temp directory, including the uploaded files fetched into it during the run. Guarded
+    /// is the pipeline's temp directory, including the uploaded files fetched into it during the run. A process its
+    /// step stopped waiting for keeps both until it ends (see <see cref="IPipeline.HasAbandonedProcess"/>). Guarded
     /// like every other consequence.
     /// </summary>
     private void DisposePipeline(Guid jobId, IPipeline? pipeline)

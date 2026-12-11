@@ -2,6 +2,7 @@
 using Geopilot.PipelineCore.Pipeline.Process;
 using System.Globalization;
 using System.Text;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace Geopilot.Pipeline.Processes.Matcher.XtfMatcher;
@@ -124,20 +125,22 @@ internal class XtfMatcherProcess
     /// <item>INTERLIS 2.3: <c>TRANSFER/HEADERSECTION/MODELS/MODEL</c> (default namespace, uppercase) with model name in the <c>NAME</c> attribute.</item>
     /// <item>INTERLIS 1: the <c>MODL</c> line that follows <c>MTID</c> after the <c>SCNT</c> comment section.</item>
     /// </list>
-    /// Returns an empty set if the file cannot be parsed or matches none of the formats.
+    /// Returns an empty set if an XTF is not XML or the file matches none of the formats. A file that cannot be read
+    /// throws, because that says nothing about its content.
     /// </summary>
     private static async Task<HashSet<string>> ExtractIliModelsAsync(IPipelineFile file, CancellationToken cancellationToken)
     {
+        using var stream = await file.OpenReadAsync(cancellationToken);
+        if (string.Equals(file.FileExtension, "itf", StringComparison.OrdinalIgnoreCase))
+            return await ReadInterlis1ModelsAsync(stream, cancellationToken);
+
         try
         {
-            using var stream = await file.OpenReadAsync(cancellationToken);
-            return string.Equals(file.FileExtension, "itf", StringComparison.OrdinalIgnoreCase)
-                ? await ReadInterlis1ModelsAsync(stream, cancellationToken)
-                : ReadXtfModels(stream);
+            return ReadXtfModels(stream);
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (XmlException)
         {
-            // A file that is not readable as a transfer file simply does not match; a cancelled job must still cancel.
+            // A file that is not XML is no transfer file and does not match.
             return new HashSet<string>();
         }
     }

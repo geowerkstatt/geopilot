@@ -170,7 +170,7 @@ public class SubmissionControllerTest
         var fields = new DeliveryFields(null, null, null);
         processingServiceMock
             .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, fields))
-            .ReturnsAsync(NewAttemptJob(jobId, uploadId));
+            .Returns(() => StartAttemptAsync(jobId, uploadId));
 
         var result = await controller.Create(NewRequest(), CancellationToken.None);
 
@@ -179,6 +179,32 @@ public class SubmissionControllerTest
         Assert.AreEqual(jobId, response.Id, "The attempt is addressed by the id of its job.");
         Assert.AreEqual(SubmissionState.Processing, response.State);
         Assert.AreEqual(MandateKey, response.MandateKey);
+    }
+
+    [TestMethod]
+    public async Task AcceptsAnAttemptWithTheStateOfItsJobWhenItsStartRecordCannotBeRead()
+    {
+        var controller = CreateController(withUrlHelper: true);
+        SetupMandateLookup();
+        SetupDeliverability(MandateDeliverability.Deliverable);
+
+        // The protocol has no start record, as when reading it fails right after the start.
+        var job = new ProcessingJob(Guid.NewGuid(), uploadId, mandate.Id, DateTime.UtcNow)
+        {
+            DeliveryIntent = new DeliveryIntent(supplier, MandateKey, new DeliveryFields(null, null, null, ClientReference: "AV-2026-0042")),
+        };
+        processingServiceMock
+            .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, It.IsAny<DeliveryFields?>()))
+            .ReturnsAsync(job);
+
+        var result = await controller.Create(NewRequest("AV-2026-0042"), CancellationToken.None);
+
+        var accepted = Assert.IsInstanceOfType<AcceptedResult>(result, "The attempt runs regardless, so its client still gets its id.");
+        var response = Assert.IsInstanceOfType<SubmissionResponse>(accepted.Value);
+        Assert.AreEqual(job.Id, response.Id);
+        Assert.AreEqual(SubmissionState.Processing, response.State);
+        Assert.AreEqual(MandateKey, response.MandateKey);
+        Assert.AreEqual("AV-2026-0042", response.ClientReference);
     }
 
     [TestMethod]
@@ -192,7 +218,7 @@ public class SubmissionControllerTest
         var jobId = Guid.NewGuid();
         processingServiceMock
             .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, It.Is<DeliveryFields?>(fields => fields != null && fields.ClientReference == "AV-2026-0042")))
-            .ReturnsAsync(NewAttemptJob(jobId, uploadId, clientReference: "AV-2026-0042"));
+            .Returns(() => StartAttemptAsync(jobId, uploadId, clientReference: "AV-2026-0042"));
 
         var result = await controller.Create(NewRequest("  AV-2026-0042  "), CancellationToken.None);
 
@@ -208,7 +234,7 @@ public class SubmissionControllerTest
         SetupDeliverability(MandateDeliverability.Deliverable);
         processingServiceMock
             .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, It.Is<DeliveryFields?>(fields => fields != null && fields.ClientReference == null)))
-            .ReturnsAsync(NewAttemptJob(Guid.NewGuid(), uploadId));
+            .Returns(() => StartAttemptAsync(Guid.NewGuid(), uploadId));
 
         var result = await controller.Create(NewRequest("   "), CancellationToken.None);
 
@@ -289,7 +315,7 @@ public class SubmissionControllerTest
         var jobId = Guid.NewGuid();
         processingServiceMock
             .Setup(p => p.StartJobAsync(It.IsAny<Guid>(), mandate.Id, supplier, It.IsNotNull<DeliveryFields?>()))
-            .ReturnsAsync((Guid upload, int mandateId, Supplier supplier, DeliveryFields? fields) => NewAttemptJob(jobId, upload));
+            .Returns((Guid upload, int mandateId, Supplier supplier, DeliveryFields? fields) => StartAttemptAsync(jobId, upload));
 
         SetMultipartBody(controller, MandateKey, [("data.xtf", "transfer content")]);
 
@@ -427,8 +453,8 @@ public class SubmissionControllerTest
         var reference = new string('x', 128);
         processingServiceMock
             .Setup(p => p.StartJobAsync(It.IsAny<Guid>(), mandate.Id, supplier, It.Is<DeliveryFields?>(fields => fields != null && fields.ClientReference == reference)))
-            .ReturnsAsync((Guid upload, int mandateId, Supplier supplier, DeliveryFields? fields)
-                => NewAttemptJob(Guid.NewGuid(), upload, clientReference: fields?.ClientReference));
+            .Returns((Guid upload, int mandateId, Supplier supplier, DeliveryFields? fields)
+                => StartAttemptAsync(Guid.NewGuid(), upload, clientReference: fields?.ClientReference));
         SetMultipartBody(controller, MandateKey, [("data.xtf", "content")], fieldsBeforeTheFiles: [("clientReference", reference)]);
 
         var result = await controller.CreateWithFiles(CancellationToken.None);
@@ -499,6 +525,37 @@ public class SubmissionControllerTest
         Assert.AreEqual(SubmissionMessageSeverity.Error, message.Severity);
         Assert.AreEqual($"A technical error occurred during the processing. Please contact support. Reference for support: {jobId}.", message.Text["en"]);
         Assert.DoesNotContain("/srv/geopilot", JsonSerializer.Serialize(response), "The text of an exception stays in the protocol.");
+    }
+
+    [TestMethod]
+    public async Task AcceptsAnAttemptWhosePipelineCouldNotBeCreatedAsFailed()
+    {
+        var controller = CreateController(withUrlHelper: true);
+        SetupMandateLookup();
+        SetupDeliverability(MandateDeliverability.Deliverable);
+
+        // As the start records a pipeline that could not be created: failed with Crashed and the cause, without steps.
+        var jobId = Guid.NewGuid();
+        processingServiceMock
+            .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, It.IsAny<DeliveryFields?>()))
+            .Returns(async () =>
+            {
+                await AddAttemptAsync(ProcessingState.Failed, runOutcome: RunOutcomeKind.Crashed, failureReason: "The pipeline <pipe_a> could not be created: Access to /srv/geopilot/pipelines is denied.", jobId: jobId, queued: false);
+                return new ProcessingJob(jobId, uploadId, mandate.Id, DateTime.UtcNow) { State = ProcessingState.Failed };
+            });
+
+        var result = await controller.Create(NewRequest(), CancellationToken.None);
+
+        var response = Assert.IsInstanceOfType<SubmissionResponse>(Assert.IsInstanceOfType<AcceptedResult>(result).Value);
+        Assert.AreEqual(jobId, response.Id);
+        Assert.AreEqual(SubmissionState.Failed, response.State, "A technical error is no fault of the data: the client retries rather than corrects.");
+        var message = Assert.ContainsSingle(response.Messages);
+        Assert.AreEqual("processing", message.Step, "A failed preflight would blame the files.");
+        Assert.AreEqual($"A technical error occurred during the processing. Please contact support. Reference for support: {jobId}.", message.Text["en"]);
+        Assert.DoesNotContain("/srv/geopilot", JsonSerializer.Serialize(response), "The text of an exception stays in the protocol.");
+
+        var status = Assert.IsInstanceOfType<OkObjectResult>(await controller.GetSubmissionStatus(jobId, CancellationToken.None)).Value;
+        Assert.AreEqual(JsonSerializer.Serialize(status), JsonSerializer.Serialize(response), "The start answers like the status.");
     }
 
     [TestMethod]
@@ -662,7 +719,7 @@ public class SubmissionControllerTest
         SetupDirectMandate();
         processingServiceMock
             .Setup(p => p.StartJobAsync(It.IsAny<Guid>(), mandate.Id, supplier, It.IsAny<DeliveryFields?>()))
-            .ReturnsAsync((Guid upload, int mandateId, Supplier supplier, DeliveryFields? fields) => NewAttemptJob(Guid.NewGuid(), upload));
+            .Returns((Guid upload, int mandateId, Supplier supplier, DeliveryFields? fields) => StartAttemptAsync(Guid.NewGuid(), upload));
 
         // The multipart reader buffers a chunk of the body at once and asks for more only once it has drained it.
         // With a second file larger than a chunk, the first chunk holds the whole first file, so the sweep runs
@@ -862,14 +919,18 @@ public class SubmissionControllerTest
     }
 
     /// <summary>
-    /// The job of an attempt, as the start returns it for a machine delivery.
+    /// Starts the job of an attempt as the start does for a machine delivery: writes its start record, which the 202
+    /// is answered from, and returns the job.
     /// </summary>
-    private ProcessingJob NewAttemptJob(Guid jobId, Guid attemptUploadId, string? clientReference = null)
-        => new(jobId, attemptUploadId, mandate.Id, DateTime.UtcNow)
+    private async Task<ProcessingJob> StartAttemptAsync(Guid jobId, Guid attemptUploadId, string? clientReference = null)
+    {
+        await AddAttemptAsync(terminalState: null, clientReference: clientReference, jobId: jobId, attemptUploadId: attemptUploadId, queued: false);
+        return new(jobId, attemptUploadId, mandate.Id, DateTime.UtcNow)
         {
             MayDeliver = true,
             DeliveryIntent = new DeliveryIntent(supplier, MandateKey, new DeliveryFields(null, null, null, ClientReference: clientReference)),
         };
+    }
 
     private async Task<Supplier> AddOtherSupplierAsync()
     {
@@ -882,7 +943,8 @@ public class SubmissionControllerTest
     /// <summary>
     /// Writes the run of an attempt into the protocol only, the in-memory job store knows nothing of it. Heartbeat and
     /// end come from the database clock; a null <paramref name="terminalState"/> is a run still going. A
-    /// <paramref name="stepError"/> makes the step one that threw: it carries that error and no message.
+    /// <paramref name="stepError"/> makes the step one that threw: it carries that error and no message. Without
+    /// <paramref name="queued"/> the run has not passed its preflight.
     /// </summary>
     private async Task<Guid> AddAttemptAsync(
         ProcessingState? terminalState,
@@ -896,12 +958,15 @@ public class SubmissionControllerTest
         PermissionToDeliver permission = PermissionToDeliver.Permitted,
         string? stepError = null,
         RunOutcomeKind? runOutcome = null,
-        string? failureReason = null)
+        string? failureReason = null,
+        Guid? jobId = null,
+        Guid? attemptUploadId = null,
+        bool queued = true)
     {
         var starter = startedBy ?? supplier;
         var run = new Recording
         {
-            JobId = Guid.NewGuid(),
+            JobId = jobId ?? Guid.NewGuid(),
             PipelineId = "pipe_a",
             Definition = "{}",
             AppVersion = "test",
@@ -914,11 +979,11 @@ public class SubmissionControllerTest
             DeliveryFailure = deliveryFailure,
             RunOutcome = runOutcome,
             FailureReason = failureReason,
-            UploadId = uploadId,
+            UploadId = attemptUploadId ?? uploadId,
             UploadStorageLocation = "https://storage.example.com/uploads",
             UploadInitiatedAt = DateTime.UtcNow,
             StartedAt = DateTime.UtcNow,
-            QueuedAt = DateTime.UtcNow,
+            QueuedAt = queued ? DateTime.UtcNow : null,
             PipelineDisplayName = TestHelpers.Localized("Pipeline"),
         };
 

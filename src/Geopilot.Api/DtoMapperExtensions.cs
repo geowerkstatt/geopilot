@@ -95,36 +95,8 @@ internal static class DtoMapperExtensions
     });
 
     /// <summary>
-    /// Maps a <see cref="ProcessingJob"/> to a <see cref="ProcessingJobResponse"/>.
-    /// </summary>
-    /// <param name="job">The processing job to map.</param>
-    /// <param name="buildDownloadUrl">Builds an absolute download URL for a (jobId, fileName) pair.</param>
-    /// <param name="buildVisualizationUrl">Builds an absolute visualization-config URL for a (jobId, fileName) pair.</param>
-    // shortcut: maps the job a start just created for its 202, a second path beside ToStatusResponse; answer the 202
-    // from the start record too once the two can differ, for instance by a field only one of them maps.
-    public static ProcessingJobResponse ToResponse(this ProcessingJob job, Func<Guid, string, Uri> buildDownloadUrl, Func<Guid, string, Uri> buildVisualizationUrl)
-    {
-        var pipelineName = job.Pipeline?.DisplayName ?? LocalizedText.Empty;
-
-        var steps = new List<StepResultResponse> { BuildPreflightStep(job) };
-        if (job.Pipeline != null)
-        {
-            steps.AddRange(job.Pipeline.Steps.Select(step => step.ToResponse(job.Id, buildDownloadUrl, buildVisualizationUrl)));
-        }
-
-        return new ProcessingJobResponse(
-            job.Id,
-            job.State,
-            RunOutcome: null,
-            FailureNotice: null,
-            job.MandateId,
-            pipelineName,
-            steps);
-    }
-
-    /// <summary>
-    /// Maps the protocol <see cref="Recording"/> of a run, loaded with its steps and artifacts, to the same
-    /// <see cref="ProcessingJobResponse"/> the in-memory job yields, so any instance can answer for the run. A dead
+    /// Maps the protocol <see cref="Recording"/> of a run, loaded with its steps and artifacts, to a
+    /// <see cref="ProcessingJobResponse"/>, so any instance can answer for the run, from its start on. A dead
     /// processing without a terminal state is reported as cancelled with the run outcome unknown.
     /// </summary>
     /// <param name="report">The run to map, and whether it is dead.</param>
@@ -139,7 +111,7 @@ internal static class DtoMapperExtensions
         var state = diedBeforeItsEnd ? ProcessingState.Cancelled : run.TerminalState ?? (run.QueuedAt is null ? ProcessingState.Pending : ProcessingState.Running);
         var runOutcome = diedBeforeItsEnd ? RunOutcomeKind.Unknown : run.RunOutcome;
 
-        var preflightState = DerivePreflightState(state, run.QueuedAt is not null, run.Steps.Any(s => s.StartedAt is not null));
+        var preflightState = DerivePreflightState(state, runOutcome, run.QueuedAt is not null, run.Steps.Any(s => s.StartedAt is not null));
         var steps = new List<StepResultResponse> { BuildPreflightStep(run.JobId, preflightState) };
         steps.AddRange(run.Steps.OrderBy(s => s.Order).Select(step => step.ToStatusResponse(run.JobId, diedBeforeItsEnd, buildDownloadUrl, buildVisualizationUrl)));
 
@@ -182,8 +154,6 @@ internal static class DtoMapperExtensions
     /// Builds the synthetic preflight step that always leads the reported steps. When preflight failed a
     /// generic status message is attached so the user sees that preparation, not a pipeline step, failed.
     /// </summary>
-    private static StepResultResponse BuildPreflightStep(ProcessingJob job) => BuildPreflightStep(job.Id, DerivePreflightState(job));
-
     private static StepResultResponse BuildPreflightStep(Guid jobId, StepState state)
     {
         // The preflight's own text already names the job id, so it gets no failure notice.
@@ -202,31 +172,15 @@ internal static class DtoMapperExtensions
     }
 
     /// <summary>
-    /// Derives the preflight step's state from the job's lifecycle. Preflight runs while the job is still
-    /// pending and succeeds once the pipeline has been started (the job left the pending state). A failure
-    /// counts as a preflight failure only when the pipeline never started; a failure that occurs once the
-    /// pipeline is running is attributed to the pipeline itself, so preflight is reported as succeeded.
+    /// Derives the state of the preflight step from the protocol, which has no pipeline state. A failure is the
+    /// preflight's only when no step ever started and the run has no run outcome: a rejected preflight records none.
+    /// A run that ended without reaching the queue, cancelled or failed as its pipeline could not be created, never
+    /// got through its preflight.
     /// </summary>
-    private static StepState DerivePreflightState(ProcessingJob job) => job.State switch
+    private static StepState DerivePreflightState(ProcessingState state, RunOutcomeKind? runOutcome, bool queued, bool anyStepStarted) => state switch
     {
-        ProcessingState.Pending => StepState.Running,
-        ProcessingState.Running => StepState.Success,
-        ProcessingState.Success => StepState.Success,
-        ProcessingState.Warning => StepState.Success,
-        ProcessingState.DeliveryRestriction => StepState.Success,
-        ProcessingState.Cancelled => StepState.Success,
-        ProcessingState.Failed => job.Pipeline is null || job.Pipeline.State == ProcessingState.Pending
-            ? StepState.Error
-            : StepState.Success,
-        _ => StepState.Pending,
-    };
-
-    // The protocol has no pipeline state, so a failure counts as a preflight failure when no step ever started, and a
-    // cancellation as the preflight's when the run never reached the queue.
-    private static StepState DerivePreflightState(ProcessingState state, bool queued, bool anyStepStarted) => state switch
-    {
-        ProcessingState.Failed when !anyStepStarted => StepState.Error,
-        ProcessingState.Cancelled when !queued => StepState.Cancelled,
+        ProcessingState.Failed when runOutcome is null && !anyStepStarted => StepState.Error,
+        ProcessingState.Failed or ProcessingState.Cancelled when !queued => StepState.Cancelled,
         ProcessingState.Pending => StepState.Running,
         _ => StepState.Success,
     };
@@ -254,39 +208,6 @@ internal static class DtoMapperExtensions
             artifacts.Where(a => a.Kind == ArtifactKind.Visualization)
                 .Select(a => new StepVisualizationResponse(a.OriginalFileName, buildVisualizationUrl(jobId, a.PersistedFileName)))
                 .ToList());
-    }
-
-    /// <summary>
-    /// Maps a single <see cref="IPipelineStep"/> to a <see cref="StepResultResponse"/>.
-    /// </summary>
-    private static StepResultResponse ToResponse(this IPipelineStep step, Guid jobId, Func<Guid, string, Uri> buildDownloadUrl, Func<Guid, string, Uri> buildVisualizationUrl)
-    {
-        var downloads = step.Downloads
-            .Select(pd => new StepDownload(
-                pd.OriginalFileName,
-                buildDownloadUrl(jobId, pd.PersistedFileName)))
-            .ToList();
-
-        var deliveries = step.DeliveryFiles
-            .Select(df => df.PersistedFileName)
-            .ToList();
-
-        var visualizations = step.Visualizations
-            .Select(v => new StepVisualizationResponse(
-                v.OriginalFileName,
-                buildVisualizationUrl(jobId, v.PersistedFileName)))
-            .ToList();
-
-        return new StepResultResponse(
-            step.Id,
-            step.DisplayName,
-            step.State,
-            step.StatusMessage,
-            step.ConditionMessage,
-            FailureNoticeFor(step.State, step.ConditionMessage, jobId),
-            downloads,
-            deliveries,
-            visualizations);
     }
 
     /// <summary>

@@ -456,6 +456,37 @@ public class PipelineTest
         }
     }
 
+    [TestMethod]
+    public void DisposeKeepsTheWorkingDirectoryUntilAnAbandonedProcessEnded()
+    {
+        var directory = NewTempPath();
+        Directory.CreateDirectory(directory);
+        var processEnd = new TaskCompletionSource();
+
+        try
+        {
+            var step = NewDisposableStep("step_1");
+            step.SetupGet(s => s.AbandonedProcess).Returns(processEnd.Task);
+            var pipeline = BuildPipelineIn(directory, step.Object);
+
+            pipeline.Dispose();
+
+            Assert.IsTrue(pipeline.HasAbandonedProcess);
+            Assert.IsTrue(Directory.Exists(directory), "The process its step stopped waiting for may still work in the directory.");
+
+            processEnd.SetResult();
+
+            Assert.IsFalse(pipeline.HasAbandonedProcess);
+            Assert.IsTrue(SpinWait.SpinUntil(() => !Directory.Exists(directory), TimeSpan.FromSeconds(10)), "The directory goes once the process ended.");
+        }
+        finally
+        {
+            processEnd.TrySetResult();
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, true);
+        }
+    }
+
     private static string NewTempPath() => Path.Combine(Path.GetTempPath(), $"geopilot-test-{Guid.NewGuid()}");
 
     private static Mock<IPipelineStep> NewDisposableStep(string id)

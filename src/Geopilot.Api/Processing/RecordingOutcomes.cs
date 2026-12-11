@@ -49,8 +49,9 @@ internal static class RecordingOutcomes
             .Select(step => new RecordingBlockingStep(step.StepId, step.DisplayName))
             .ToList();
 
-        // Only a rejected preflight fails a run before its first step; every step is pending from the job's start.
-        var preflightFailed = run.TerminalState == ProcessingState.Failed && run.Steps.All(step => step.State == StepState.Pending);
+        // Only a rejected preflight fails a run before its first step without a run outcome; every step is pending
+        // from the job's start. A pipeline that could not be created fails a run without steps, with Crashed.
+        var preflightFailed = run.TerminalState == ProcessingState.Failed && run.RunOutcome is null && run.Steps.All(step => step.State == StepState.Pending);
         return new RecordingOutcome(RecordingOutcomeKind.NotDeliverable, null, blockingSteps, preflightFailed);
     }
 

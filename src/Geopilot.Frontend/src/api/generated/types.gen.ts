@@ -1266,7 +1266,7 @@ export type RecordingResponse = {
    */
   terminalAt?: string | null;
   /**
-   * Why the run failed or was cancelled, when no step says why: the preflight failed, the job timed out, the host shut down, or persisting the downloads or staging the delivery files failed.
+   * Why the run failed or was cancelled, when no step says why: the preflight failed, the job timed out, the host shut down, or creating the pipeline, persisting the downloads or staging the delivery files failed.
    */
   failureReason?: string | null;
   /**
@@ -2709,6 +2709,9 @@ export type GetApiV2ProcessingResponses = {
 export type GetApiV2ProcessingResponse = GetApiV2ProcessingResponses[keyof GetApiV2ProcessingResponses];
 
 export type PostApiV2ProcessingData = {
+  /**
+   * The upload and the mandate to process it for.
+   */
   body?: StartJobRequest;
   path?: never;
   query?: never;
@@ -2717,7 +2720,7 @@ export type PostApiV2ProcessingData = {
 
 export type PostApiV2ProcessingErrors = {
   /**
-   * The server cannot process the request due to invalid or malformed request, or the mandate is not valid for the user/upload.
+   * The server cannot process the request due to invalid or malformed request, or the mandate is not valid for the user/upload or names no pipeline of the pipeline definition.
    */
   400: ProblemDetails;
   /**
@@ -2738,7 +2741,7 @@ export type PostApiV2ProcessingError = PostApiV2ProcessingErrors[keyof PostApiV2
 
 export type PostApiV2ProcessingResponses = {
   /**
-   * The job was created and queued for background preflight and processing.
+   * The job was created. Its status is the one the status endpoint returns: queued for background preflight and processing, or already failed because its pipeline could not be created.
    */
   202: ProcessingJobResponse;
 };
@@ -3139,7 +3142,7 @@ export type PostApiV1SubmissionError = PostApiV1SubmissionErrors[keyof PostApiV1
 
 export type PostApiV1SubmissionResponses = {
   /**
-   * The attempt was accepted and is being processed.
+   * The attempt was accepted and is being processed, or already failed because its processing could not be started.
    */
   202: SubmissionResponse;
 };
@@ -3188,7 +3191,7 @@ export type PostApiV1SubmissionMultipartError =
 
 export type PostApiV1SubmissionMultipartResponses = {
   /**
-   * The attempt was accepted and is being processed.
+   * The attempt was accepted and is being processed, or already failed because its processing could not be started.
    */
   202: SubmissionResponse;
 };

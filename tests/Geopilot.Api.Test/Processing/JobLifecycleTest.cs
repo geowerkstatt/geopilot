@@ -2,8 +2,10 @@
 using Geopilot.Api.Models;
 using Geopilot.Api.Services;
 using Geopilot.Pipeline;
+using Geopilot.Pipeline.Config;
 using Geopilot.Pipeline.Ilitools;
 using Geopilot.Pipeline.Process;
+using Geopilot.PipelineCore.Pipeline;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -14,6 +16,7 @@ using Moq;
 using Npgsql;
 using System.Collections.Immutable;
 using System.Data.Common;
+using System.Reflection;
 using System.Text.Json;
 using System.Threading.Channels;
 
@@ -23,6 +26,8 @@ namespace Geopilot.Api.Processing;
 public class JobLifecycleTest
 {
     private const string PipelineId = "pipe_a";
+
+    private static readonly LocalizedText PipelineName = TestHelpers.Localized(PipelineId);
 
     // One per test: mandate keys are unique, and the tests run in parallel.
     private readonly string mandateKey = $"LIFECYCLE-{Guid.NewGuid()}";
@@ -92,6 +97,7 @@ public class JobLifecycleTest
 
         preflightQueue = Channel.CreateUnbounded<PreflightRequest>();
         pipelineFactory = new Mock<IPipelineFactory>();
+        pipelineFactory.SetupGet(f => f.Pipelines).Returns([new PipelineConfig { Id = PipelineId, DisplayName = PipelineName, Steps = [] }]);
         pipelineFactory.Setup(f => f.GetDefinitionSnapshotJson(It.IsAny<string>())).Returns("{}");
         recorder = new Recorder(context, pipelineFactory.Object, uploadStorage, Mock.Of<IHttpContextAccessor>(), Mock.Of<ILogger<Recorder>>());
 
@@ -318,21 +324,59 @@ public class JobLifecycleTest
     }
 
     [TestMethod]
-    public async Task StartLeavesNoJobWhenThePipelineCannotBeCreated()
+    public async Task StartRefusesAPipelineThatIsNotInTheDefinition()
+    {
+        var upload = await CreateUploadAsync();
+        SetupPipeline();
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => lifecycle.StartAsync(upload, mandate, "pipe_gone", supplier, mayDeliver: true, deliveryFields: null));
+
+        await AssertStartLeftNoJobAsync(upload.Id);
+        Assert.IsFalse(await context.Recordings.AnyAsync(r => r.UploadId == upload.Id), "A refused start must not write a run.");
+    }
+
+    [TestMethod]
+    public async Task StartEndsTheProcessingWhenThePipelineCannotBeCreated()
+    {
+        var upload = await CreateUploadAsync();
+
+        // How reflection hands on what the constructor of a processor threw.
+        pipelineFactory
+            .Setup(f => f.CreatePipeline(PipelineId, It.IsAny<Guid>()))
+            .Throws(new TargetInvocationException(new InvalidOperationException("The processor found no configuration.")));
+
+        var job = await StartJobAsync(upload, supplier);
+
+        Assert.AreEqual(ProcessingState.Failed, job.State);
+        Assert.IsNull(job.Pipeline);
+        Assert.IsEmpty(jobStore.GetJobIds(), "Only the protocol is left of the processing.");
+        Assert.IsEmpty(lifecycle.HeldJobIds);
+        Assert.IsFalse(preflightQueue.Reader.TryRead(out _), "A processing without a pipeline must not reach the preflight.");
+
+        var run = await ReadRunAsync(job.Id);
+        Assert.AreEqual(ProcessingState.Failed, run.TerminalState);
+        Assert.AreEqual(RunOutcomeKind.Crashed, run.RunOutcome);
+        Assert.AreEqual("The pipeline <pipe_a> could not be created: The processor found no configuration.", run.FailureReason);
+        Assert.AreEqual(PipelineName, run.PipelineDisplayName);
+        Assert.AreEqual(supplier.UserId, run.UserId);
+        Assert.IsFalse(await context.Recordings.Where(r => r.Id == run.Id).SelectMany(r => r.Steps).AnyAsync(), "A pipeline that does not exist has no steps.");
+        await AssertUploadKeptAsync(upload.Id, false);
+    }
+
+    [TestMethod]
+    public async Task StartLeavesNoJobWhenItCannotRecordTheEndOfAPipelineThatCannotBeCreated()
     {
         var upload = await CreateUploadAsync();
         pipelineFactory
             .Setup(f => f.CreatePipeline(PipelineId, It.IsAny<Guid>()))
-            .Throws(new InvalidOperationException("A processor could not be instantiated."));
+            .Throws(new InvalidOperationException("The processor found no configuration."));
 
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => StartJobAsync(upload));
+        // The database goes away right after the start record, through every attempt of the terminal write.
+        database.Fails = sql => sql.StartsWith("UPDATE", StringComparison.Ordinal) && sql.Contains("\"TerminalState\"", StringComparison.Ordinal);
+        await Assert.ThrowsExactlyAsync<DbUpdateException>(() => StartJobAsync(upload));
+        database.Fails = null;
 
         await AssertStartLeftNoJobAsync(upload.Id);
-
-        // The upload is still there for another start.
-        SetupPipeline();
-        var job = await StartJobAsync(upload);
-        Assert.AreEqual(ProcessingState.Pending, job.State);
     }
 
     [TestMethod]

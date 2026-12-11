@@ -42,6 +42,16 @@ public class GpkgMetadataExtractorProcessTest
     }
 
     [TestMethod]
+    public async Task FileThatCannotBeOpenedThrows()
+    {
+        // A file SQLite cannot open says nothing about its content, so it fails the step.
+        var gpkgFile = GetTestPipelineFile("missing.gpkg");
+
+        var exception = await Assert.ThrowsExactlyAsync<SqliteException>(() => process.RunAsync(gpkgFile, TestContext.CancellationToken));
+        Assert.AreEqual(SQLitePCL.raw.SQLITE_CANTOPEN, exception.SqliteErrorCode);
+    }
+
+    [TestMethod]
     public async Task ReadFromFileNameWithConnectionStringCharactersReleasesTheFile()
     {
         var directory = Directory.CreateTempSubdirectory("GpkgMetadata_");

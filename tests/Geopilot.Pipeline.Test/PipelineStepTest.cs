@@ -146,6 +146,42 @@ public class PipelineStepTest
         public Task<MockMultiOutputResult> RunAsync() => Task.FromResult(this.result);
     }
 
+    /// <summary>
+    /// Ignores its token like a process that cannot be cancelled, awaiting or blocking its caller, until the test ends
+    /// it: with a result, or with a cancellation it noticed late.
+    /// </summary>
+    private sealed class StubbornProcess : IDisposable
+    {
+        private readonly bool blocks;
+
+        public StubbornProcess(bool blocks) => this.blocks = blocks;
+
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource End { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        [PipelineProcessRun]
+        public Task<MockPipelineProcessSingleInputResult> RunAsync()
+        {
+            Started.SetResult();
+            if (!blocks)
+                return EndAsync();
+
+            End.Task.Wait();
+            return Task.FromResult(new MockPipelineProcessSingleInputResult());
+        }
+
+        public void Dispose() => Disposed.TrySetResult();
+
+        private async Task<MockPipelineProcessSingleInputResult> EndAsync()
+        {
+            await End.Task;
+            return new MockPipelineProcessSingleInputResult();
+        }
+    }
+
     [TestMethod]
     public async Task StepRunBindsObjectParameterFromInputAndInjectsCancellationToken()
     {
@@ -1384,6 +1420,75 @@ public class PipelineStepTest
 
     private static Dictionary<string, InputValue> SingleUploadInput() =>
         new() { ["data"] = new InputValue.StepOutputReference("upload", "OutputData") };
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "awaiting")]
+    [DataRow(true, DisplayName = "blocking")]
+    public async Task CancelledStepStopsWaitingForAProcessThatIgnoresItsToken(bool blocks)
+    {
+        using var process = new StubbornProcess(blocks);
+        using var pipelineStep = BuildStubbornStep(process);
+        using var cancellationTokenSource = new CancellationTokenSource();
+        try
+        {
+            // Off the test thread, so a step that waits for a blocking process fails the test instead of hanging it.
+            var run = Task.Run(() => pipelineStep.Run(ContextWith(), cancellationTokenSource.Token));
+            await process.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            cancellationTokenSource.Cancel();
+
+            await Assert.ThrowsAsync<OperationCanceledException>(() => run.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.AreEqual(StepState.Cancelled, pipelineStep.State);
+            Assert.IsNotNull(pipelineStep.AbandonedProcess);
+            Assert.IsFalse(pipelineStep.AbandonedProcess.IsCompleted, "The process runs on after its step stopped waiting for it.");
+
+            pipelineStep.Dispose();
+            Assert.IsFalse(process.Disposed.Task.IsCompleted, "A process that still runs keeps what it holds.");
+        }
+        finally
+        {
+            process.End.TrySetResult();
+        }
+
+        await process.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [TestMethod]
+    [DataRow(false, 1, DisplayName = "ends with a result")]
+    [DataRow(true, 0, DisplayName = "ends with the cancellation")]
+    public async Task EndOfAnAbandonedProcessIsLoggedUnlessItEndsWithTheCancellation(bool endsWithCancellation, int warnings)
+    {
+        using var process = new StubbornProcess(blocks: false);
+        using var pipelineStep = BuildStubbornStep(process);
+        using var cancellationTokenSource = new CancellationTokenSource();
+        var run = pipelineStep.Run(ContextWith(), cancellationTokenSource.Token);
+        await process.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        cancellationTokenSource.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => run.WaitAsync(TimeSpan.FromSeconds(10)));
+        var abandonedProcess = pipelineStep.AbandonedProcess;
+        Assert.IsNotNull(abandonedProcess);
+
+        if (endsWithCancellation)
+            process.End.SetCanceled();
+        else
+            process.End.SetResult();
+        await abandonedProcess.WaitAsync(TimeSpan.FromSeconds(10));
+
+        loggerMock.Verify(
+            logger => logger.Log(LogLevel.Warning, It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(), It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Exactly(warnings));
+    }
+
+    private PipelineStep BuildStubbornStep(StubbornProcess process) =>
+        PipelineStep
+            .Builder()
+            .Id("stubborn_step")
+            .DisplayName(new Dictionary<string, string> { { "de", "stubborn step" } })
+            .Inputs(new Dictionary<string, InputValue>())
+            .OutputActions([])
+            .Process(process)
+            .Logger(loggerMock.Object)
+            .Build();
 
     private static PipelineContext ContextWith(params (string StepId, object? Result)[] steps)
     {

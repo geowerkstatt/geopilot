@@ -266,7 +266,13 @@ internal sealed class Ili2GpkgClient : IIli2GpkgClient
         }
     }
 
-    private async Task<Ili2GpkgResult> ReceiveResponseAsync(IAsyncStreamReader<ConvertResponse> responseStream, Ili2gpkgFileType? outputFileType, IPipelineFile? outputFile, IPipelineFile logFile, IPipelineFile xtfLogFile, CancellationToken cancellationToken)
+    /// <summary>
+    /// Receives the response of the service: its status, the log files and the output file, if any.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The response ended without a status.</exception>
+    /// <exception cref="IOException">A file of the response could not be written completely. A partial output file
+    /// is deleted.</exception>
+    internal async Task<Ili2GpkgResult> ReceiveResponseAsync(IAsyncStreamReader<ConvertResponse> responseStream, Ili2gpkgFileType? outputFileType, IPipelineFile? outputFile, IPipelineFile logFile, IPipelineFile xtfLogFile, CancellationToken cancellationToken)
     {
         var targetFiles = new Dictionary<Ili2gpkgFileType, IPipelineFile>
         {
@@ -278,8 +284,9 @@ internal sealed class Ili2GpkgClient : IIli2GpkgClient
             targetFiles[outputType] = outputFile;
         }
 
-        var success = false;
+        bool? success = null;
         var responseCompleted = false;
+        Exception? closeFailure = null;
         Ili2gpkgFileStart? currentFile = null;
         var openStreams = new Dictionary<Ili2gpkgFileType, FileStream>();
 
@@ -316,7 +323,7 @@ internal sealed class Ili2GpkgClient : IIli2GpkgClient
         }
         finally
         {
-            foreach (var (streamType, stream) in openStreams)
+            foreach (var stream in openStreams.Values)
             {
                 try
                 {
@@ -324,17 +331,14 @@ internal sealed class Ili2GpkgClient : IIli2GpkgClient
                 }
                 catch (Exception ex)
                 {
+                    // Closing flushes the rest of the file, so the file may be incomplete.
                     logger.LogWarning(ex, "Error while closing file stream.");
-                    if (streamType == outputFileType)
-                    {
-                        // If the output file stream fails to close, fail the operation as the file might only be partially written.
-                        success = false;
-                    }
+                    closeFailure ??= ex;
                 }
             }
 
             // Delete a partial output on error, but keep the log files.
-            if (!responseCompleted && outputFileType is { } type && openStreams.TryGetValue(type, out var partialOutput))
+            if ((!responseCompleted || closeFailure is not null) && outputFileType is { } type && openStreams.TryGetValue(type, out var partialOutput))
             {
                 try
                 {
@@ -347,7 +351,12 @@ internal sealed class Ili2GpkgClient : IIli2GpkgClient
             }
         }
 
-        logger.LogInformation("Ili2Gpkg operation completed. Success: {Success}", success);
-        return new Ili2GpkgResult(success);
+        // A file that could not be written, on a full disk for instance, says nothing about the data.
+        if (closeFailure is not null)
+            throw new IOException("A file of the ili2gpkg response could not be written completely.", closeFailure);
+
+        var converted = success ?? throw IlitoolsResponse.EndedWithoutStatus("ili2gpkg");
+        logger.LogInformation("Ili2Gpkg operation completed. Success: {Success}", converted);
+        return new Ili2GpkgResult(converted);
     }
 }

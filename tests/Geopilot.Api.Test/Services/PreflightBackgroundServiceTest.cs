@@ -4,6 +4,7 @@ using Geopilot.Api.Models;
 using Geopilot.Api.Processing;
 using Geopilot.Api.Services;
 using Geopilot.Pipeline;
+using Geopilot.Pipeline.Config;
 using Geopilot.PipelineCore.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -434,6 +435,7 @@ public class PreflightBackgroundServiceTest
         var jobId = Guid.NewGuid();
         var pendingJob = CreatePendingJob(jobId, uploadId, pipeline);
         jobStoreMock.Setup(x => x.CreateJob(uploadId, true, null)).Returns(pendingJob with { Pipeline = null });
+        pipelineFactoryMock.SetupGet(f => f.Pipelines).Returns([new PipelineConfig { Id = "pipe_a", DisplayName = TestHelpers.Localized("pipe_a"), Steps = [] }]);
         pipelineFactoryMock.Setup(f => f.CreatePipeline("pipe_a", jobId)).Returns(pipeline);
         jobStoreMock.Setup(x => x.AttachPipeline(jobId, pipeline, 1)).Returns(pendingJob);
         jobStoreMock.Setup(x => x.GetJob(jobId)).Returns(pendingJob);

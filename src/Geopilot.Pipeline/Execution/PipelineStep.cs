@@ -26,10 +26,29 @@ internal sealed class PipelineStep : IPipelineStep
         if (disposed)
             return;
 
-        if (Process is IDisposable disposableProcess)
+        // A process the step stopped waiting for may still use what it holds.
+        if (AbandonedProcess is { IsCompleted: false } abandonedProcess)
+            abandonedProcess.ContinueWith(_ => DisposeAbandonedProcess(), TaskScheduler.Default);
+        else if (Process is IDisposable disposableProcess)
             disposableProcess.Dispose();
 
         disposed = true;
+    }
+
+    /// <summary>
+    /// Disposes a process once it ended after its step had stopped waiting for it. Nobody awaits that, so a failure
+    /// only goes to the log.
+    /// </summary>
+    private void DisposeAbandonedProcess()
+    {
+        try
+        {
+            (Process as IDisposable)?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to dispose the process <{Process}> after it ended.", Process.GetType().Name);
+        }
     }
 
     /// <inheritdoc/>
@@ -63,6 +82,9 @@ internal sealed class PipelineStep : IPipelineStep
 
     /// <inheritdoc/>
     public string? ErrorMessage { get; private set; }
+
+    /// <inheritdoc/>
+    public Task? AbandonedProcess { get; private set; }
 
     /// <inheritdoc/>
     public LocalizedText? StatusMessage { get; private set; }
@@ -224,6 +246,37 @@ internal sealed class PipelineStep : IPipelineStep
         if (context.OnStepInputsBound is { } onStepInputsBound)
             await onStepInputsBound(this, await DescribeInputsAsync(parameters, context, resolved, cancellationToken), cancellationToken);
 
+        // On the thread pool, so a process that blocks before it returns its task cannot hold the step either.
+        var process = Task.Run(() => InvokeProcessAsync(runMethod, runParams, cancellationToken), cancellationToken);
+        try
+        {
+            return await process.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The step stops waiting for its process, also for one that ignores its token, so the run ends as the token
+            // says. Its end is watched even if it came along with the cancellation, so an error it ended with is logged.
+            // shortcut: the process runs on until it ends or the instance restarts, and nothing limits how many do;
+            // running processes in a separate worker would let geopilot stop them.
+            AbandonedProcess = process.ContinueWith(LogEndOfAbandonedProcess, TaskScheduler.Default);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Logs the end of a process its step had stopped waiting for, unless the process ended with the cancellation.
+    /// Its result is lost either way.
+    /// </summary>
+    private void LogEndOfAbandonedProcess(Task<StepResult> process)
+    {
+        if (process.IsCanceled)
+            return;
+
+        logger.LogWarning(process.Exception?.GetBaseException(), "The process <{Process}> ended after its step had stopped waiting for it.", Process.GetType().Name);
+    }
+
+    private async Task<StepResult> InvokeProcessAsync(MethodInfo runMethod, object?[] runParams, CancellationToken cancellationToken)
+    {
         object? invocationResult;
         try
         {

@@ -25,6 +25,10 @@ public interface IIli2GpkgClient
     /// <param name="cancellationToken">Token to cancel the operation.</param>
     /// <returns>An <see cref="Ili2GpkgResult"/> indicating success.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <exception cref="Exception">A technical error that says nothing about the data, for instance an ilitools-wrapper
+    /// that cannot be reached, aborts the tool at its time limit or ends its response without a status, or a file of
+    /// the response that cannot be written. Left uncaught, it fails the step. Input that ili2gpkg rejects, such as
+    /// invalid data, gives an unsuccessful result instead.</exception>
     Task<Ili2GpkgResult> SchemaImportAsync(
         Ili2GpkgArgs args,
         IPipelineFile modelFile,
@@ -60,6 +64,10 @@ public interface IIli2GpkgClient
     /// <param name="cancellationToken">Token to cancel the operation.</param>
     /// <returns>An <see cref="Ili2GpkgResult"/> indicating success.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <exception cref="Exception">A technical error that says nothing about the data, for instance an ilitools-wrapper
+    /// that cannot be reached, aborts the tool at its time limit or ends its response without a status, or a file of
+    /// the response that cannot be written. Left uncaught, it fails the step. Input that ili2gpkg rejects, such as
+    /// invalid data, gives an unsuccessful result instead.</exception>
     Task<Ili2GpkgResult> ImportAsync(
         Ili2GpkgArgs args,
         IPipelineFile? inputFile,
@@ -92,6 +100,10 @@ public interface IIli2GpkgClient
     /// <param name="cancellationToken">Token to cancel the operation.</param>
     /// <returns>An <see cref="Ili2GpkgResult"/> indicating success.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <exception cref="Exception">A technical error that says nothing about the data, for instance an ilitools-wrapper
+    /// that cannot be reached, aborts the tool at its time limit or ends its response without a status, or a file of
+    /// the response that cannot be written. Left uncaught, it fails the step. Input that ili2gpkg rejects, such as
+    /// invalid data, gives an unsuccessful result instead.</exception>
     Task<Ili2GpkgResult> ExportAsync(
         Ili2GpkgArgs args,
         IPipelineFile gpkgFile,
@@ -126,6 +138,10 @@ public interface IIli2GpkgClient
     /// <param name="cancellationToken">Token to cancel the operation.</param>
     /// <returns>An <see cref="Ili2GpkgResult"/> indicating success.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <exception cref="Exception">A technical error that says nothing about the data, for instance an ilitools-wrapper
+    /// that cannot be reached, aborts the tool at its time limit or ends its response without a status, or a file of
+    /// the response that cannot be written. Left uncaught, it fails the step. Input that ili2gpkg rejects, such as
+    /// invalid data, gives an unsuccessful result instead.</exception>
     Task<Ili2GpkgResult> UpdateAsync(
         Ili2GpkgArgs args,
         IPipelineFile inputFile,
@@ -157,6 +173,10 @@ public interface IIli2GpkgClient
     /// <param name="cancellationToken">Token to cancel the operation.</param>
     /// <returns>An <see cref="Ili2GpkgResult"/> indicating success.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <exception cref="Exception">A technical error that says nothing about the data, for instance an ilitools-wrapper
+    /// that cannot be reached, aborts the tool at its time limit or ends its response without a status, or a file of
+    /// the response that cannot be written. Left uncaught, it fails the step. Input that ili2gpkg rejects, such as
+    /// invalid data, gives an unsuccessful result instead.</exception>
     Task<Ili2GpkgResult> ValidateAsync(
         Ili2GpkgArgs args,
         IPipelineFile gpkgFile,

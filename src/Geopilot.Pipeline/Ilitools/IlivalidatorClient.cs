@@ -147,13 +147,17 @@ internal sealed class IlivalidatorClient : IIlivalidatorClient
         }
     }
 
-    private async Task<IlivalidatorResult> ReceiveResponseAsync(
+    /// <summary>
+    /// Receives the response of the service: its status and the log files.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The response ended without a status.</exception>
+    internal async Task<IlivalidatorResult> ReceiveResponseAsync(
         IAsyncStreamReader<ValidateResponse> responseStream,
         IPipelineFile logFile,
         IPipelineFile xtfLogFile,
         CancellationToken cancellationToken)
     {
-        var success = false;
+        bool? success = null;
         IlivalidatorFileStart? currentFile = null;
         Stream? logFileStream = null;
         Stream? xtfLogFileStream = null;
@@ -200,7 +204,8 @@ internal sealed class IlivalidatorClient : IIlivalidatorClient
             }
         }
 
-        logger.LogInformation("Ilivalidator validation completed. Success: {Success}", success);
-        return new IlivalidatorResult(success);
+        var validated = success ?? throw IlitoolsResponse.EndedWithoutStatus("ilivalidator");
+        logger.LogInformation("Ilivalidator validation completed. Success: {Success}", validated);
+        return new IlivalidatorResult(validated);
     }
 }

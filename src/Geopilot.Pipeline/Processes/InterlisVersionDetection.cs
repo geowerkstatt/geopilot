@@ -18,21 +18,22 @@ internal static class InterlisVersionDetection
 
     /// <summary>
     /// Recognizes the INTERLIS version from the start of a transfer file only: an ITF by its leading <c>SCNT</c>,
-    /// an XTF by the namespace of its root element. Returns null for any other file, INTERLIS 2.2 included.
+    /// an XTF by the namespace of its root element. Returns null for any other file, INTERLIS 2.2 included. A file
+    /// that cannot be read throws, because that says nothing about its content.
     /// </summary>
     public static async Task<InterlisVersion?> DetectAsync(IPipelineFile file, CancellationToken cancellationToken)
     {
+        if (await StartsWithItfHeaderAsync(file, cancellationToken))
+            return InterlisVersion.Interlis1;
+
         try
         {
-            if (await StartsWithItfHeaderAsync(file, cancellationToken))
-                return InterlisVersion.Interlis1;
-
             var rootNamespace = await ReadRootNamespaceAsync(file, cancellationToken);
             return XtfVersionsByNamespace.TryGetValue(rootNamespace, out var version) ? version : null;
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (XmlException)
         {
-            // A file that is not readable as a transfer has no version; a cancelled job must still cancel.
+            // A file that is not XML is no XTF and has no version.
             return null;
         }
     }

@@ -385,6 +385,34 @@ public class ProcessingJobCleanupServiceTest
     }
 
     [TestMethod]
+    public async Task RunCleanupRetiresAJobOnlyOnceAProcessItsRunStoppedWaitingForEnded()
+    {
+        // The run timed out long ago, while a process that ignored its token still works in the working directory.
+        var jobId = Guid.NewGuid();
+        var (_, downloadDir, _, pipelineDir) = CreateJobDirectories(jobId);
+        var pipeline = new Mock<IPipeline>();
+        pipeline.SetupGet(p => p.HasAbandonedProcess).Returns(true);
+        var job = FinishedJob(jobId, Guid.NewGuid(), ProcessingState.Cancelled, DateTime.UtcNow.AddHours(-JobRetentionHours - 1)) with { Pipeline = pipeline.Object };
+        jobStoreMock.Setup(s => s.GetJobIds()).Returns(new[] { jobId });
+        jobStoreMock.Setup(s => s.GetJob(jobId)).Returns(job);
+        jobStoreMock.Setup(s => s.RemoveJob(jobId)).Returns(true);
+        SeedRun(jobId, settledAgo: TimeSpan.FromHours(JobRetentionHours + 1));
+
+        await service.RunCleanupAsync();
+
+        jobStoreMock.Verify(s => s.RemoveJob(It.IsAny<Guid>()), Times.Never, "retiring would delete the working directory from under the process");
+        Assert.IsTrue(Directory.Exists(pipelineDir));
+        Assert.IsTrue(Directory.Exists(downloadDir));
+        VerifyWarning(message => message.Contains(jobId.ToString(), StringComparison.Ordinal) && message.Contains("a process its run stopped waiting for still runs", StringComparison.Ordinal), Times.Once());
+
+        pipeline.SetupGet(p => p.HasAbandonedProcess).Returns(false);
+        await service.RunCleanupAsync();
+
+        jobStoreMock.Verify(s => s.RemoveJob(jobId), Times.Once);
+        Assert.IsFalse(Directory.Exists(pipelineDir));
+    }
+
+    [TestMethod]
     public async Task RunCleanupKeepsFreshJobDirectories()
     {
         var jobId = Guid.NewGuid();

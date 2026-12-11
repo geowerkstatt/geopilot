@@ -33,6 +33,13 @@ public interface IPipeline : IDisposable
     Guid JobId { get; }
 
     /// <summary>
+    /// Whether the process of a step still runs after the step stopped waiting for it (see
+    /// <see cref="IPipelineStep.AbandonedProcess"/>). Disposing the pipeline leaves that process and the working
+    /// directory in place until the process ended, and releases them then.
+    /// </summary>
+    bool HasAbandonedProcess { get; }
+
+    /// <summary>
     /// Optional callback invoked by <see cref="Run"/> right before each step runs, in step order, with the step
     /// about to run. Awaited before the step starts, so a handler can reliably record that the pipeline reached
     /// the step. The step's own <see cref="IPipelineStep.State"/> still reads <see cref="StepState.Pending"/> at

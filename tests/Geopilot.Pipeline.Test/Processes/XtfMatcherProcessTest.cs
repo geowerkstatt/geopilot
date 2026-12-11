@@ -16,8 +16,9 @@ public class XtfMatcherProcessTest
     private const string IseltwaldGwpBe13Model = "gwp_bern_13_1";
     private const string Interlis1Model = "simplemodel1";
 
+    // Files whose content is no transfer file: the matcher reads every matched file for its INTERLIS version.
     private static IPipelineFile[] FileList(params string[] fileNames) =>
-        fileNames.Select(n => (IPipelineFile)new PipelineFile("dummy", n)).ToArray();
+        fileNames.Select(n => (IPipelineFile)new PipelineFile(HelloWorldPdf, n)).ToArray();
 
     private static IPipelineFile[] FileListWithPath(params (string Path, string Name)[] files) =>
         files.Select(f => (IPipelineFile)new PipelineFile(f.Path, f.Name)).ToArray();
@@ -357,6 +358,18 @@ public class XtfMatcherProcessTest
         var result = await process.RunAsync(files, CancellationToken.None);
 
         CollectionAssert.AreEqual(new[] { "Interlis24" }, result.InterlisVersions);
+    }
+
+    [TestMethod]
+    [DataRow(null, DisplayName = "Read for the INTERLIS version")]
+    [DataRow(RoadsExdm2ienModel, DisplayName = "Read for the model filter")]
+    public async Task FileThatCannotBeReadThrows(string? model)
+    {
+        // A file the upload storage cannot deliver says nothing about its content, so it fails the step.
+        var process = new XtfMatcherProcess(null, model is null ? null : new HashSet<string>() { model }, null);
+        var files = FileListWithPath(("TestData/UploadFiles/missing.xtf", "missing.xtf"));
+
+        await Assert.ThrowsAsync<IOException>(() => process.RunAsync(files, CancellationToken.None));
     }
 
     [TestMethod]

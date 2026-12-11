@@ -51,7 +51,8 @@ public abstract record RunOutcome
     }
 
     /// <summary>
-    /// An exception outside the steps aborted the run: persisting the downloads or staging the delivery files failed.
+    /// An exception outside the steps aborted the run: persisting the downloads or staging the delivery files failed,
+    /// or the pipeline could not be created at the start, which leaves the run without steps.
     /// <paramref name="Reason"/> is the message that goes into the execution protocol.
     /// </summary>
     public sealed record Crashed(string Reason) : RunOutcome

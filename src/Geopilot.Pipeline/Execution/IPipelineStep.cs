@@ -58,6 +58,14 @@ public interface IPipelineStep : IDisposable
     string? ErrorMessage { get; }
 
     /// <summary>
+    /// The end of a process the step stopped waiting for. Once the token of <see cref="Run"/> is cancelled, the step
+    /// ends <see cref="StepState.Cancelled"/> right away, also while its process ignores the token and runs on.
+    /// Completes when that process ended, however it ended, and never faults. <see langword="null"/> when the step waited
+    /// for its process to end.
+    /// </summary>
+    Task? AbandonedProcess { get; }
+
+    /// <summary>
     /// The evaluation result of every condition checked for this step, in evaluation order: pre-conditions
     /// (fail, then skip), then post-conditions (fail, then restrict-delivery, then warn). Contains
     /// non-matching evaluations too, so a consumer can tell "checked and did not apply" apart from

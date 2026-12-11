@@ -26,7 +26,7 @@ Die öffentlichen Result-Properties des Prozesses stehen den nachfolgenden Schri
 - `FileState`: Wie weit die Datei gelesen werden konnte:
   - `Readable`: Die Modelle wurden gelesen.
   - `MissingData`: Die Datei ist eine lesbare SQLite-Datenbank, aber die Tabelle `T_ILI2DB_MODEL` fehlt oder ist leer.
-  - `Unreadable`: Die Datei ist keine lesbare SQLite-Datenbank, etwa weil ein falscher Dateityp hochgeladen wurde, oder die Tabelle `T_ILI2DB_MODEL` liess sich nicht lesen oder beinhaltet ungültige Modellnamen.
+  - `Unreadable`: Die Datei ist keine oder eine beschädigte SQLite-Datenbank, etwa weil ein falscher Dateityp hochgeladen wurde, oder der Tabelle `T_ILI2DB_MODEL` fehlen die erwarteten Spalten, oder sie beinhaltet ungültige Modellnamen. Lässt sich die Datei gar nicht öffnen, etwa weil der Speicher versagt, scheitert der Schritt.
 - `StatusMessage`: Eine lokalisierte Status-Nachricht vom Typ `LocalizedText`, welche die gelesenen Modelle nennt oder erklärt, warum keine gelesen wurden.
 
 Keine Modelle sind kein Fehler des Schrittes: Ob sie Pflicht sind, entscheidet die [Pipeline](../../../GLOSSARY.md#pipeline) mit einer Condition. Für `FileState` empfiehlt sich die Form `!= 'Readable'`. Sie deckt beide Fehlerzustände ab, und ein Tippfehler im Vergleichswert lässt die Condition immer greifen, statt sie still wirkungslos zu machen.

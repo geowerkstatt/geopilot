@@ -74,13 +74,17 @@ internal sealed class XtfDiffClient : IXtfDiffClient
         }
     }
 
-    private async Task<bool> ReceiveResponseAsync(
+    /// <summary>
+    /// Receives the response of the service: its status, the log file and the diff.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The response ended without a status.</exception>
+    internal async Task<bool> ReceiveResponseAsync(
         IAsyncStreamReader<DiffResponse> responseStream,
         IPipelineFile logFile,
         IPipelineFile diffFile,
         CancellationToken cancellationToken)
     {
-        var success = false;
+        bool? success = null;
         XtfDiffFileStart? currentFile = null;
         Stream? logFileStream = null;
         Stream? diffFileStream = null;
@@ -127,7 +131,8 @@ internal sealed class XtfDiffClient : IXtfDiffClient
             }
         }
 
-        logger.LogInformation("XTF diff completed. Success: {Success}", success);
-        return success;
+        var compared = success ?? throw IlitoolsResponse.EndedWithoutStatus("the XTF-Diff-Tool");
+        logger.LogInformation("XTF diff completed. Success: {Success}", compared);
+        return compared;
     }
 }

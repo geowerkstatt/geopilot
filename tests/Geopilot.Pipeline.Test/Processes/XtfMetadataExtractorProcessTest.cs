@@ -36,6 +36,15 @@ public class XtfMetadataExtractorProcessTest
     }
 
     [TestMethod]
+    public async Task FileThatCannotBeReadThrows()
+    {
+        // A file the upload storage cannot deliver says nothing about its content, so it fails the step.
+        var missing = new PipelineFile(Path.Combine(temporaryDirectory, "missing.xtf"), "missing.xtf");
+
+        await Assert.ThrowsAsync<IOException>(() => Extractor(BfsNumberPath).RunAsync(missing, TestContext.CancellationToken));
+    }
+
+    [TestMethod]
     public async Task AReferenceNamedLikeTheClassIsNotAnObject()
     {
         // The municipality boundary refers to its municipality through an element named Gemeinde as well. Read as an

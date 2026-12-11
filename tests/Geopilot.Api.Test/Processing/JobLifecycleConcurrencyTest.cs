@@ -2,6 +2,7 @@
 using Geopilot.Api.Models;
 using Geopilot.Api.Services;
 using Geopilot.Pipeline;
+using Geopilot.Pipeline.Config;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -127,6 +128,7 @@ public class JobLifecycleConcurrencyTest
         public Instance(Action buildingPipeline)
         {
             var pipelineFactory = new Mock<IPipelineFactory>();
+            pipelineFactory.SetupGet(f => f.Pipelines).Returns([new PipelineConfig { Id = PipelineId, DisplayName = TestHelpers.Localized(PipelineId), Steps = [] }]);
             pipelineFactory.Setup(f => f.GetDefinitionSnapshotJson(PipelineId)).Returns("{}");
             pipelineFactory
                 .Setup(f => f.CreatePipeline(PipelineId, It.IsAny<Guid>()))

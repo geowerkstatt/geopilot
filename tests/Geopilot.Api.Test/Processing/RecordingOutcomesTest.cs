@@ -157,6 +157,19 @@ public class RecordingOutcomesTest
     }
 
     [TestMethod]
+    public void APipelineThatCouldNotBeCreatedFailsNoPreflight()
+    {
+        // The run ends at its start, without steps. As a failed preflight, it would blame the files of the supplier.
+        var run = Run(ProcessingState.Failed, userId: 1);
+        run.RunOutcome = RunOutcomeKind.Crashed;
+
+        var outcome = RecordingOutcomes.Determine(run, isRunning: false, delivery: null);
+
+        Assert.AreEqual(RecordingOutcomeKind.NotDeliverable, outcome.Kind);
+        Assert.IsFalse(outcome.PreflightFailed);
+    }
+
+    [TestMethod]
     public void OnlyANotDeliverableRunNamesBlockingSteps()
     {
         var run = Run(ProcessingState.Success, userId: 1, Step("a", StepState.Success, order: 0));

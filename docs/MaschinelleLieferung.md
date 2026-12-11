@@ -85,7 +85,7 @@ Ein einzelnes Formularfeld darf 8 KB gross sein. Das betrifft in der Praxis nur 
 
 ### Antwort
 
-Beide Routen antworten mit `202 Accepted`, einem `Location` auf den Statusendpunkt und dem Statusdokument. Die Id des Versuchs ist zugleich die Id seiner [Verarbeitung](../GLOSSARY.md#verarbeitung).
+Beide Routen antworten mit `202 Accepted`, einem `Location` auf den Statusendpunkt und dem Statusdokument. Die Id des Versuchs ist zugleich die Id seiner [Verarbeitung](../GLOSSARY.md#verarbeitung). Lässt sich die Verarbeitung wegen eines [technischen Fehlers](../GLOSSARY.md#technischer-fehler) nicht starten, meldet schon dieses Statusdokument `failed`, mit demselben Inhalt wie danach die Statusabfrage.
 
 ## Status abfragen
 

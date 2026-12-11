@@ -46,6 +46,9 @@ public interface IIlivalidatorClient
     /// <param name="cancellationToken">Token to cancel the operation.</param>
     /// <returns>An <see cref="IlivalidatorResult"/> indicating whether the validation succeeded.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <exception cref="Exception">A technical error that says nothing about the data, for instance an ilitools-wrapper
+    /// that cannot be reached, aborts the validation at its time limit or ends its response without a status. Left
+    /// uncaught, it fails the step. Invalid data are a failed validation instead.</exception>
     Task<IlivalidatorResult> ValidateAsync(
         IlivalidatorArgs args,
         IPipelineFile transferFile,
