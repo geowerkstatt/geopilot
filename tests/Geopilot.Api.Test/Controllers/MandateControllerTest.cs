@@ -753,7 +753,7 @@ namespace Geopilot.Api.Controllers
             var mandateToUpdate = mandateToUpdateResult?.Value as Mandate;
             Assert.IsNotNull(mandateToUpdate);
 
-            var guid = context.AddRun(mandateToUpdate.Id);
+            var guid = context.AddRun(mandateToUpdate.Id, starter: Supplier.ForUser(editUser.Id));
             var assetHandlerMock = new Mock<IAssetHandler>();
             assetHandlerMock
                 .Setup(p => p.RecordJobAssetsAsync(guid, It.IsAny<CancellationToken>()))

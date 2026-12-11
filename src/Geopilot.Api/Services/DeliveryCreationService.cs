@@ -52,7 +52,13 @@ public class DeliveryCreationService : IDeliveryCreationService
         if (run is null)
         {
             logger.LogTrace("No job information available for job with id <{JobId}>.", jobId);
-            return new DeliveryCreationResult(DeliveryCreationStatus.JobNotFound, Message: $"No job information available for job with id <{jobId}>");
+            return new DeliveryCreationResult(DeliveryCreationStatus.JobNotFound, Message: DescribeUnknownJob(jobId));
+        }
+
+        if (run.UserId != supplier.UserId || run.MachineClientId != supplier.MachineClientId)
+        {
+            logger.LogTrace("Job with id <{JobId}> was not started by the supplier.", jobId);
+            return new DeliveryCreationResult(DeliveryCreationStatus.JobStartedByAnother, Message: DescribeUnknownJob(jobId));
         }
 
         if (run.TerminalState is not { } state || !state.IsDeliverable())
@@ -248,4 +254,6 @@ public class DeliveryCreationService : IDeliveryCreationService
             .Where(d => d.JobId == jobId)
             .Select(d => (int?)d.Id)
             .FirstOrDefaultAsync(cancellationToken);
+
+    private static string DescribeUnknownJob(Guid jobId) => $"No job information available for job with id <{jobId}>";
 }

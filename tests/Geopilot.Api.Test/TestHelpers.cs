@@ -1,4 +1,5 @@
 ﻿using Geopilot.Api.Models;
+using Geopilot.Api.Services;
 using Geopilot.Pipeline;
 using Geopilot.PipelineCore.Pipeline;
 using Microsoft.AspNetCore.Mvc;
@@ -104,13 +105,15 @@ internal static class TestHelpers
     }
 
     /// <summary>
-    /// Adds an active machine client that is a member of the <paramref name="organisation"/>.
+    /// Adds an active machine client that is a member of each of the <paramref name="organisations"/>.
     /// </summary>
-    public static MachineClient AddClientIn(this Context context, Organisation organisation)
+    public static MachineClient AddClientIn(this Context context, params Organisation[] organisations)
     {
         var client = new MachineClient { AuthIdentifier = Guid.NewGuid().ToString(), Name = "IRONWAKE" };
         context.MachineClients.Add(client);
-        organisation.MachineClients.Add(client);
+        foreach (var organisation in organisations)
+            organisation.MachineClients.Add(client);
+
         context.SaveChanges();
         return client;
     }
@@ -138,8 +141,8 @@ internal static class TestHelpers
     /// Writes a run into the execution protocol only, the in-memory job store knows nothing of it. Without a
     /// <paramref name="terminalState"/> the run is alive (fresh heartbeat), otherwise its heartbeat is stale, like that
     /// of a run another instance executed, unless <paramref name="heartbeatAgo"/> says otherwise. With a
-    /// <paramref name="submissionMandateKey"/> the run is a machine delivery attempt. Heartbeat and end come from the
-    /// database clock.
+    /// <paramref name="submissionMandateKey"/> the run is a machine delivery attempt. Without a <paramref name="starter"/>
+    /// nobody signed in started it. Heartbeat and end come from the database clock.
     /// </summary>
     public static Guid AddRun(
         this Context context,
@@ -148,7 +151,8 @@ internal static class TestHelpers
         PermissionToDeliver permission = PermissionToDeliver.Permitted,
         TimeSpan? terminalAgo = null,
         string? submissionMandateKey = null,
-        TimeSpan? heartbeatAgo = null)
+        TimeSpan? heartbeatAgo = null,
+        Supplier? starter = null)
     {
         var run = new Recording
         {
@@ -157,6 +161,8 @@ internal static class TestHelpers
             Definition = "{}",
             AppVersion = "test",
             MandateId = mandateId,
+            UserId = starter?.UserId,
+            MachineClientId = starter?.MachineClientId,
             PermissionToDeliver = permission,
             UploadId = Guid.NewGuid(),
             UploadStorageLocation = "https://storage.example.com/uploads",

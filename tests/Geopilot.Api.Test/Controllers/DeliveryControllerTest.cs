@@ -84,8 +84,9 @@ public class DeliveryControllerTest
     public async Task CreateFailsJobNotCompleted(ProcessingState jobState)
     {
         var mandateId = context.Mandates.First().Id;
-        var guid = SetupProcessingJob(mandateId, jobState);
-        deliveryController.SetupTestUser(context.Users.First());
+        var user = context.Users.First();
+        var guid = SetupProcessingJob(user, mandateId, jobState);
+        deliveryController.SetupTestUser(user);
         var deliveriesCount = context.Deliveries.Count();
 
         var result = (await deliveryController.Create(new DeliveryRequest { JobId = guid })) as ObjectResult;
@@ -101,9 +102,9 @@ public class DeliveryControllerTest
     [TestMethod]
     public async Task CreateFailsForARunNobodyMayDeliver()
     {
-        // A member of the mandate asks to deliver a run that nobody may deliver, such as an anonymous one on a
-        // public mandate. Being a member now does not make up for who started it. The refusal comes before the
-        // supplier's membership is looked up, so no lookup is set up for it.
+        // A member of the mandate asks to deliver a run of its own that nobody may deliver, such as one it started on
+        // the public mandate before it joined an organisation. Being a member now does not make up for it. The refusal
+        // comes before the supplier's membership is looked up, so no lookup is set up for it.
         var (user, publicMandate) = context.AddMandateWithUserOrganisation(new Mandate
         {
             Name = TestHelpers.Localized(nameof(CreateFailsForARunNobodyMayDeliver)),
@@ -111,7 +112,7 @@ public class DeliveryControllerTest
             AllowDelivery = true,
         });
         deliveryController.SetupTestUser(user);
-        var jobId = SetupProcessingJob(publicMandate.Id, mayDeliver: false);
+        var jobId = SetupProcessingJob(user, publicMandate.Id, mayDeliver: false);
         var deliveriesCount = context.Deliveries.Count();
 
         var result = (await deliveryController.Create(new DeliveryRequest { JobId = jobId })) as ObjectResult;
@@ -144,6 +145,32 @@ public class DeliveryControllerTest
         AssertDeliveryFailureRecorded(guid, $"No job information available for job with id <{guid}>");
     }
 
+    /// <summary>Who started a run the caller asks to deliver, when it was not the caller.</summary>
+    public enum OtherStarter
+    {
+        AnotherPerson,
+        NobodySignedIn,
+    }
+
+    [TestMethod]
+    [DataRow(OtherStarter.AnotherPerson)]
+    [DataRow(OtherStarter.NobodySignedIn)]
+    public async Task CreateRefusesARunSomebodyElseStartedLikeAnUnknownOne(OtherStarter otherStarter)
+    {
+        // Not through SetupMandateWithUserOrganisation: the refusal comes before the membership is looked up.
+        var (user, mandate) = context.AddMandateWithUserOrganisation(new Mandate { Name = TestHelpers.Localized(nameof(CreateRefusesARunSomebodyElseStartedLikeAnUnknownOne)), AllowDelivery = true });
+        deliveryController.SetupTestUser(user);
+        var jobId = otherStarter == OtherStarter.AnotherPerson
+            ? context.AddRun(mandate.Id, starter: Supplier.ForUser(context.AddUserIn().Id))
+            : context.AddRun(mandate.Id, permission: PermissionToDeliver.NotPermitted);
+
+        var result = await deliveryController.Create(new DeliveryRequest { JobId = jobId });
+
+        var notFound = Assert.IsInstanceOfType<NotFoundObjectResult>(result);
+        Assert.AreEqual($"No job information available for job with id <{jobId}>", notFound.Value, "The answer must not tell that the run exists.");
+        AssertNoDeliveryFailureRecorded();
+    }
+
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
@@ -152,7 +179,7 @@ public class DeliveryControllerTest
         var user = context.Users.Add(new User { AuthIdentifier = Guid.NewGuid().ToString() });
         var addedMandate = context.Mandates.Add(new Mandate() { IsPublic = publicMandate });
         context.SaveChanges();
-        var guid = SetupProcessingJob(addedMandate.Entity.Id);
+        var guid = SetupProcessingJob(user.Entity, addedMandate.Entity.Id);
         deliveryController.SetupTestUser(user.Entity);
 
         // The user belongs to no organisation of the mandate, which being public does not make up for.
@@ -177,7 +204,7 @@ public class DeliveryControllerTest
             AllowDelivery = true,
         });
         deliveryController.SetupTestUser(user);
-        var jobId = SetupProcessingJob(publicMandate.Id);
+        var jobId = SetupProcessingJob(user, publicMandate.Id);
         SetupJobPersistence(jobId);
 
         var request = new DeliveryRequest
@@ -201,7 +228,7 @@ public class DeliveryControllerTest
             AllowDelivery = true,
         });
         deliveryController.SetupTestUser(user);
-        var jobId = SetupProcessingJob(publicMandate.Id, ProcessingState.Warning);
+        var jobId = SetupProcessingJob(user, publicMandate.Id, ProcessingState.Warning);
         SetupJobPersistence(jobId);
 
         var result = (await deliveryController.Create(new DeliveryRequest { JobId = jobId })) as ObjectResult;
@@ -220,7 +247,7 @@ public class DeliveryControllerTest
             AllowDelivery = false,
         });
         deliveryController.SetupTestUser(user);
-        var jobId = SetupProcessingJob(publicMandate.Id);
+        var jobId = SetupProcessingJob(user, publicMandate.Id);
 
         var request = new DeliveryRequest
         {
@@ -247,7 +274,7 @@ public class DeliveryControllerTest
                 AllowDelivery = true,
             });
         deliveryController.SetupTestUser(user);
-        Guid jobId = SetupProcessingJob(mandate.Id);
+        Guid jobId = SetupProcessingJob(user, mandate.Id);
         SetupJobPersistence(jobId);
 
         var request = new DeliveryRequest
@@ -298,7 +325,7 @@ public class DeliveryControllerTest
                 AllowDelivery = true,
             });
         deliveryController.SetupTestUser(user);
-        var jobId = SetupProcessingJob(mandate.Id);
+        var jobId = SetupProcessingJob(user, mandate.Id);
         SetupJobPersistence(jobId);
         var request = new DeliveryRequest { JobId = jobId };
 
@@ -373,7 +400,7 @@ public class DeliveryControllerTest
                 AllowDelivery = true,
             });
         deliveryController.SetupTestUser(user);
-        Guid jobId = SetupProcessingJob(mandate.Id);
+        Guid jobId = SetupProcessingJob(user, mandate.Id);
         if (responseValueType == typeof(Delivery))
         {
             SetupJobPersistence(jobId);
@@ -415,7 +442,7 @@ public class DeliveryControllerTest
                 AllowDelivery = true,
             });
         deliveryController.SetupTestUser(user);
-        Guid jobId = SetupProcessingJob(mandate.Id);
+        Guid jobId = SetupProcessingJob(user, mandate.Id);
         if (responseValueType == typeof(Delivery))
         {
             SetupJobPersistence(jobId);
@@ -457,7 +484,7 @@ public class DeliveryControllerTest
                 AllowDelivery = true,
             });
         deliveryController.SetupTestUser(user);
-        Guid jobId = SetupProcessingJob(mandate.Id);
+        Guid jobId = SetupProcessingJob(user, mandate.Id);
         if (responseValueType == typeof(Delivery))
             SetupJobPersistence(jobId);
         var precursorDelivery = new Delivery() { JobId = Guid.NewGuid(), Mandate = mandate, DeliveredByUser = user };
@@ -483,7 +510,7 @@ public class DeliveryControllerTest
         var deliveriesCount = context.Deliveries.Count();
         var (user, mandate) = SetupMandateWithUserOrganisation(new Mandate { Name = TestHelpers.Localized(nameof(CreateFailsPrecursorFromOtherMandate)), AllowDelivery = true, });
         deliveryController.SetupTestUser(user);
-        var guid = SetupProcessingJob(mandate.Id);
+        var guid = SetupProcessingJob(user, mandate.Id);
         mandate.EvaluatePrecursorDelivery = FieldEvaluationType.Required;
         var otherMandate = context.Mandates.Add(new Mandate { Name = TestHelpers.Localized(nameof(CreateFailsPrecursorFromOtherMandate)), AllowDelivery = true, }).Entity;
         var precursorDelivery = context.Deliveries.Add(new Delivery() { JobId = Guid.NewGuid(), Mandate = otherMandate, DeliveredByUser = user }).Entity;
@@ -508,7 +535,7 @@ public class DeliveryControllerTest
         var deliveriesCount = context.Deliveries.Count();
         var (user, mandate) = SetupMandateWithUserOrganisation(new Mandate { Name = TestHelpers.Localized(nameof(CreateFailsPrecursorNotFound)), AllowDelivery = true, });
         deliveryController.SetupTestUser(user);
-        var guid = SetupProcessingJob(mandate.Id);
+        var guid = SetupProcessingJob(user, mandate.Id);
         mandate.EvaluatePrecursorDelivery = FieldEvaluationType.Required;
         var unknownDeliveryId = context.Deliveries.Max(d => d.Id) + 1;
 
@@ -537,7 +564,7 @@ public class DeliveryControllerTest
         var caller = context.AddUserIn(a);
         deliveryController.SetupTestUser(caller);
         SetupMayDeliver(mandate.Id, caller, mayDeliver: true);
-        var jobId = SetupProcessingJob(mandate.Id);
+        var jobId = SetupProcessingJob(caller, mandate.Id);
         SetupJobPersistence(jobId);
 
         var withOtherOrganisation = await CreateWithPrecursorAsync(jobId, ofOtherOrganisation.Id);
@@ -574,7 +601,7 @@ public class DeliveryControllerTest
         var caller = context.AddUserIn(a);
         deliveryController.SetupTestUser(caller);
         SetupMayDeliver(mandate.Id, caller, mayDeliver: true);
-        var jobId = SetupProcessingJob(mandate.Id);
+        var jobId = SetupProcessingJob(caller, mandate.Id);
         if (responseValueType == typeof(Delivery))
             SetupJobPersistence(jobId);
 
@@ -601,7 +628,7 @@ public class DeliveryControllerTest
     {
         var (user, mandate) = SetupMandateWithUserOrganisation(new Mandate { Name = TestHelpers.Localized(nameof(CreateFailsWithoutFiles)), AllowDelivery = true, });
         deliveryController.SetupTestUser(user);
-        var jobId = SetupProcessingJob(mandate.Id);
+        var jobId = SetupProcessingJob(user, mandate.Id);
         var request = new DeliveryRequest
         {
             JobId = jobId,
@@ -620,7 +647,7 @@ public class DeliveryControllerTest
     {
         var (user, mandate) = SetupMandateWithUserOrganisation(new Mandate { Name = TestHelpers.Localized(nameof(CreateRecordsThatTheFilesCouldNotBeStored)), AllowDelivery = true });
         deliveryController.SetupTestUser(user);
-        var jobId = SetupProcessingJob(mandate.Id);
+        var jobId = SetupProcessingJob(user, mandate.Id);
         assetHandlerMock.Setup(a => a.RecordJobAssetsAsync(jobId, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("The disk is full."));
 
         var result = await deliveryController.Create(new DeliveryRequest { JobId = jobId });
@@ -633,10 +660,11 @@ public class DeliveryControllerTest
     [TestMethod]
     public async Task CreateRecordsAnUnexpectedErrorAndRethrowsIt()
     {
-        deliveryController.SetupTestUser(context.Users.First());
+        var user = context.Users.First();
+        deliveryController.SetupTestUser(user);
         var failure = new InvalidOperationException("The mandate lookup went away.");
         var mandateId = context.Mandates.First().Id;
-        var jobId = context.AddRun(mandateId);
+        var jobId = SetupProcessingJob(user, mandateId);
         mandateServiceMock.Setup(s => s.MayDeliverAsync(mandateId, It.IsAny<Supplier>())).ThrowsAsync(failure);
 
         var thrown = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => deliveryController.Create(new DeliveryRequest { JobId = jobId }));
@@ -652,7 +680,7 @@ public class DeliveryControllerTest
         var (user, mandate) = context.AddMandateWithUserOrganisation(new Mandate { Name = TestHelpers.Localized(nameof(CreateRecordsNothingForARequestTheBrowserAborted)), AllowDelivery = true });
         var httpContextMock = deliveryController.SetupTestUser(user);
         httpContextMock.SetupGet(c => c.RequestAborted).Returns(new CancellationToken(canceled: true));
-        var jobId = SetupProcessingJob(mandate.Id);
+        var jobId = SetupProcessingJob(user, mandate.Id);
 
         await Assert.ThrowsAsync<OperationCanceledException>(() => deliveryController.Create(new DeliveryRequest { JobId = jobId }));
 
@@ -666,7 +694,7 @@ public class DeliveryControllerTest
         var httpContextMock = deliveryController.SetupTestUser(user);
         using var aborted = new CancellationTokenSource();
         httpContextMock.SetupGet(c => c.RequestAborted).Returns(aborted.Token);
-        var jobId = SetupProcessingJob(mandate.Id);
+        var jobId = SetupProcessingJob(user, mandate.Id);
 
         // Storing the files reports the abort as a failure of its own.
         assetHandlerMock
@@ -695,11 +723,11 @@ public class DeliveryControllerTest
         assetHandlerMock.Setup(p => p.PromoteJobAssets(jobId));
     }
 
-    private Guid SetupProcessingJob(int? mandateId = null, ProcessingState jobState = ProcessingState.Success, bool mayDeliver = true)
+    private Guid SetupProcessingJob(User starter, int? mandateId = null, ProcessingState jobState = ProcessingState.Success, bool mayDeliver = true)
     {
         // Pending and Running are runs that have not settled: the protocol holds no terminal state for them.
         ProcessingState? terminalState = jobState is ProcessingState.Pending or ProcessingState.Running ? null : jobState;
-        return context.AddRun(mandateId, terminalState, mayDeliver ? PermissionToDeliver.Permitted : PermissionToDeliver.NotPermitted);
+        return context.AddRun(mandateId, terminalState, mayDeliver ? PermissionToDeliver.Permitted : PermissionToDeliver.NotPermitted, starter: Supplier.ForUser(starter.Id));
     }
 
     [TestMethod]
@@ -1515,7 +1543,7 @@ public class DeliveryControllerTest
                 MetadataFields = [new MetadataField("project_number", TestHelpers.Localized("Project number"), MetadataFieldType.Text, FieldEvaluationType.Required)],
             });
         deliveryController.SetupTestUser(user);
-        Guid jobId = SetupProcessingJob(mandate.Id);
+        Guid jobId = SetupProcessingJob(user, mandate.Id);
         SetupJobPersistence(jobId);
 
         var request = new DeliveryRequest
@@ -1547,7 +1575,7 @@ public class DeliveryControllerTest
                 MetadataFields = [new MetadataField("project_number", TestHelpers.Localized("Project number"), MetadataFieldType.Text, FieldEvaluationType.Required)],
             });
         deliveryController.SetupTestUser(user);
-        Guid jobId = SetupProcessingJob(mandate.Id);
+        Guid jobId = SetupProcessingJob(user, mandate.Id);
 
         // A request that bypasses the form: no metadata at all.
         var result = await deliveryController.Create(new DeliveryRequest { JobId = jobId });
