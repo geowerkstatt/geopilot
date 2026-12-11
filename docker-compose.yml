@@ -230,7 +230,7 @@ services:
   # in .gitignore) right into the checkout. Only with --profile dmav, see TestData/Dmav/README.md; the image is
   # https://github.com/geowerkstatt/refdata-update.
   refdata-update:
-    image: ghcr.io/geowerkstatt/refdata-update:v1.1.2
+    image: ghcr.io/geowerkstatt/refdata-update:v2.0.3
     profiles: [dmav]
     restart: unless-stopped
     environment:
