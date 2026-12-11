@@ -1001,13 +1001,23 @@ describe("Delivery precursor", () => {
     cy.wait("@precursors");
   };
 
+  // The button alone could pass too early, before the field registers. The field shows once the list has loaded,
+  // and its label tells whether it is required.
+  const precursorIsRequired = (required: boolean) =>
+    cy
+      .dataCy("precursorDeliveryId-formSelect")
+      .find(".MuiInputLabel-root")
+      .should(required ? "have.class" : "not.have.class", "Mui-required");
+
   it("delivers the first of a series without a precursor", () => {
     openDeliveryStep([]);
+    precursorIsRequired(false);
     cy.dataCy("createDelivery-button").should("be.enabled");
   });
 
   it("requires a precursor once there is a delivery to follow", () => {
     openDeliveryStep([{ id: 7, date: "2026-11-02T08:00:00Z" }]);
+    precursorIsRequired(true);
     cy.dataCy("createDelivery-button").should("be.disabled");
 
     setSelect("precursorDeliveryId", 0);
