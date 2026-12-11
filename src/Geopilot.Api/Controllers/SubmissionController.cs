@@ -404,6 +404,8 @@ public class SubmissionController : ControllerBase
 
     private async Task<Dictionary<string, string[]>> ValidateDeliveryFieldsAsync(Mandate mandate, DeliveryFields fields, Supplier supplier, CancellationToken cancellationToken)
     {
+        // shortcut: loads every delivery of the mandate the supplier sees; a lookup by id and an existence check
+        // once mandates collect thousands.
         var visibleDeliveries = await context.Deliveries
             .AsNoTracking()
             .Where(d => d.Mandate.Id == mandate.Id)
