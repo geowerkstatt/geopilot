@@ -150,19 +150,16 @@ public class OpaqueTokenHandler : AuthenticationHandler<OpaqueTokenOptions>
                     return AuthenticateResult.Fail("Token is not active.");
                 }
 
-                if (!string.IsNullOrWhiteSpace(Options.Audience))
+                if (!root.TryGetProperty("aud", out var audProp))
                 {
-                    if (!root.TryGetProperty("aud", out var audProp))
-                    {
-                        Logger.LogWarning("Introspection response contains no aud, but audience {Audience} is configured.", Options.Audience);
-                        return AuthenticateResult.Fail("Introspection response contains no audience.");
-                    }
+                    Logger.LogWarning("Introspection response contains no aud, but audience {Audience} is configured.", Options.Audience);
+                    return AuthenticateResult.Fail("Introspection response contains no audience.");
+                }
 
-                    if (!HasValue(audProp, Options.Audience))
-                    {
-                        Logger.LogWarning("Introspection response audience does not match configured audience {Audience}.", Options.Audience);
-                        return AuthenticateResult.Fail("Introspection response audience does not match configured audience.");
-                    }
+                if (!HasValue(audProp, Options.Audience))
+                {
+                    Logger.LogWarning("Introspection response audience does not match configured audience {Audience}.", Options.Audience);
+                    return AuthenticateResult.Fail("Introspection response audience does not match configured audience.");
                 }
 
                 foreach (var required in Options.RequiredClaims)

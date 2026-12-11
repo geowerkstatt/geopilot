@@ -248,24 +248,6 @@ public class OpaqueTokenHandlerTest
     }
 
     [TestMethod]
-    public async Task AuthenticateAsyncActiveTrueWithoutAudAndEmptyAudienceReturnsSuccessWithIntrospectionSub()
-    {
-        options.Audience = string.Empty;
-        var context = CreateContextWithBearerToken("opaque-token");
-        httpHandlerMock.Protected()
-            .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
-            .ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent("{\"active\":true,\"sub\":\"user-42\"}", Encoding.UTF8, "application/json"),
-            });
-
-        var (_, result) = await RunAuthenticateAsync(context);
-
-        Assert.IsTrue(result.Succeeded);
-        Assert.AreEqual("user-42", result.Principal?.FindFirst(JwtRegisteredClaimNames.Sub)?.Value);
-    }
-
-    [TestMethod]
     public async Task AuthenticateAsyncActiveTruePrefetchesTheUserInfoOfTheIntrospectedSubject()
     {
         // Whether the subject is a person the identity provider describes, or a machine it describes nothing
@@ -585,6 +567,7 @@ public class OpaqueTokenHandlerTest
             ["Auth:ConfidentialClientId"] = "client-id",
             ["Auth:ConfidentialClientSecret"] = "secret",
             ["Auth:IntrospectionAuthMethod"] = "ClientSecretBasic",
+            ["Auth:Audience"] = "geopilot-api",
             ["Auth:UserInfoUrl"] = "https://idp.example.com/userinfo",
         });
 
@@ -634,6 +617,28 @@ public class OpaqueTokenHandlerTest
     }
 
     [TestMethod]
+    public async Task AddGeopilotAuthenticationWithoutAudienceInOpaqueModeThrowsOnStart()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration.Sources.Clear();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["urls"] = "http://127.0.0.1:0",
+            ["Auth:AccessTokenFormat"] = "Opaque",
+            ["Auth:IntrospectionUrl"] = "https://idp.example.com/introspect",
+            ["Auth:ConfidentialClientId"] = "client-id",
+            ["Auth:ConfidentialClientSecret"] = "secret",
+            ["Auth:IntrospectionAuthMethod"] = "ClientSecretBasic",
+        });
+
+        builder.AddGeopilotAuthentication();
+
+        using var app = builder.Build();
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => app.StartAsync());
+        Assert.AreEqual("Auth:Audience is required.", ex.Message);
+    }
+
+    [TestMethod]
     public void AddGeopilotAuthenticationPassesRequiredClaimsWithColonsToOpaqueOptions()
     {
         var builder = WebApplication.CreateBuilder();
@@ -645,6 +650,7 @@ public class OpaqueTokenHandlerTest
             ["Auth:ConfidentialClientId"] = "client-id",
             ["Auth:ConfidentialClientSecret"] = "secret",
             ["Auth:IntrospectionAuthMethod"] = "ClientSecretBasic",
+            ["Auth:Audience"] = "geopilot-api",
             ["Auth:RequiredClaims:0:Name"] = "urn:zitadel:iam:user:resourceowner:id",
             ["Auth:RequiredClaims:0:Value"] = "123",
         });
@@ -708,23 +714,6 @@ public class OpaqueTokenHandlerTest
     }
 
     [TestMethod]
-    public async Task AuthenticateAsyncActiveTrueWithEmptyAudienceIgnoresTokenAudience()
-    {
-        options.Audience = string.Empty;
-        var context = CreateContextWithBearerToken("opaque-token");
-        httpHandlerMock.Protected()
-            .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
-            .ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent("{\"active\":true,\"aud\":\"different-api\",\"sub\":\"user-1\"}", Encoding.UTF8, "application/json"),
-            });
-
-        var (_, result) = await RunAuthenticateAsync(context);
-
-        Assert.IsTrue(result.Succeeded);
-    }
-
-    [TestMethod]
     [DataRow(HttpStatusCode.Unauthorized)]
     [DataRow(HttpStatusCode.Forbidden)]
     public async Task AuthenticateAsyncIntrospectionRejectedReturnsFail(HttpStatusCode statusCode)
@@ -759,6 +748,7 @@ public class OpaqueTokenHandlerTest
             ConfidentialClientId = "client-id",
             ConfidentialClientSecret = "client-secret",
             IntrospectionAuthMethod = IntrospectionAuthMethod.ClientSecretBasic,
+            Audience = "geopilot-api",
         };
 
         testOptions.Validate();
@@ -773,6 +763,7 @@ public class OpaqueTokenHandlerTest
             ConfidentialClientId = "client-id",
             ConfidentialClientSecret = "client-secret",
             IntrospectionAuthMethod = IntrospectionAuthMethod.ClientSecretBasic,
+            Audience = "geopilot-api",
         };
 
         var ex = Assert.ThrowsExactly<InvalidOperationException>(() => testOptions.Validate());
@@ -789,6 +780,7 @@ public class OpaqueTokenHandlerTest
             ConfidentialClientId = "client-id",
             ConfidentialClientSecret = "client-secret",
             IntrospectionAuthMethod = IntrospectionAuthMethod.ClientSecretBasic,
+            Audience = "geopilot-api",
         };
 
         var ex = Assert.ThrowsExactly<InvalidOperationException>(() => testOptions.Validate());
@@ -805,6 +797,7 @@ public class OpaqueTokenHandlerTest
             ConfidentialClientId = "client-id",
             ConfidentialClientSecret = "client-secret",
             IntrospectionAuthMethod = IntrospectionAuthMethod.ClientSecretBasic,
+            Audience = "geopilot-api",
         };
 
         testOptions.Validate();
@@ -819,6 +812,7 @@ public class OpaqueTokenHandlerTest
             ConfidentialClientId = "",
             ConfidentialClientSecret = "client-secret",
             IntrospectionAuthMethod = IntrospectionAuthMethod.ClientSecretBasic,
+            Audience = "geopilot-api",
         };
 
         var ex = Assert.ThrowsExactly<InvalidOperationException>(() => testOptions.Validate());
@@ -834,6 +828,7 @@ public class OpaqueTokenHandlerTest
             ConfidentialClientId = "client-id",
             ConfidentialClientSecret = "client-secret",
             IntrospectionAuthMethod = null,
+            Audience = "geopilot-api",
         };
 
         var ex = Assert.ThrowsExactly<InvalidOperationException>(() => testOptions.Validate());
@@ -849,6 +844,7 @@ public class OpaqueTokenHandlerTest
             ConfidentialClientId = "client-id",
             ConfidentialClientSecret = "client-secret",
             IntrospectionAuthMethod = (IntrospectionAuthMethod)7,
+            Audience = "geopilot-api",
         };
 
         var ex = Assert.ThrowsExactly<InvalidOperationException>(() => testOptions.Validate());
@@ -864,10 +860,27 @@ public class OpaqueTokenHandlerTest
             ConfidentialClientId = "client-id",
             ConfidentialClientSecret = " ",
             IntrospectionAuthMethod = IntrospectionAuthMethod.ClientSecretBasic,
+            Audience = "geopilot-api",
         };
 
         var ex = Assert.ThrowsExactly<InvalidOperationException>(() => testOptions.Validate());
         Assert.AreEqual("Auth:ConfidentialClientSecret is required.", ex.Message);
+    }
+
+    [TestMethod]
+    public void ValidateWithoutAudienceThrows()
+    {
+        var testOptions = new OpaqueTokenOptions
+        {
+            IntrospectionUrl = "https://idp.example.com/introspect",
+            ConfidentialClientId = "client-id",
+            ConfidentialClientSecret = "client-secret",
+            IntrospectionAuthMethod = IntrospectionAuthMethod.ClientSecretBasic,
+            Audience = " ",
+        };
+
+        var ex = Assert.ThrowsExactly<InvalidOperationException>(() => testOptions.Validate());
+        Assert.AreEqual("Auth:Audience is required.", ex.Message);
     }
 
     private static WebApplicationBuilder CreateBuilderWithRequiredClaims(string requiredClaimsJson)
