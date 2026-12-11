@@ -487,9 +487,7 @@ public class DeliveryControllerTest
         Guid jobId = SetupProcessingJob(user, mandate.Id);
         if (responseValueType == typeof(Delivery))
             SetupJobPersistence(jobId);
-        var precursorDelivery = new Delivery() { JobId = Guid.NewGuid(), Mandate = mandate, DeliveredByUser = user };
-        context.Deliveries.Add(precursorDelivery);
-        context.SaveChanges();
+        var precursorDelivery = context.AddDelivery(mandate, user);
 
         int? precursorId = setPrecursor ? precursorDelivery.Id : null;
 
@@ -1798,6 +1796,66 @@ public class DeliveryControllerTest
         CollectionAssert.AreEquivalent(
             new[] { ofFormerPerson.Id, ofFormerClient.Id },
             await ListDeliveryIdsAsync(mandate, context.AddUserIn(a)));
+    }
+
+    [TestMethod]
+    public async Task GetSummaryShowsEarlierDeliveriesToANewMember()
+    {
+        var (mandate, a, _) = context.AddMandateOfTwoOrganisations(new Mandate { Name = TestHelpers.Localized(nameof(GetSummaryShowsEarlierDeliveriesToANewMember)) });
+        var delivery = context.AddDelivery(mandate, context.AddUserIn(a));
+
+        CollectionAssert.AreEquivalent(new[] { delivery.Id }, await ListDeliveryIdsAsync(mandate, context.AddUserIn(a)));
+    }
+
+    [TestMethod]
+    public async Task GetSummaryKeepsADeliveryForTheOrganisationItsSupplierLeft()
+    {
+        var (mandate, a, b) = context.AddMandateOfTwoOrganisations(new Mandate { Name = TestHelpers.Localized(nameof(GetSummaryKeepsADeliveryForTheOrganisationItsSupplierLeft)) });
+        var supplier = context.AddUserIn(a, b);
+        var delivery = context.AddDelivery(mandate, supplier);
+        b.Users.Remove(supplier);
+        context.SaveChanges();
+
+        CollectionAssert.AreEquivalent(new[] { delivery.Id }, await ListDeliveryIdsAsync(mandate, context.AddUserIn(b)));
+    }
+
+    [TestMethod]
+    public async Task GetSummaryKeepsADeliveryFromTheOrganisationItsSupplierMovedTo()
+    {
+        var (mandate, a, b) = context.AddMandateOfTwoOrganisations(new Mandate { Name = TestHelpers.Localized(nameof(GetSummaryKeepsADeliveryFromTheOrganisationItsSupplierMovedTo)) });
+        var supplier = context.AddUserIn(a);
+        context.AddDelivery(mandate, supplier);
+        a.Users.Remove(supplier);
+        b.Users.Add(supplier);
+        context.SaveChanges();
+
+        CollectionAssert.AreEquivalent(Array.Empty<int>(), await ListDeliveryIdsAsync(mandate, context.AddUserIn(b)), "Another member of the organisation moved to.");
+        CollectionAssert.AreEquivalent(Array.Empty<int>(), await ListDeliveryIdsAsync(mandate, supplier), "The supplier itself.");
+    }
+
+    [TestMethod]
+    public async Task GetSummaryKeepsADeliveryFromAnOrganisationThatJoinsTheMandateLater()
+    {
+        // The supplier was a member of C when delivering, but C was no party to the mandate then.
+        var (mandate, a, _) = context.AddMandateOfTwoOrganisations(new Mandate { Name = TestHelpers.Localized(nameof(GetSummaryKeepsADeliveryFromAnOrganisationThatJoinsTheMandateLater)) });
+        var c = new Organisation { Name = nameof(GetSummaryKeepsADeliveryFromAnOrganisationThatJoinsTheMandateLater) + " C" };
+        context.Add(c);
+        context.AddDelivery(mandate, context.AddUserIn(a, c));
+        mandate.Organisations.Add(c);
+        context.SaveChanges();
+
+        CollectionAssert.AreEquivalent(Array.Empty<int>(), await ListDeliveryIdsAsync(mandate, context.AddUserIn(c)));
+    }
+
+    [TestMethod]
+    public async Task GetSummaryShowsADeliveryOnlyThroughAnOrganisationStillOnTheMandate()
+    {
+        var (mandate, a, b) = context.AddMandateOfTwoOrganisations(new Mandate { Name = TestHelpers.Localized(nameof(GetSummaryShowsADeliveryOnlyThroughAnOrganisationStillOnTheMandate)) });
+        context.AddDelivery(mandate, context.AddUserIn(b));
+        mandate.Organisations.Remove(b);
+        context.SaveChanges();
+
+        CollectionAssert.AreEquivalent(Array.Empty<int>(), await ListDeliveryIdsAsync(mandate, context.AddUserIn(a, b)));
     }
 
     private async Task<int[]> ListDeliveryIdsAsync(Mandate mandate, User caller)

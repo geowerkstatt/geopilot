@@ -80,17 +80,30 @@ internal static class ContextExtensions
         principal.Claims.First(claim => claim.Type == JwtRegisteredClaimNames.Sub).Value;
 
     /// <summary>
-    /// Filters deliveries to those the <paramref name="supplier"/> sees: their supplier, person or machine client,
-    /// shares an organisation of their mandate with it, which includes its own. Whether either of them is still
-    /// active does not matter.
+    /// Filters deliveries to those the <paramref name="supplier"/> sees: it is a member of one of the organisations a
+    /// delivery belongs to (<see cref="Delivery.Organisations"/>) that is still assigned to its mandate. Where the
+    /// supplier who delivered is a member today, and whether either of them is active, does not matter.
     /// </summary>
     public static IQueryable<Delivery> FilterDeliveriesVisibleTo(this IQueryable<Delivery> deliveries, Supplier supplier)
     {
         var userId = supplier.UserId;
         var clientId = supplier.MachineClientId;
-        return deliveries.Where(d => d.Mandate.Organisations.Any(o =>
-            (o.Users.Any(u => u.Id == userId) || o.MachineClients.Any(c => c.Id == clientId))
-            && (o.Users.Any(u => u.Id == d.DeliveredByUserId) || o.MachineClients.Any(c => c.Id == d.DeliveredByClientId))));
+        return deliveries.Where(d => d.Organisations.Any(o =>
+            d.Mandate.Organisations.Any(m => m.Id == o.Id)
+            && (o.Users.Any(u => u.Id == userId) || o.MachineClients.Any(c => c.Id == clientId))));
+    }
+
+    /// <summary>
+    /// Filters organisations to those of the mandate the <paramref name="supplier"/> is a member of, whether active or
+    /// not: the organisations a delivery it makes there belongs to (<see cref="Delivery.Organisations"/>).
+    /// </summary>
+    public static IQueryable<Organisation> FilterOrganisationsOfSupplierOnMandate(this IQueryable<Organisation> organisations, Supplier supplier, int mandateId)
+    {
+        var userId = supplier.UserId;
+        var clientId = supplier.MachineClientId;
+        return organisations.Where(o =>
+            o.Mandates.Any(m => m.Id == mandateId)
+            && (o.Users.Any(u => u.Id == userId) || o.MachineClients.Any(c => c.Id == clientId)));
     }
 
     /// <summary>

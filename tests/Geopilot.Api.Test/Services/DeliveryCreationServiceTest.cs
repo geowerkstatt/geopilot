@@ -330,6 +330,37 @@ public class DeliveryCreationServiceTest
         Assert.AreEqual(DeliveryCreationStatus.MandateNotDeliverable, result.Status);
     }
 
+    [TestMethod]
+    [DataRow(SupplierKind.Person)]
+    [DataRow(SupplierKind.MachineClient)]
+    public async Task RecordsTheOrganisationsOfTheMandateTheSupplierIsAMemberOf(SupplierKind kind)
+    {
+        var (mandate, a, b) = context.AddMandateOfTwoOrganisations(new Mandate
+        {
+            Name = TestHelpers.Localized(nameof(RecordsTheOrganisationsOfTheMandateTheSupplierIsAMemberOf)),
+            AllowDelivery = true,
+            EvaluateComment = FieldEvaluationType.NotEvaluated,
+            EvaluatePartial = FieldEvaluationType.NotEvaluated,
+            EvaluatePrecursorDelivery = FieldEvaluationType.NotEvaluated,
+        });
+        var notOnTheMandate = new Organisation { Name = nameof(RecordsTheOrganisationsOfTheMandateTheSupplierIsAMemberOf) + " C" };
+        context.Add(notOnTheMandate);
+        var supplier = kind == SupplierKind.Person
+            ? Supplier.ForUser(context.AddUserIn(a, b, notOnTheMandate).Id)
+            : Supplier.ForClient(context.AddClientIn(a, b, notOnTheMandate).Id);
+        var jobId = SetupDeliverableJob(mandate.Id, supplier);
+        mandateServiceMock.Setup(m => m.MayDeliverAsync(mandate.Id, supplier)).ReturnsAsync(true);
+        SetupStagedAssets(jobId);
+
+        var result = await service.CreateAsync(jobId, new DeliveryFields(null, null, null), supplier, CancellationToken.None);
+
+        Assert.AreEqual(DeliveryCreationStatus.Created, result.Status);
+        context.ChangeTracker.Clear();
+        CollectionAssert.AreEquivalent(
+            new[] { a.Id, b.Id },
+            await context.Deliveries.Where(d => d.Id == result.DeliveryId).SelectMany(d => d.Organisations).Select(o => o.Id).ToListAsync());
+    }
+
     /// <summary>
     /// Creates with the real mandate rules rather than a mock of one lookup, so a test holds whichever lookup the
     /// creation uses.

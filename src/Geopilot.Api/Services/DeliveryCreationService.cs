@@ -121,10 +121,14 @@ public class DeliveryCreationService : IDeliveryCreationService
             return new DeliveryCreationResult(DeliveryCreationStatus.FieldRulesViolated, FieldErrors: fieldErrors);
         }
 
+        var organisations = await context.Organisations
+            .FilterOrganisationsOfSupplierOnMandate(supplier, mandate.Id)
+            .ToListAsync(cancellationToken);
         var delivery = new Delivery
         {
             JobId = jobId,
             Mandate = mandate,
+            Organisations = organisations,
             DeliveredByUser = user,
             DeliveredByClient = client,
             PrecursorDelivery = precursorDelivery,

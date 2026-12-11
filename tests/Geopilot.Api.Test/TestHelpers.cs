@@ -119,19 +119,24 @@ internal static class TestHelpers
     }
 
     /// <summary>
-    /// Adds a delivery of the <paramref name="user"/> on the <paramref name="mandate"/>.
+    /// Adds a delivery of the <paramref name="user"/> on the <paramref name="mandate"/>, which like a real one belongs
+    /// to the organisations of the mandate the user is a member of now.
     /// </summary>
     public static Delivery AddDelivery(this Context context, Mandate mandate, User user)
-        => context.AddDelivery(new Delivery { JobId = Guid.NewGuid(), Mandate = mandate, DeliveredByUser = user });
+        => context.AddDelivery(new Delivery { JobId = Guid.NewGuid(), Mandate = mandate, DeliveredByUser = user }, Supplier.ForUser(user.Id));
 
     /// <summary>
-    /// Adds a delivery of the <paramref name="client"/> on the <paramref name="mandate"/>.
+    /// Adds a delivery of the <paramref name="client"/> on the <paramref name="mandate"/>, which like a real one
+    /// belongs to the organisations of the mandate the client is a member of now.
     /// </summary>
     public static Delivery AddDelivery(this Context context, Mandate mandate, MachineClient client)
-        => context.AddDelivery(new Delivery { JobId = Guid.NewGuid(), Mandate = mandate, DeliveredByClient = client });
+        => context.AddDelivery(new Delivery { JobId = Guid.NewGuid(), Mandate = mandate, DeliveredByClient = client }, Supplier.ForClient(client.Id));
 
-    private static Delivery AddDelivery(this Context context, Delivery delivery)
+    private static Delivery AddDelivery(this Context context, Delivery delivery, Supplier supplier)
     {
+        // Saved first, so memberships the test has only added count as well.
+        context.SaveChanges();
+        delivery.Organisations = context.Organisations.FilterOrganisationsOfSupplierOnMandate(supplier, delivery.Mandate.Id).ToList();
         context.Deliveries.Add(delivery);
         context.SaveChanges();
         return delivery;

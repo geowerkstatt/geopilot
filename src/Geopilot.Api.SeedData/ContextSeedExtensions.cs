@@ -291,6 +291,7 @@ public static class ContextSeedExtensions
                 d.Mandate!.Organisations
                 .SelectMany(o => o.Users)
                 .ToList()))
+            .RuleFor(d => d.Organisations, (_, d) => d.Mandate.Organisations.Where(o => o.Users.Contains(d.DeliveredByUser!)).ToList())
 
             // The seed knows only human deliverers; the key follows the navigation, the client stays empty.
             .Ignore(d => d.DeliveredByUserId)
