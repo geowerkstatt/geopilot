@@ -151,8 +151,8 @@ public class MandateService : IMandateService
     }
 
     /// <summary>
-    /// The rule that decides who may deliver to a mandate: a member of one of its organisations, whether that
-    /// member is a person or a machine client. Being public does not open a mandate for deliveries.
+    /// The rule that decides who may deliver to a mandate: an active member of one of its organisations, whether
+    /// that member is a person or a machine client. Being public does not open a mandate for deliveries.
     /// </summary>
     private static IQueryable<Mandate> FilterMandatesByMembership(IQueryable<Mandate> mandates, Supplier? supplier)
     {
@@ -160,10 +160,10 @@ public class MandateService : IMandateService
             return mandates.Where(m => false);
 
         if (supplier.MachineClientId is int clientId)
-            return mandates.Where(m => m.Organisations.SelectMany(o => o.MachineClients).Any(c => c.Id == clientId));
+            return mandates.Where(m => m.Organisations.SelectMany(o => o.MachineClients).Any(c => c.Id == clientId && c.State == MachineClientState.Active));
 
         var userId = supplier.UserId ?? throw new UnreachableException("A supplier that is no machine client is a user.");
-        return mandates.Where(m => m.Organisations.SelectMany(o => o.Users).Any(u => u.Id == userId));
+        return mandates.Where(m => m.Organisations.SelectMany(o => o.Users).Any(u => u.Id == userId && u.State == UserState.Active));
     }
 
     /// <summary>

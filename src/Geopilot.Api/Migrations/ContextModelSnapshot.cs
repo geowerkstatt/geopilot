@@ -25,6 +25,21 @@ namespace Geopilot.Api.Migrations
             NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "postgis");
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("DeliveryOrganisation", b =>
+                {
+                    b.Property<int>("DeliveriesId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("OrganisationsId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("DeliveriesId", "OrganisationsId");
+
+                    b.HasIndex("OrganisationsId");
+
+                    b.ToTable("DeliveryOrganisation");
+                });
+
             modelBuilder.Entity("Geopilot.Api.Models.Asset", b =>
                 {
                     b.Property<int>("Id")
@@ -875,6 +890,21 @@ namespace Geopilot.Api.Migrations
                     b.HasIndex("UsersId");
 
                     b.ToTable("OrganisationUser");
+                });
+
+            modelBuilder.Entity("DeliveryOrganisation", b =>
+                {
+                    b.HasOne("Geopilot.Api.Models.Delivery", null)
+                        .WithMany()
+                        .HasForeignKey("DeliveriesId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Geopilot.Api.Models.Organisation", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationsId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Geopilot.Api.Models.Asset", b =>

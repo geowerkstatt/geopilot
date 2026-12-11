@@ -1,4 +1,5 @@
 ﻿using Geopilot.Api.Models;
+using Geopilot.Api.Services;
 using Geopilot.Pipeline;
 using Geopilot.PipelineCore.Pipeline;
 using Microsoft.AspNetCore.Mvc;
@@ -27,6 +28,9 @@ internal static class TestHelpers
                 new Claim(JwtRegisteredClaimNames.Name, user.FullName)
                 ],
                 "MockAuthentication"));
+
+    public static ClaimsPrincipal CreateClaimsPrincipal(MachineClient client)
+        => new ClaimsPrincipal(new ClaimsIdentity([new Claim(JwtRegisteredClaimNames.Sub, client.AuthIdentifier)], "MockAuthentication"));
 
     public static User CreateUser(string authIdentifier, string fullName, string email, bool isAdmin = false, UserState state = UserState.Active)
         => new User
@@ -73,11 +77,77 @@ internal static class TestHelpers
     }
 
     /// <summary>
+    /// Adds the <paramref name="mandate"/>, shared by two new organisations without members.
+    /// </summary>
+    public static (Mandate Mandate, Organisation A, Organisation B) AddMandateOfTwoOrganisations(this Context context, Mandate mandate, [CallerMemberName] string callerName = "")
+    {
+        var a = new Organisation { Name = string.Join(' ', callerName, "A") };
+        var b = new Organisation { Name = string.Join(' ', callerName, "B") };
+        mandate.Organisations.Add(a);
+        mandate.Organisations.Add(b);
+        context.Mandates.Add(mandate);
+        context.SaveChanges();
+        return (mandate, a, b);
+    }
+
+    /// <summary>
+    /// Adds an active person who is a member of each of the <paramref name="organisations"/>.
+    /// </summary>
+    public static User AddUserIn(this Context context, params Organisation[] organisations)
+    {
+        var user = new User { AuthIdentifier = Guid.NewGuid().ToString(), FullName = "Member" };
+        context.Users.Add(user);
+        foreach (var organisation in organisations)
+            organisation.Users.Add(user);
+
+        context.SaveChanges();
+        return user;
+    }
+
+    /// <summary>
+    /// Adds an active machine client that is a member of each of the <paramref name="organisations"/>.
+    /// </summary>
+    public static MachineClient AddClientIn(this Context context, params Organisation[] organisations)
+    {
+        var client = new MachineClient { AuthIdentifier = Guid.NewGuid().ToString(), Name = "IRONWAKE" };
+        context.MachineClients.Add(client);
+        foreach (var organisation in organisations)
+            organisation.MachineClients.Add(client);
+
+        context.SaveChanges();
+        return client;
+    }
+
+    /// <summary>
+    /// Adds a delivery of the <paramref name="user"/> on the <paramref name="mandate"/>, which like a real one belongs
+    /// to the organisations of the mandate the user is a member of now.
+    /// </summary>
+    public static Delivery AddDelivery(this Context context, Mandate mandate, User user)
+        => context.AddDelivery(new Delivery { JobId = Guid.NewGuid(), Mandate = mandate, DeliveredByUser = user }, Supplier.ForUser(user.Id));
+
+    /// <summary>
+    /// Adds a delivery of the <paramref name="client"/> on the <paramref name="mandate"/>, which like a real one
+    /// belongs to the organisations of the mandate the client is a member of now.
+    /// </summary>
+    public static Delivery AddDelivery(this Context context, Mandate mandate, MachineClient client)
+        => context.AddDelivery(new Delivery { JobId = Guid.NewGuid(), Mandate = mandate, DeliveredByClient = client }, Supplier.ForClient(client.Id));
+
+    private static Delivery AddDelivery(this Context context, Delivery delivery, Supplier supplier)
+    {
+        // Saved first, so memberships the test has only added count as well.
+        context.SaveChanges();
+        delivery.Organisations = context.Organisations.FilterOrganisationsOfSupplierOnMandate(supplier, delivery.Mandate.Id).ToList();
+        context.Deliveries.Add(delivery);
+        context.SaveChanges();
+        return delivery;
+    }
+
+    /// <summary>
     /// Writes a run into the execution protocol only, the in-memory job store knows nothing of it. Without a
     /// <paramref name="terminalState"/> the run is alive (fresh heartbeat), otherwise its heartbeat is stale, like that
     /// of a run another instance executed, unless <paramref name="heartbeatAgo"/> says otherwise. With a
-    /// <paramref name="submissionMandateKey"/> the run is a machine delivery attempt. Heartbeat and end come from the
-    /// database clock.
+    /// <paramref name="submissionMandateKey"/> the run is a machine delivery attempt. Without a <paramref name="starter"/>
+    /// nobody signed in started it. Heartbeat and end come from the database clock.
     /// </summary>
     public static Guid AddRun(
         this Context context,
@@ -86,7 +156,8 @@ internal static class TestHelpers
         PermissionToDeliver permission = PermissionToDeliver.Permitted,
         TimeSpan? terminalAgo = null,
         string? submissionMandateKey = null,
-        TimeSpan? heartbeatAgo = null)
+        TimeSpan? heartbeatAgo = null,
+        Supplier? starter = null)
     {
         var run = new Recording
         {
@@ -95,6 +166,8 @@ internal static class TestHelpers
             Definition = "{}",
             AppVersion = "test",
             MandateId = mandateId,
+            UserId = starter?.UserId,
+            MachineClientId = starter?.MachineClientId,
             PermissionToDeliver = permission,
             UploadId = Guid.NewGuid(),
             UploadStorageLocation = "https://storage.example.com/uploads",

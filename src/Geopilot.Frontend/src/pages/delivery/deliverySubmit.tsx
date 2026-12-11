@@ -16,7 +16,9 @@ export const DeliverySubmit: FC<DeliveryStepProps> = ({ completed }) => {
   const { fetchApi } = useFetch();
   const { t } = useTranslation();
   const { isLoading, submitDelivery, selectedMandate, submittedData, processingResponse } = useContext(DeliveryContext);
-  const [previousDeliveries, setPreviousDeliveries] = useState<DeliverySummary[]>([]);
+  // Undefined until loaded: react-hook-form re-checks the form when a field registers, not when its rules change,
+  // so the precursor field may register only once the list decides whether it is required.
+  const [previousDeliveries, setPreviousDeliveries] = useState<DeliverySummary[]>();
   const formMethods = useForm<DeliverySubmitData>({ mode: "all", defaultValues: submittedData, disabled: completed });
 
   const submitForm = (data: DeliverySubmitData) => {
@@ -52,12 +54,18 @@ export const DeliverySubmit: FC<DeliveryStepProps> = ({ completed }) => {
       <FormProvider {...formMethods}>
         <form onSubmit={formMethods.handleSubmit(submitForm)}>
           <Stack>
-            {selectedMandate && selectedMandate.evaluatePrecursorDelivery !== FieldEvaluationType.NotEvaluated ? (
+            {selectedMandate &&
+            selectedMandate.evaluatePrecursorDelivery !== FieldEvaluationType.NotEvaluated &&
+            previousDeliveries ? (
               <FormContainer>
                 <FormSelect
                   fieldName={"precursorDeliveryId" satisfies keyof DeliverySubmitData}
                   label="precursor"
-                  required={selectedMandate.evaluatePrecursorDelivery === FieldEvaluationType.Required}
+                  // The first delivery of a series has no precursor to name.
+                  required={
+                    selectedMandate.evaluatePrecursorDelivery === FieldEvaluationType.Required &&
+                    previousDeliveries.length > 0
+                  }
                   disabled={completed || previousDeliveries.length === 0}
                   values={previousDeliveries.map(delivery => ({
                     key: delivery.id,

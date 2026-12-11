@@ -66,7 +66,7 @@ builder.Services
 
 builder.Services.Configure<BrowserAuthOptions>(builder.Configuration.GetSection("Auth"));
 
-var accessTokenFormat = builder.AddGeopilotAuthentication();
+builder.AddGeopilotAuthentication();
 
 builder.Services
     .AddApiVersioning(config =>
@@ -315,14 +315,6 @@ if (app.Environment.IsDevelopment() && !context.Mandates.Any())
 app.ValidatePipelineConfiguration();
 app.LogDeleteWindowTimeZone();
 app.ValidateMandateReactionSets();
-
-if (accessTokenFormat == AccessTokenFormat.Opaque)
-{
-    var audienceValidation = string.IsNullOrWhiteSpace(builder.Configuration["Auth:Audience"])
-        ? "is delegated to the identity provider"
-        : "requires aud in the introspection response";
-    app.Logger.LogInformation("Authentication configured in Opaque mode. Audience validation {AudienceValidation}.", audienceValidation);
-}
 
 app.UseSwagger();
 app.UseSwaggerUI(options =>

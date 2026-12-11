@@ -15,7 +15,7 @@ namespace Geopilot.Pipeline.Channels.Mail;
 /// <summary>
 /// Sends a mail about a forwarded delivery, made from an HTML template, to the recipients the mandate or the pipeline
 /// definition names and, with a switch, to the supplier. The base configuration provides the server, the sender and the
-/// login. Every attempt sends the same Message-ID, made from the job id of the delivery and the id of the reaction, so a
+/// login. Every attempt sends the same Message-ID, made from the key of the delivery and the id of the reaction, so a
 /// mail server may drop a repetition.
 /// </summary>
 internal sealed class MailChannel : IDeliveryChannel
@@ -174,7 +174,7 @@ internal sealed class MailChannel : IDeliveryChannel
     {
         var message = new MimeMessage
         {
-            MessageId = $"{delivery.JobId}.{delivery.ReactionId}@{sender.Domain}",
+            MessageId = $"{delivery.Key}.{delivery.ReactionId}@{sender.Domain}",
             Subject = template.RenderSubject(delivery, fileNames, TimeZoneInfo.Local),
             Body = new TextPart(TextFormat.Html) { Text = template.RenderBody(delivery, fileNames, TimeZoneInfo.Local) },
         };

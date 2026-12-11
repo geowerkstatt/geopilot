@@ -14,13 +14,15 @@ public static class DeliveryFieldValidator
     /// </summary>
     /// <param name="mandate">The mandate whose evaluation rules apply.</param>
     /// <param name="fields">The fields the caller supplied.</param>
-    /// <param name="precursorDelivery">The delivery <see cref="DeliveryFields.PrecursorDeliveryId"/> resolves to,
-    /// or <see langword="null"/> if it resolves to none.</param>
+    /// <param name="visibleDeliveries">The deliveries of the mandate the supplier sees, see
+    /// <see cref="ContextExtensions.FilterDeliveriesVisibleTo"/>. The precursor must be one of them, and a required
+    /// precursor applies only once there is one: the first delivery of a series has none.</param>
     /// <returns>The violated rules keyed by field name, empty when all fields are acceptable.</returns>
-    public static Dictionary<string, string[]> Validate(Mandate mandate, DeliveryFields fields, Delivery? precursorDelivery)
+    public static Dictionary<string, string[]> Validate(Mandate mandate, DeliveryFields fields, IReadOnlyCollection<Delivery> visibleDeliveries)
     {
         ArgumentNullException.ThrowIfNull(mandate);
         ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(visibleDeliveries);
 
         var errors = new Dictionary<string, List<string>>(StringComparer.Ordinal);
 
@@ -39,12 +41,13 @@ public static class DeliveryFieldValidator
         {
             AddError(nameof(fields.PrecursorDeliveryId), "Precursor delivery is not allowed for this mandate.");
         }
-        else if (mandate.EvaluatePrecursorDelivery == FieldEvaluationType.Required && !fields.PrecursorDeliveryId.HasValue)
+        else if (mandate.EvaluatePrecursorDelivery == FieldEvaluationType.Required && !fields.PrecursorDeliveryId.HasValue && visibleDeliveries.Count > 0)
         {
             AddError(nameof(fields.PrecursorDeliveryId), "Precursor delivery is required for this mandate.");
         }
 
-        if (fields.PrecursorDeliveryId.HasValue && precursorDelivery is null)
+        // A delivery the supplier does not see gets the same answer as one that does not exist, which keeps it hidden.
+        if (fields.PrecursorDeliveryId is int precursorId && !visibleDeliveries.Any(d => d.Id == precursorId))
         {
             AddError(nameof(fields.PrecursorDeliveryId), "Precursor delivery not found.");
         }

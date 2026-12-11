@@ -12,7 +12,7 @@ public class FileDropChannelTest
     private static readonly DeliveryInfo Delivery = new()
     {
         Id = 42,
-        JobId = Guid.NewGuid(),
+        Key = DeliveryInfo.KeyFor(Guid.NewGuid()),
         ReactionId = "ablage",
         DeliveredAt = new DateTimeOffset(2026, 10, 20, 8, 0, 0, TimeSpan.Zero),
         Mandate = new MandateInfo { Id = 7, Name = new Dictionary<string, string> { ["de"] = "Mandat A" } },

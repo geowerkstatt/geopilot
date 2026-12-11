@@ -7,6 +7,7 @@ using Geopilot.PipelineCore.Pipeline;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Swashbuckle.AspNetCore.Annotations;
 using System.Web;
@@ -142,7 +143,7 @@ public class ProcessingController : ControllerBase
         logger.LogTrace("Status for job <{JobId}> requested.", jobId);
 
         var report = await context.FindReportableRecordingAsync(jobId, jobRetention, cancellationToken);
-        if (report == null)
+        if (report == null || !await MaySeeResultsAsync(report.Run.UserId, report.Run.MachineClientId, cancellationToken))
         {
             logger.LogTrace("No job information available for job id <{JobId}>", jobId);
             return Problem($"No job information available for job id <{jobId}>", statusCode: StatusCodes.Status404NotFound);
@@ -163,7 +164,7 @@ public class ProcessingController : ControllerBase
         logger.LogInformation("Download file <{File}> for job <{JobId}> requested.", HttpUtility.HtmlEncode(file), jobId);
 
         // shortcut: checked before the name lookup, so a file deleted meanwhile answers 500 instead of 404.
-        if (!downloadFileStore.Exists(jobId, file))
+        if (!await MaySeeResultsOfAsync(jobId, cancellationToken) || !downloadFileStore.Exists(jobId, file))
         {
             logger.LogTrace("No file <{File}> found for job id <{JobId}>", HttpUtility.HtmlEncode(file), jobId);
             return Problem($"No file <{file}> found for job id <{jobId}>", statusCode: StatusCodes.Status404NotFound);
@@ -182,11 +183,11 @@ public class ProcessingController : ControllerBase
     [SwaggerResponse(StatusCodes.Status200OK, "The specified visualization config was found.", typeof(VisualizationResponse), "application/json")]
     [SwaggerResponse(StatusCodes.Status400BadRequest, "The server cannot process the request due to invalid or malformed request.", typeof(ValidationProblemDetails), "application/json")]
     [SwaggerResponse(StatusCodes.Status404NotFound, "The job or visualization config cannot be found.", typeof(ProblemDetails), "application/json")]
-    public IActionResult GetVisualization(Guid jobId, string file)
+    public async Task<IActionResult> GetVisualization(Guid jobId, string file, CancellationToken cancellationToken)
     {
         logger.LogInformation("Visualization config <{File}> for job <{JobId}> requested.", HttpUtility.HtmlEncode(file), jobId);
 
-        if (!visualizationFileStore.Exists(jobId, file))
+        if (!await MaySeeResultsOfAsync(jobId, cancellationToken) || !visualizationFileStore.Exists(jobId, file))
         {
             logger.LogTrace("No visualization config <{File}> found for job id <{JobId}>", HttpUtility.HtmlEncode(file), jobId);
             return Problem($"No visualization config <{file}> found for job id <{jobId}>", statusCode: StatusCodes.Status404NotFound);
@@ -194,6 +195,41 @@ public class ProcessingController : ControllerBase
 
         var stream = visualizationFileStore.OpenFile(jobId, file);
         return File(stream, "application/json");
+    }
+
+    /// <summary>
+    /// Whether the caller may see the results of the run with the <paramref name="jobId"/>, see
+    /// <see cref="MaySeeResultsAsync"/>. A run the protocol does not know has no results to see.
+    /// </summary>
+    private async Task<bool> MaySeeResultsOfAsync(Guid jobId, CancellationToken cancellationToken)
+    {
+        var starter = await context.Recordings
+            .Where(r => r.JobId == jobId)
+            .Select(r => new { r.UserId, r.MachineClientId })
+            .SingleOrDefaultAsync(cancellationToken);
+        return starter != null && await MaySeeResultsAsync(starter.UserId, starter.MachineClientId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the caller may see the results of a run with the given starter. Those of a run nobody signed in
+    /// started go to anybody with its job id, those of any other run only to its starter and administrators.
+    /// </summary>
+    private async Task<bool> MaySeeResultsAsync(int? starterUserId, int? starterClientId, CancellationToken cancellationToken)
+    {
+        if (starterUserId == null && starterClientId == null)
+            return true;
+
+        // Resolved like the start, so a token whose subject nobody knows counts as anonymous.
+        var caller = User?.Identity?.IsAuthenticated == true ? await context.GetSupplierOrDefaultAsync(User) : null;
+        if (caller == null)
+            return false;
+
+        if (caller.UserId == starterUserId && caller.MachineClientId == starterClientId)
+            return true;
+
+        // From the database rather than through the Admin policy, which on this anonymous endpoint would ask the
+        // identity provider and create an account for a subject it has never seen.
+        return caller.UserId is int userId && await context.Users.AnyAsync(u => u.Id == userId && u.IsAdmin, cancellationToken);
     }
 
     private Uri BuildDownloadUrl(Guid jobId, string fileName)
