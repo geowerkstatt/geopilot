@@ -43,6 +43,8 @@ Das lokale `docker-compose.yml` enthält den Dienst `refdata-update` im Profil `
 docker compose --profile dmav up -d
 ```
 
+Ab Version 2 läuft `refdata-update` ohne Root-Rechte und wiederholt einen gescheiterten Lauf bis zu viermal. Unter Linux braucht der Dienst darum den Benutzer des Checkouts: in `.env` die Zeile `REFDATA_UPDATE_USER=<uid>:<gid>` setzen (`echo "$(id -u):$(id -g)"`, siehe `.env.example`). Docker Desktop unter Windows und macOS braucht das nicht.
+
 `docker compose logs refdata-update` zeigt, welche Dateien der Dienst geholt hat. `.gitignore` schliesst jede dieser Dateien aus; eine neue Quelle braucht dort also zusätzlich eine Zeile.
 
 HFP1 bezieht der Dienst bewusst nicht: swisstopo liefert LFP1 und HFP1 bei jedem Export mit derselben Basket-Id, und ilivalidator lädt dann nicht beide ("BID ... already exists"). Bis das mit der Quelle geklärt ist (#1030), bleibt die HFP1-Datei der Testwelt stehen.
