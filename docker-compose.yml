@@ -230,7 +230,10 @@ services:
   # in .gitignore) right into the checkout. Only with --profile dmav, see TestData/Dmav/README.md; the image is
   # https://github.com/geowerkstatt/refdata-update.
   refdata-update:
-    image: ghcr.io/geowerkstatt/refdata-update:v1.1.2
+    image: ghcr.io/geowerkstatt/refdata-update:v2.0.3
+    # On Linux, the owner of the checkout (REFDATA_UPDATE_USER in .env), because the user of the image cannot
+    # write into it. A chown would change the owner of checked-in files.
+    user: ${REFDATA_UPDATE_USER:-1234:1234}
     profiles: [dmav]
     restart: unless-stopped
     environment:
