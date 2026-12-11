@@ -284,7 +284,58 @@ public class DeliveryCreationServiceTest
         var jobId = SetupDeliverableJob(mandate.Id, Supplier.ForUser(caller.Id));
         SetupStagedAssets(jobId);
 
-        // The real mandate rules rather than a mock of one lookup, so this holds whichever lookup the creation uses.
+        var result = await CreateWithTheRealMandateRulesAsync(jobId, Supplier.ForUser(caller.Id));
+
+        Assert.AreEqual(expected, result.Status);
+    }
+
+    /// <summary>A kind of supplier.</summary>
+    public enum SupplierKind
+    {
+        Person,
+        MachineClient,
+    }
+
+    [TestMethod]
+    [DataRow(SupplierKind.Person)]
+    [DataRow(SupplierKind.MachineClient)]
+    public async Task RefusesASupplierDeactivatedSinceTheStart(SupplierKind kind)
+    {
+        var (mandate, organisation, _) = context.AddMandateOfTwoOrganisations(new Mandate
+        {
+            Name = TestHelpers.Localized(nameof(RefusesASupplierDeactivatedSinceTheStart)),
+            AllowDelivery = true,
+        });
+        Supplier supplier;
+        if (kind == SupplierKind.Person)
+        {
+            var user = context.AddUserIn(organisation);
+            user.State = UserState.Inactive;
+            supplier = Supplier.ForUser(user.Id);
+        }
+        else
+        {
+            var client = context.AddClientIn(organisation);
+            client.State = MachineClientState.Inactive;
+            supplier = Supplier.ForClient(client.Id);
+        }
+
+        context.SaveChanges();
+
+        // Permitted at its start: the member was active then.
+        var jobId = SetupDeliverableJob(mandate.Id, supplier);
+
+        var result = await CreateWithTheRealMandateRulesAsync(jobId, supplier);
+
+        Assert.AreEqual(DeliveryCreationStatus.MandateNotDeliverable, result.Status);
+    }
+
+    /// <summary>
+    /// Creates with the real mandate rules rather than a mock of one lookup, so a test holds whichever lookup the
+    /// creation uses.
+    /// </summary>
+    private Task<DeliveryCreationResult> CreateWithTheRealMandateRulesAsync(Guid jobId, Supplier supplier)
+    {
         var creationService = new DeliveryCreationService(
             Mock.Of<ILogger<DeliveryCreationService>>(),
             context,
@@ -293,10 +344,7 @@ public class DeliveryCreationServiceTest
             pipelineFactoryMock.Object,
             Options.Create(new DeliveryOptions()),
             Options.Create(new ProcessingOptions { JobTimeout = TimeSpan.FromMinutes(5), JobRetention = JobRetention }));
-
-        var result = await creationService.CreateAsync(jobId, new DeliveryFields(null, null, null), Supplier.ForUser(caller.Id), CancellationToken.None);
-
-        Assert.AreEqual(expected, result.Status);
+        return creationService.CreateAsync(jobId, new DeliveryFields(null, null, null), supplier, CancellationToken.None);
     }
 
     [TestMethod]

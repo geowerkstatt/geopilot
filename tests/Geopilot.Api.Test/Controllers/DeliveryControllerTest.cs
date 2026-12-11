@@ -1782,6 +1782,24 @@ public class DeliveryControllerTest
             "A person in both organisations sees the deliveries of both.");
     }
 
+    [TestMethod]
+    public async Task GetSummaryKeepsTheDeliveriesOfDeactivatedMembers()
+    {
+        // A series goes on after a member leaves: its deliveries stay the precursors to choose from.
+        var (mandate, a, _) = context.AddMandateOfTwoOrganisations(new Mandate { Name = TestHelpers.Localized(nameof(GetSummaryKeepsTheDeliveriesOfDeactivatedMembers)) });
+        var formerPerson = context.AddUserIn(a);
+        var formerClient = context.AddClientIn(a);
+        var ofFormerPerson = context.AddDelivery(mandate, formerPerson);
+        var ofFormerClient = context.AddDelivery(mandate, formerClient);
+        formerPerson.State = UserState.Inactive;
+        formerClient.State = MachineClientState.Inactive;
+        context.SaveChanges();
+
+        CollectionAssert.AreEquivalent(
+            new[] { ofFormerPerson.Id, ofFormerClient.Id },
+            await ListDeliveryIdsAsync(mandate, context.AddUserIn(a)));
+    }
+
     private async Task<int[]> ListDeliveryIdsAsync(Mandate mandate, User caller)
     {
         deliveryController.SetupTestUser(caller);
