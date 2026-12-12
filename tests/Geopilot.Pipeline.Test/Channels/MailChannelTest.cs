@@ -19,6 +19,7 @@ public class MailChannelTest
         DeliveredAt = new DateTimeOffset(2026, 10, 20, 8, 0, 0, TimeSpan.Zero),
         Mandate = new MandateInfo { Id = 7, Name = new Dictionary<string, string> { ["de"] = "Mandat A" } },
         Supplier = new SupplierInfo { Kind = SupplierKind.User, Name = "Lieferant", Email = "lieferant@example.com" },
+        StacItemPath = "api/stac/collections/coll_7/items/item_42",
     };
 
     private static readonly SupplierInfo MachineClient = new() { Kind = SupplierKind.MachineClient, Name = "Fachschale" };

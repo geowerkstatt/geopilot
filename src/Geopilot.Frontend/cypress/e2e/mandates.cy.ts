@@ -1,6 +1,7 @@
 import type {
   AvailablePipelinesResponse,
   CapabilitiesResponse,
+  MachineClient,
   Mandate,
   MetadataField,
   Organisation,
@@ -508,6 +509,7 @@ describe("Mandate with a removed pipeline", () => {
       { x: 8.05, y: 47.46 },
     ],
     organisations: [],
+    consumers: [],
     deliveries: [],
     metadataFields: [],
     evaluatePrecursorDelivery: "optional",
@@ -577,6 +579,7 @@ describe("Public mandate with organisations", () => {
       { x: 8.05, y: 47.46 },
     ],
     organisations: [organisation],
+    consumers: [],
     deliveries: [],
     metadataFields: [],
     evaluatePrecursorDelivery: "optional",
@@ -621,6 +624,100 @@ describe("Public mandate with organisations", () => {
   });
 });
 
+describe("Mandate with consumers", () => {
+  // The consumers are saved with the mandate, like its organisations.
+  const consumer = { id: 9996, name: "SILENTHARBOR" } as MachineClient;
+  const otherClient = { id: 9995, name: "QUIETLANTERN" } as MachineClient;
+  const mandateWithConsumer: Mandate = {
+    id: 9993,
+    name: { de: "Consumer Mandate" },
+    description: { de: "Consumer Mandate Description" },
+    isPublic: false,
+    stacAccess: "adminsOnly",
+    allowDelivery: true,
+    fileTypes: [".xtf"],
+    coordinates: [
+      { x: 7.3, y: 47.13 },
+      { x: 8.05, y: 47.46 },
+    ],
+    organisations: [],
+    consumers: [consumer],
+    deliveries: [],
+    metadataFields: [],
+    evaluatePrecursorDelivery: "optional",
+    evaluatePartial: "required",
+    evaluateComment: "notEvaluated",
+    pipelineId: "valid-pipeline",
+  };
+
+  beforeEach(() => {
+    loginAsAdmin();
+    cy.intercept("GET", "/api/v1/pipeline", {
+      statusCode: 200,
+      body: {
+        pipelines: [{ id: "valid-pipeline", displayName: { de: "Gültige Pipeline", en: "Valid Pipeline" } }],
+        reactionSets: [],
+      } satisfies AvailablePipelinesResponse,
+    }).as("getPipelines");
+    cy.intercept("GET", "/api/v1/machineclient", { statusCode: 200, body: [consumer, otherClient] }).as(
+      "getMachineClients",
+    );
+    cy.intercept("GET", "/api/v1/mandate/9993", { statusCode: 200, body: mandateWithConsumer }).as("getMandate");
+    cy.intercept("PUT", "/api/v1/mandate", req => req.reply({ statusCode: 200, body: req.body })).as("updateMandate");
+  });
+
+  // Consumers are machine clients, so their field goes with machine delivery.
+  const stubCapabilities = (machineDeliveryEnabled: boolean) =>
+    cy.intercept("GET", "/api/v1/capabilities", {
+      statusCode: 200,
+      body: {
+        machineDeliveryEnabled,
+        hasMachineClients: false,
+        reactionSetsEnabled: false,
+        refMappingEnabled: false,
+      } satisfies CapabilitiesResponse,
+    });
+
+  it("shows the stored consumers and saves the chosen ones with the mandate", () => {
+    stubCapabilities(true);
+
+    cy.visit("/admin/mandates/9993");
+    cy.wait("@getMandate");
+    cy.wait("@getPipelines");
+
+    evaluateAutocomplete("consumers", [consumer.name]);
+    cy.dataCy("reset-button").should("be.disabled");
+
+    setAutocomplete("consumers", otherClient.name);
+    cy.dataCy("save-button").click();
+
+    cy.wait("@updateMandate").then(({ request }) => {
+      const body = (typeof request.body === "string" ? JSON.parse(request.body) : request.body) as Mandate;
+      expect(body.consumers.map(client => client.id)).to.deep.equal([consumer.id, otherClient.id]);
+    });
+  });
+
+  it("hides the consumers and leaves them out of the save without machine delivery", () => {
+    stubCapabilities(false);
+
+    cy.visit("/admin/mandates/9993");
+    cy.wait("@getMandate");
+    cy.wait("@getPipelines");
+
+    cy.dataCy("fileTypes-formChipInput").should("exist");
+    cy.dataCy("consumers-formAutocomplete").should("not.exist");
+
+    // The server keeps the stored consumers when the payload carries none.
+    setInput("name.en", "Consumer Mandate (edited)");
+    cy.dataCy("save-button").click();
+    cy.wait("@updateMandate").then(({ request }) => {
+      const body = (typeof request.body === "string" ? JSON.parse(request.body) : request.body) as Mandate;
+      expect(body).not.to.have.property("consumers");
+    });
+    cy.get("@getMachineClients.all").should("have.length", 0);
+  });
+});
+
 describe("Mandate with a file type in upper case", () => {
   // A stored format keeps the casing it was saved with. Entering the same format again must not add a second
   // entry for it, since a delivery is matched against both alike.
@@ -637,6 +734,7 @@ describe("Mandate with a file type in upper case", () => {
       { x: 8.05, y: 47.46 },
     ],
     organisations: [],
+    consumers: [],
     deliveries: [],
     metadataFields: [],
     evaluatePrecursorDelivery: "optional",
@@ -725,6 +823,7 @@ describe("Mandate with a reaction set", () => {
       { x: 8.05, y: 47.46 },
     ],
     organisations: [],
+    consumers: [],
     deliveries: [],
     metadataFields: [],
     evaluatePrecursorDelivery: "optional",
@@ -931,6 +1030,7 @@ describe("Mandate with metadata fields", () => {
       { x: 8.05, y: 47.46 },
     ],
     organisations: [],
+    consumers: [],
     deliveries: [],
     metadataFields: [projectNumber, responsible],
     evaluatePrecursorDelivery: "optional",

@@ -56,4 +56,10 @@ internal sealed record DeliveryInfo
     /// The metadata fields the supplier filled in, in the order of the mandate; fields left empty are not listed.
     /// </summary>
     public IReadOnlyList<MetadataInfo> Metadata { get; init; } = [];
+
+    /// <summary>
+    /// The path of the delivery in the STAC API, relative to the address of geopilot, such as
+    /// <c>api/stac/collections/coll_7/items/item_42</c>. It answers once the delivery is forwarded (ADR 0015).
+    /// </summary>
+    public required string StacItemPath { get; init; }
 }

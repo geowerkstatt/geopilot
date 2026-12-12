@@ -17,6 +17,7 @@ public class MailTemplateTest
         Comment = "Erste Zeile & <b>fett</b>\nZweite Zeile",
         Mandate = new MandateInfo { Id = 7, Name = new Dictionary<string, string> { ["de"] = "Nachführung AV", ["fr"] = "Mise à jour MO" } },
         Supplier = new SupplierInfo { Kind = SupplierKind.User, Name = "Muster & Partner <AG>", Email = "lieferant@example.com" },
+        StacItemPath = "api/stac/collections/coll_7/items/item_42",
     };
 
     private static readonly string[] FileNames = ["daten.xtf", "<bericht>.pdf"];
