@@ -67,7 +67,7 @@ public class DeliveryCreationServiceTest
         context.SaveChanges();
 
         var supplier = Supplier.ForClient(client.Id);
-        var jobId = SetupDeliverableJob(mandate.Id);
+        var jobId = SetupDeliverableJob(mandate.Id, supplier);
         mandateServiceMock.Setup(m => m.MayDeliverAsync(mandate.Id, supplier)).ReturnsAsync(true);
         SetupStagedAssets(jobId);
 
@@ -202,7 +202,7 @@ public class DeliveryCreationServiceTest
         var supplier = Supplier.ForClient(client.Id);
 
         // Ended deliverable but undelivered: the attempt is not settled yet, so its heartbeat decides whether it answers.
-        var jobId = context.AddRun(mandate.Id, submissionMandateKey: "KEY", heartbeatAgo: TimeSpan.FromMinutes(heartbeatMinutesAgo));
+        var jobId = context.AddRun(mandate.Id, submissionMandateKey: "KEY", heartbeatAgo: TimeSpan.FromMinutes(heartbeatMinutesAgo), starter: supplier);
         mandateServiceMock.Setup(m => m.MayDeliverAsync(mandate.Id, supplier)).ReturnsAsync(true);
         SetupStagedAssets(jobId);
 
@@ -216,7 +216,7 @@ public class DeliveryCreationServiceTest
     {
         var mandate = AddMandate(nameof(RefusesARunThatIsNotDeliverable));
         context.SaveChanges();
-        var jobId = SetupDeliverableJob(mandate.Id, terminalState: ProcessingState.Failed);
+        var jobId = SetupDeliverableJob(mandate.Id, Supplier.ForUser(1), terminalState: ProcessingState.Failed);
 
         var result = await service.CreateAsync(jobId, new DeliveryFields(null, null, null), Supplier.ForUser(1), CancellationToken.None);
 
@@ -228,7 +228,7 @@ public class DeliveryCreationServiceTest
     {
         var mandate = AddMandate(nameof(RefusesARunPastItsRetention));
         context.SaveChanges();
-        var jobId = SetupDeliverableJob(mandate.Id, terminalAgo: JobRetention + TimeSpan.FromMinutes(1));
+        var jobId = SetupDeliverableJob(mandate.Id, Supplier.ForUser(1), terminalAgo: JobRetention + TimeSpan.FromMinutes(1));
 
         var result = await service.CreateAsync(jobId, new DeliveryFields(null, null, null), Supplier.ForUser(1), CancellationToken.None);
 
@@ -236,11 +236,25 @@ public class DeliveryCreationServiceTest
     }
 
     [TestMethod]
+    public async Task RefusesARunAnotherClientStartedLikeAnUnknownOne()
+    {
+        var mandate = AddMandate(nameof(RefusesARunAnotherClientStartedLikeAnUnknownOne));
+        context.SaveChanges();
+        var jobId = SetupDeliverableJob(mandate.Id, Supplier.ForClient(context.AddClientIn().Id));
+
+        var result = await service.CreateAsync(jobId, new DeliveryFields(null, null, null), Supplier.ForClient(context.AddClientIn().Id), CancellationToken.None);
+
+        // Refused before the supplier or the mandate is looked at: the strict mocks would fail on any further call.
+        Assert.AreEqual(DeliveryCreationStatus.JobStartedByAnother, result.Status);
+        Assert.AreEqual($"No job information available for job with id <{jobId}>", result.Message, "The answer must not tell that the run exists.");
+    }
+
+    [TestMethod]
     public async Task RefusesARunWithoutPermission()
     {
         var mandate = AddMandate(nameof(RefusesARunWithoutPermission));
         context.SaveChanges();
-        var jobId = SetupDeliverableJob(mandate.Id, PermissionToDeliver.NotPermitted);
+        var jobId = SetupDeliverableJob(mandate.Id, Supplier.ForUser(1), PermissionToDeliver.NotPermitted);
 
         var result = await service.CreateAsync(jobId, new DeliveryFields(null, null, null), Supplier.ForUser(1), CancellationToken.None);
 
@@ -267,10 +281,92 @@ public class DeliveryCreationServiceTest
         context.SaveChanges();
 
         // Permitted at its start, so only who asks now and what the mandate allows now decide.
-        var jobId = SetupDeliverableJob(mandate.Id);
+        var jobId = SetupDeliverableJob(mandate.Id, Supplier.ForUser(caller.Id));
         SetupStagedAssets(jobId);
 
-        // The real mandate rules rather than a mock of one lookup, so this holds whichever lookup the creation uses.
+        var result = await CreateWithTheRealMandateRulesAsync(jobId, Supplier.ForUser(caller.Id));
+
+        Assert.AreEqual(expected, result.Status);
+    }
+
+    /// <summary>A kind of supplier.</summary>
+    public enum SupplierKind
+    {
+        Person,
+        MachineClient,
+    }
+
+    [TestMethod]
+    [DataRow(SupplierKind.Person)]
+    [DataRow(SupplierKind.MachineClient)]
+    public async Task RefusesASupplierDeactivatedSinceTheStart(SupplierKind kind)
+    {
+        var (mandate, organisation, _) = context.AddMandateOfTwoOrganisations(new Mandate
+        {
+            Name = TestHelpers.Localized(nameof(RefusesASupplierDeactivatedSinceTheStart)),
+            AllowDelivery = true,
+        });
+        Supplier supplier;
+        if (kind == SupplierKind.Person)
+        {
+            var user = context.AddUserIn(organisation);
+            user.State = UserState.Inactive;
+            supplier = Supplier.ForUser(user.Id);
+        }
+        else
+        {
+            var client = context.AddClientIn(organisation);
+            client.State = MachineClientState.Inactive;
+            supplier = Supplier.ForClient(client.Id);
+        }
+
+        context.SaveChanges();
+
+        // Permitted at its start: the member was active then.
+        var jobId = SetupDeliverableJob(mandate.Id, supplier);
+
+        var result = await CreateWithTheRealMandateRulesAsync(jobId, supplier);
+
+        Assert.AreEqual(DeliveryCreationStatus.MandateNotDeliverable, result.Status);
+    }
+
+    [TestMethod]
+    [DataRow(SupplierKind.Person)]
+    [DataRow(SupplierKind.MachineClient)]
+    public async Task RecordsTheOrganisationsOfTheMandateTheSupplierIsAMemberOf(SupplierKind kind)
+    {
+        var (mandate, a, b) = context.AddMandateOfTwoOrganisations(new Mandate
+        {
+            Name = TestHelpers.Localized(nameof(RecordsTheOrganisationsOfTheMandateTheSupplierIsAMemberOf)),
+            AllowDelivery = true,
+            EvaluateComment = FieldEvaluationType.NotEvaluated,
+            EvaluatePartial = FieldEvaluationType.NotEvaluated,
+            EvaluatePrecursorDelivery = FieldEvaluationType.NotEvaluated,
+        });
+        var notOnTheMandate = new Organisation { Name = nameof(RecordsTheOrganisationsOfTheMandateTheSupplierIsAMemberOf) + " C" };
+        context.Add(notOnTheMandate);
+        var supplier = kind == SupplierKind.Person
+            ? Supplier.ForUser(context.AddUserIn(a, b, notOnTheMandate).Id)
+            : Supplier.ForClient(context.AddClientIn(a, b, notOnTheMandate).Id);
+        var jobId = SetupDeliverableJob(mandate.Id, supplier);
+        mandateServiceMock.Setup(m => m.MayDeliverAsync(mandate.Id, supplier)).ReturnsAsync(true);
+        SetupStagedAssets(jobId);
+
+        var result = await service.CreateAsync(jobId, new DeliveryFields(null, null, null), supplier, CancellationToken.None);
+
+        Assert.AreEqual(DeliveryCreationStatus.Created, result.Status);
+        context.ChangeTracker.Clear();
+        CollectionAssert.AreEquivalent(
+            new[] { a.Id, b.Id },
+            await context.Deliveries.Where(d => d.Id == result.DeliveryId).SelectMany(d => d.Organisations).Select(o => o.Id).ToListAsync());
+    }
+
+    /// <summary>
+    /// Creates with the real mandate rules rather than a mock of one lookup, so a test holds whichever lookup the
+    /// creation uses.
+    /// </summary>
+    private Task<DeliveryCreationResult> CreateWithTheRealMandateRulesAsync(Guid jobId, Supplier supplier)
+    {
         var creationService = new DeliveryCreationService(
             Mock.Of<ILogger<DeliveryCreationService>>(),
             context,
@@ -279,10 +375,33 @@ public class DeliveryCreationServiceTest
             pipelineFactoryMock.Object,
             Options.Create(new DeliveryOptions()),
             Options.Create(new ProcessingOptions { JobTimeout = TimeSpan.FromMinutes(5), JobRetention = JobRetention }));
+        return creationService.CreateAsync(jobId, new DeliveryFields(null, null, null), supplier, CancellationToken.None);
+    }
 
-        var result = await creationService.CreateAsync(jobId, new DeliveryFields(null, null, null), Supplier.ForUser(caller.Id), CancellationToken.None);
+    [TestMethod]
+    public async Task TakesAPrecursorOnlyFromTheOrganisationsOfTheClient()
+    {
+        var (mandate, a, b) = context.AddMandateOfTwoOrganisations(new Mandate
+        {
+            Name = TestHelpers.Localized(nameof(TakesAPrecursorOnlyFromTheOrganisationsOfTheClient)),
+            AllowDelivery = true,
+            EvaluateComment = FieldEvaluationType.NotEvaluated,
+            EvaluatePartial = FieldEvaluationType.NotEvaluated,
+            EvaluatePrecursorDelivery = FieldEvaluationType.Optional,
+        });
+        var ofOwnOrganisation = context.AddDelivery(mandate, context.AddUserIn(a));
+        var ofOtherOrganisation = context.AddDelivery(mandate, context.AddUserIn(b));
+        var supplier = Supplier.ForClient(context.AddClientIn(a).Id);
+        var jobId = SetupDeliverableJob(mandate.Id, supplier);
+        mandateServiceMock.Setup(m => m.MayDeliverAsync(mandate.Id, supplier)).ReturnsAsync(true);
+        SetupStagedAssets(jobId);
 
-        Assert.AreEqual(expected, result.Status);
+        var withOtherOrganisation = await service.CreateAsync(jobId, new DeliveryFields(null, ofOtherOrganisation.Id, null), supplier, CancellationToken.None);
+        var withOwnOrganisation = await service.CreateAsync(jobId, new DeliveryFields(null, ofOwnOrganisation.Id, null), supplier, CancellationToken.None);
+
+        Assert.AreEqual(DeliveryCreationStatus.FieldRulesViolated, withOtherOrganisation.Status);
+        CollectionAssert.AreEqual(new[] { "Precursor delivery not found." }, withOtherOrganisation.FieldErrors?[nameof(DeliveryFields.PrecursorDeliveryId)]);
+        Assert.AreEqual(DeliveryCreationStatus.Created, withOwnOrganisation.Status);
     }
 
     [TestMethod]
@@ -429,7 +548,7 @@ public class DeliveryCreationServiceTest
         var client = context.MachineClients.Add(new MachineClient { AuthIdentifier = Guid.NewGuid().ToString(), Name = "SILENTHARBOR" }).Entity;
         context.SaveChanges();
         var supplier = Supplier.ForClient(client.Id);
-        var jobId = SetupDeliverableJob(mandate.Id);
+        var jobId = SetupDeliverableJob(mandate.Id, supplier);
         mandateServiceMock.Setup(m => m.MayDeliverAsync(mandate.Id, supplier)).ReturnsAsync(true);
 
         var result = await service.CreateAsync(jobId, fields, supplier, CancellationToken.None);
@@ -477,7 +596,7 @@ public class DeliveryCreationServiceTest
         context.SaveChanges();
 
         var supplier = Supplier.ForClient(client.Id);
-        var jobId = SetupDeliverableJob(mandate.Id);
+        var jobId = SetupDeliverableJob(mandate.Id, supplier);
         mandateServiceMock.Setup(m => m.MayDeliverAsync(mandate.Id, supplier)).ReturnsAsync(true);
         SetupStagedAssets(jobId);
 
@@ -494,7 +613,7 @@ public class DeliveryCreationServiceTest
         context.SaveChanges();
 
         var supplier = Supplier.ForClient(client.Id);
-        var jobId = SetupDeliverableJob(mandate.Id);
+        var jobId = SetupDeliverableJob(mandate.Id, supplier);
         mandateServiceMock.Setup(m => m.MayDeliverAsync(mandate.Id, supplier)).ReturnsAsync(true);
         return (jobId, supplier);
     }
@@ -521,8 +640,9 @@ public class DeliveryCreationServiceTest
 
     private Guid SetupDeliverableJob(
         int mandateId,
+        Supplier starter,
         PermissionToDeliver permission = PermissionToDeliver.Permitted,
         ProcessingState terminalState = ProcessingState.Success,
         TimeSpan? terminalAgo = null)
-        => context.AddRun(mandateId, terminalState, permission, terminalAgo);
+        => context.AddRun(mandateId, terminalState, permission, terminalAgo, starter: starter);
 }

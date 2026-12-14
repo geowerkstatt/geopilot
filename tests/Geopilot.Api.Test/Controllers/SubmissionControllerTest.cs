@@ -159,6 +159,41 @@ public class SubmissionControllerTest
     }
 
     [TestMethod]
+    public async Task TakesAPrecursorOnlyFromTheOrganisationsOfTheClient()
+    {
+        const string sharedKey = "SHAREDHARBOUR";
+        var (shared, a, b) = context.AddMandateOfTwoOrganisations(new Mandate
+        {
+            Name = TestHelpers.Localized(nameof(TakesAPrecursorOnlyFromTheOrganisationsOfTheClient)),
+            Key = sharedKey,
+            AllowDelivery = true,
+            EvaluateComment = FieldEvaluationType.NotEvaluated,
+            EvaluatePartial = FieldEvaluationType.NotEvaluated,
+            EvaluatePrecursorDelivery = FieldEvaluationType.Optional,
+        });
+        var ofOwnOrganisation = context.AddDelivery(shared, context.AddUserIn(a));
+        var ofOtherOrganisation = context.AddDelivery(shared, context.AddUserIn(b));
+        var client = context.AddClientIn(a);
+        var clientSupplier = Supplier.ForClient(client.Id);
+
+        var controller = CreateController(withUrlHelper: true);
+        controller.ControllerContext.HttpContext.User = TestHelpers.CreateClaimsPrincipal(client);
+        mandateServiceMock.Setup(m => m.GetMandateByKeyAsync(sharedKey, clientSupplier)).ReturnsAsync(shared);
+        mandateServiceMock.Setup(m => m.GetDeliverabilityAsync(shared, uploadId)).ReturnsAsync(MandateDeliverability.Deliverable);
+        processingServiceMock
+            .Setup(p => p.StartJobAsync(uploadId, shared.Id, clientSupplier, It.IsAny<DeliveryFields?>()))
+            .Returns(() => StartAttemptAsync(Guid.NewGuid(), uploadId));
+
+        var withOtherOrganisation = await controller.Create(new SubmissionRequest { MandateKey = sharedKey, UploadId = uploadId, PrecursorDeliveryId = ofOtherOrganisation.Id }, CancellationToken.None);
+        controller.ModelState.Clear();
+        var withOwnOrganisation = await controller.Create(new SubmissionRequest { MandateKey = sharedKey, UploadId = uploadId, PrecursorDeliveryId = ofOwnOrganisation.Id }, CancellationToken.None);
+
+        var problem = Assert.IsInstanceOfType<ValidationProblemDetails>(Assert.IsInstanceOfType<ObjectResult>(withOtherOrganisation).Value);
+        CollectionAssert.AreEqual(new[] { "Precursor delivery not found." }, problem.Errors[nameof(SubmissionRequest.PrecursorDeliveryId)], "The answer must not tell that the delivery exists.");
+        Assert.IsInstanceOfType<AcceptedResult>(withOwnOrganisation);
+    }
+
+    [TestMethod]
     public async Task AcceptsAnAttemptAndStartsItsJobWithTheDeliveryFields()
     {
         var controller = CreateController(withUrlHelper: true);

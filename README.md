@@ -280,9 +280,10 @@ Im Modus `Opaque` validiert die API Tokens über Introspection (RFC 7662) und be
 - `Auth:IntrospectionAuthMethod`: `ClientSecretBasic` wenn Basic Auth oder `ClientSecretPost` wenn via Form-Data authentifiziert.
 - `Auth:ConfidentialClientId`: Client-ID des Confidential Clients.
 - `Auth:ConfidentialClientSecret`: Client-Secret des Confidential Clients.
+- `Auth:Audience`: Audience, die die Introspection-Antwort im Feld `aud` enthalten muss.
 - `Auth:UserInfoUrl`: URL des `userinfo_endpoint` (liefert `email` und `name` einer Person; für einen registrierten Maschinen-Client wird er nicht abgefragt).
 
-Die API prüft `active: true`. RFC 7662 definiert `active` als einziges Pflichtfeld der Introspection-Antwort, alle weiteren Felder sind optional. Ist `Auth:Audience` konfiguriert, muss die Antwort das Feld `aud` mit diesem Wert enthalten. Fehlt `aud` oder weicht der Wert ab, lehnt die API das Token ab. Ist `Auth:Audience` leer, prüft die API keine Audience und akzeptiert jedes aktive Token des Identity Providers, auch Tokens, die für andere Clients ausgestellt wurden. In diesem Fall muss der Identity Provider die Introspection auf Tokens beschränken, die für den konfigurierten Confidential Client ausgestellt wurden. Die Kennung des Tokens nimmt die API aus der Introspection-Antwort: aus `sub`, ersatzweise aus `client_id`. Fehlen beide, gilt für eine Person die Kennung aus der Userinfo-Antwort; erst wenn auch die keine Person beschreibt, lehnt die API das Token ab.
+Die API prüft `active: true`. RFC 7662 definiert `active` als einziges Pflichtfeld der Introspection-Antwort, alle weiteren Felder sind optional. Die Antwort muss zudem das Feld `aud` mit dem Wert von `Auth:Audience` enthalten. Fehlt `aud` oder weicht der Wert ab, lehnt die API das Token ab. Ein Identity Provider, dessen Introspection kein `aud` liefert, eignet sich darum nicht für den Modus `Opaque`, und ohne `Auth:Audience` startet geopilot in diesem Modus nicht. Die Kennung des Tokens nimmt die API aus der Introspection-Antwort: aus `sub`, ersatzweise aus `client_id`. Fehlen beide, gilt für eine Person die Kennung aus der Userinfo-Antwort; erst wenn auch die keine Person beschreibt, lehnt die API das Token ab.
 
 ### Appsettings
 
@@ -294,7 +295,7 @@ Folgende Appsettings können definiert werden (Beispiel aus [appsettings.Develop
     "AccessTokenFormat": "Jwt", // Token format: "Jwt" (default) or "Opaque"
     "Authority": "http://localhost:4011/realms/geopilot", // Token issuer (required)
     "PublicClientId": "geopilot-client", // Frontend client id (required)
-    "Audience": "geopilot-api", // Access_Token audience (required for Jwt, optional for Opaque: when set, the introspection response must contain a matching aud)
+    "Audience": "geopilot-api", // Access_Token audience (required; with Opaque the introspection response must contain it in aud)
     "Scope": "openid profile email geopilot.api", // Full scope a client application needs to send as to configure access and id tokens correctly
     "RequiredClaims": [], // List of { "Name", "Value" } claims every access token must contain (default: none, see Pflicht-Claims)
 

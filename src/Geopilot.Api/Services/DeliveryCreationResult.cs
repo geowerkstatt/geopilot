@@ -55,6 +55,10 @@ public enum DeliveryCreationStatus
     /// <summary>No job is known under the given id.</summary>
     JobNotFound,
 
+    /// <summary>Somebody else than the supplier started the job, or nobody signed in did. Answered like
+    /// <see cref="JobNotFound"/>, so the job id of another's run tells nothing about it.</summary>
+    JobStartedByAnother,
+
     /// <summary>The job has not completed, or its run does not allow a delivery.</summary>
     JobNotDeliverable,
 

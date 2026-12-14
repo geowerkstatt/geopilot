@@ -257,6 +257,15 @@ public class Context : DbContext
             delivery.HasOne(d => d.DeliveredByUser).WithMany(u => u.Deliveries).HasForeignKey(d => d.DeliveredByUserId).OnDelete(DeleteBehavior.Restrict);
             delivery.HasOne(d => d.DeliveredByClient).WithMany(c => c.Deliveries).HasForeignKey(d => d.DeliveredByClientId).OnDelete(DeleteBehavior.Restrict);
             delivery.ToTable(t => t.HasCheckConstraint("CK_Deliveries_DeliveredBy", "(\"DeliveredByUserId\" IS NULL) <> (\"DeliveredByClientId\" IS NULL)"));
+
+            // Restrict on the organisation as well: organisations are never deleted, and a delivery must not lose whom
+            // it belongs to. The columns are named like those of the other join tables.
+            delivery.HasMany(d => d.Organisations)
+                .WithMany()
+                .UsingEntity(
+                    "DeliveryOrganisation",
+                    right => right.HasOne(typeof(Organisation)).WithMany().HasForeignKey("OrganisationsId").OnDelete(DeleteBehavior.Restrict),
+                    left => left.HasOne(typeof(Delivery)).WithMany().HasForeignKey("DeliveriesId"));
         });
 
         modelBuilder.Entity<MachineClient>()

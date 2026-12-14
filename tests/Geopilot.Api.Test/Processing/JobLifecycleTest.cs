@@ -56,6 +56,7 @@ public class JobLifecycleTest
             [new DeliveryCreationResult(DeliveryCreationStatus.AlreadyDelivered, DeliveryId: 42, Message: "already delivered"), null],
             [new DeliveryCreationResult(DeliveryCreationStatus.JobNotDeliverable, Message: "not deliverable"), null],
             [new DeliveryCreationResult(DeliveryCreationStatus.JobNotPermitted, Message: "Nobody may deliver it."), "Nobody may deliver it."],
+            [new DeliveryCreationResult(DeliveryCreationStatus.MandateNotDeliverable, Message: "Mandate with id <7> not found."), "Mandate with id <7> not found."],
             [new DeliveryCreationResult(DeliveryCreationStatus.NoAssets, Message: "No assets found."), "No assets found."],
             [new DeliveryCreationResult(DeliveryCreationStatus.FieldRulesViolated, FieldErrors: new Dictionary<string, string[]> { ["comment"] = ["Is required."] }), "The delivery details do not satisfy the mandate. comment: Is required."],
         ];

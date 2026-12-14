@@ -16,6 +16,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
+using System.Security.Claims;
 using System.Text.Json;
 
 namespace Geopilot.Api.Controllers;
@@ -316,49 +317,208 @@ public sealed class ProcessingControllerTest
     }
 
     [TestMethod]
-    public async Task DownloadFallsBackToPersistedNameWhenTheProtocolKnowsNoRun()
+    public async Task DownloadFallsBackToPersistedNameWhenTheProtocolKnowsNoSuchDownload()
     {
-        var jobId = Guid.NewGuid();
+        var run = await AddRunAsync(terminalState: ProcessingState.Success);
         var persistedName = "abc123.log";
+        SetupDownload(run.JobId, persistedName);
 
-        downloadFileStoreMock.Setup(x => x.Exists(jobId, persistedName)).Returns(true);
-        downloadFileStoreMock.Setup(x => x.OpenFile(jobId, persistedName)).Returns(Stream.Null);
+        var response = await controller.Download(run.JobId, persistedName, CancellationToken.None);
 
-        var contentType = "text/plain";
-        contentTypeProviderMock.Setup(x => x.TryGetContentType(persistedName, out contentType)).Returns(true);
-
-        var response = await controller.Download(jobId, persistedName, CancellationToken.None) as FileStreamResult;
-
-        Assert.IsInstanceOfType<FileStreamResult>(response);
-        Assert.AreEqual(persistedName, response!.FileDownloadName);
+        Assert.AreEqual(persistedName, Assert.IsInstanceOfType<FileStreamResult>(response).FileDownloadName);
     }
 
     [TestMethod]
     public async Task DownloadMissingLog()
     {
-        var jobId = Guid.NewGuid();
+        var run = await AddRunAsync(terminalState: ProcessingState.Success);
         var fileName = "missing-logfile.log";
 
-        downloadFileStoreMock.Setup(x => x.Exists(jobId, fileName)).Returns(false);
+        downloadFileStoreMock.Setup(x => x.Exists(run.JobId, fileName)).Returns(false);
 
-        var response = await controller.Download(jobId, fileName, CancellationToken.None) as ObjectResult;
+        var response = await controller.Download(run.JobId, fileName, CancellationToken.None);
 
-        Assert.IsInstanceOfType<ObjectResult>(response);
-        Assert.AreEqual(StatusCodes.Status404NotFound, response!.StatusCode);
-        Assert.AreEqual($"No file <missing-logfile.log> found for job id <{jobId}>", ((ProblemDetails)response.Value!).Detail);
+        AssertNotFound(response, $"No file <missing-logfile.log> found for job id <{run.JobId}>");
+    }
+
+    [TestMethod]
+    public async Task DownloadOfARunTheProtocolDoesNotKnowIsNotFound()
+    {
+        // Every run is in the protocol from its start, so files without one have no starter to check.
+        var jobId = Guid.NewGuid();
+
+        var response = await controller.Download(jobId, "abc123.log", CancellationToken.None);
+
+        AssertNotFound(response, $"No file <abc123.log> found for job id <{jobId}>");
     }
 
     [TestMethod]
     public async Task CancelledDownloadLeavesNoFileOpen()
     {
-        var jobId = Guid.NewGuid();
-        var persistedName = "abc123.log";
-        downloadFileStoreMock.Setup(x => x.Exists(jobId, persistedName)).Returns(true);
+        var run = await AddRunAsync(terminalState: ProcessingState.Success);
 
-        // The lookup of the download name fails with the cancelled request.
-        await Assert.ThrowsAsync<OperationCanceledException>(() => controller.Download(jobId, persistedName, new CancellationToken(canceled: true)));
+        // The first lookup fails with the cancelled request.
+        await Assert.ThrowsAsync<OperationCanceledException>(() => controller.Download(run.JobId, "abc123.log", new CancellationToken(canceled: true)));
 
         downloadFileStoreMock.Verify(x => x.OpenFile(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never, "A stream opened before the lookup would stay open.");
+    }
+
+    /// <summary>Who asks for the results of a run that a person started.</summary>
+    public enum Asker
+    {
+        Starter,
+        Administrator,
+        OtherPerson,
+        OtherClient,
+        Anonymous,
+    }
+
+    [TestMethod]
+    [DataRow(Asker.Starter)]
+    [DataRow(Asker.Administrator)]
+    public async Task StatusOfARunWithAStarterGoesToItsStarterAndAdministrators(Asker asker)
+    {
+        var run = await AddRunStartedByAPersonAsync(asker);
+
+        var response = await controller.GetStatus(run.JobId, CancellationToken.None);
+
+        Assert.IsInstanceOfType<OkObjectResult>(response);
+    }
+
+    [TestMethod]
+    [DataRow(Asker.OtherPerson)]
+    [DataRow(Asker.OtherClient)]
+    [DataRow(Asker.Anonymous)]
+    public async Task StatusOfARunWithAStarterIsUnknownToEverybodyElse(Asker asker)
+    {
+        var run = await AddRunStartedByAPersonAsync(asker);
+
+        var response = await controller.GetStatus(run.JobId, CancellationToken.None);
+
+        AssertNotFound(response, $"No job information available for job id <{run.JobId}>");
+    }
+
+    [TestMethod]
+    public async Task StatusOfARunAClientStartedGoesToThatClient()
+    {
+        var client = context.AddClientIn();
+        var run = await AddRunAsync(terminalState: ProcessingState.Success, starter: Supplier.ForClient(client.Id));
+        controller.ControllerContext.HttpContext.User = TestHelpers.CreateClaimsPrincipal(client);
+
+        var response = await controller.GetStatus(run.JobId, CancellationToken.None);
+
+        Assert.IsInstanceOfType<OkObjectResult>(response);
+    }
+
+    [TestMethod]
+    [DataRow(Asker.Starter)]
+    [DataRow(Asker.Administrator)]
+    public async Task DownloadOfARunWithAStarterGoesToItsStarterAndAdministrators(Asker asker)
+    {
+        var run = await AddRunStartedByAPersonAsync(asker);
+        SetupDownload(run.JobId, "abc123.log");
+
+        var response = await controller.Download(run.JobId, "abc123.log", CancellationToken.None);
+
+        Assert.IsInstanceOfType<FileStreamResult>(response);
+    }
+
+    [TestMethod]
+    [DataRow(Asker.OtherPerson)]
+    [DataRow(Asker.OtherClient)]
+    [DataRow(Asker.Anonymous)]
+    public async Task DownloadOfARunWithAStarterIsUnknownToEverybodyElse(Asker asker)
+    {
+        // Nothing set up on the strict file store: whoever may not see the run learns nothing of its files either.
+        var run = await AddRunStartedByAPersonAsync(asker);
+
+        var response = await controller.Download(run.JobId, "abc123.log", CancellationToken.None);
+
+        AssertNotFound(response, $"No file <abc123.log> found for job id <{run.JobId}>");
+    }
+
+    [TestMethod]
+    public async Task VisualizationOfARunWithoutAStarterGoesToAnybodyWithItsId()
+    {
+        var run = await AddRunAsync(terminalState: ProcessingState.Success);
+        SetupVisualization(run.JobId, "errors.json");
+
+        var response = await controller.GetVisualization(run.JobId, "errors.json", CancellationToken.None);
+
+        Assert.IsInstanceOfType<FileStreamResult>(response);
+    }
+
+    [TestMethod]
+    [DataRow(Asker.Starter)]
+    [DataRow(Asker.Administrator)]
+    public async Task VisualizationOfARunWithAStarterGoesToItsStarterAndAdministrators(Asker asker)
+    {
+        var run = await AddRunStartedByAPersonAsync(asker);
+        SetupVisualization(run.JobId, "errors.json");
+
+        var response = await controller.GetVisualization(run.JobId, "errors.json", CancellationToken.None);
+
+        Assert.IsInstanceOfType<FileStreamResult>(response);
+    }
+
+    [TestMethod]
+    [DataRow(Asker.OtherPerson)]
+    [DataRow(Asker.OtherClient)]
+    [DataRow(Asker.Anonymous)]
+    public async Task VisualizationOfARunWithAStarterIsUnknownToEverybodyElse(Asker asker)
+    {
+        var run = await AddRunStartedByAPersonAsync(asker);
+
+        var response = await controller.GetVisualization(run.JobId, "errors.json", CancellationToken.None);
+
+        AssertNotFound(response, $"No visualization config <errors.json> found for job id <{run.JobId}>");
+    }
+
+    /// <summary>
+    /// Adds a finished run that a person started and signs the <paramref name="asker"/> in to ask for it.
+    /// </summary>
+    private async Task<Recording> AddRunStartedByAPersonAsync(Asker asker)
+    {
+        var starter = context.AddUserIn();
+        var run = await AddRunAsync(terminalState: ProcessingState.Success, starter: Supplier.ForUser(starter.Id));
+        controller.ControllerContext.HttpContext.User = asker switch
+        {
+            Asker.Starter => TestHelpers.CreateClaimsPrincipal(starter),
+            Asker.Administrator => TestHelpers.CreateClaimsPrincipal(AddAdministrator()),
+            Asker.OtherPerson => TestHelpers.CreateClaimsPrincipal(context.AddUserIn()),
+            Asker.OtherClient => TestHelpers.CreateClaimsPrincipal(context.AddClientIn()),
+            _ => new ClaimsPrincipal(new ClaimsIdentity()),
+        };
+        return run;
+    }
+
+    private User AddAdministrator()
+    {
+        var administrator = context.AddUserIn();
+        administrator.IsAdmin = true;
+        context.SaveChanges();
+        return administrator;
+    }
+
+    private void SetupDownload(Guid jobId, string persistedName)
+    {
+        downloadFileStoreMock.Setup(x => x.Exists(jobId, persistedName)).Returns(true);
+        downloadFileStoreMock.Setup(x => x.OpenFile(jobId, persistedName)).Returns(Stream.Null);
+        var contentType = "text/plain";
+        contentTypeProviderMock.Setup(x => x.TryGetContentType(persistedName, out contentType)).Returns(true);
+    }
+
+    private void SetupVisualization(Guid jobId, string file)
+    {
+        visualizationFileStoreMock.Setup(x => x.Exists(jobId, file)).Returns(true);
+        visualizationFileStoreMock.Setup(x => x.OpenFile(jobId, file)).Returns(Stream.Null);
+    }
+
+    private static void AssertNotFound(IActionResult response, string detail)
+    {
+        var objectResult = Assert.IsInstanceOfType<ObjectResult>(response);
+        Assert.AreEqual(StatusCodes.Status404NotFound, objectResult.StatusCode);
+        Assert.AreEqual(detail, Assert.IsInstanceOfType<ProblemDetails>(objectResult.Value).Detail, "The answer must be that for an unknown job.");
     }
 
     [TestMethod]
@@ -720,7 +880,8 @@ public sealed class ProcessingControllerTest
         string? failureReason = null,
         string? submissionMandateKey = null,
         PermissionToDeliver? permission = null,
-        Mandate? mandate = null)
+        Mandate? mandate = null,
+        Supplier? starter = null)
     {
         if (mandate is null)
         {
@@ -745,6 +906,8 @@ public sealed class ProcessingControllerTest
             FailureReason = failureReason,
             SubmissionMandateKey = submissionMandateKey,
             PermissionToDeliver = permission,
+            UserId = starter?.UserId,
+            MachineClientId = starter?.MachineClientId,
         };
         var order = 0;
         var state = stepState ?? (terminalState is null ? StepState.Running : StepState.Success);

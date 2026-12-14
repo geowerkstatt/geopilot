@@ -28,7 +28,7 @@ public class OpaqueTokenOptions : AuthenticationSchemeOptions
     public IntrospectionAuthMethod? IntrospectionAuthMethod { get; set; }
 
     /// <summary>
-    /// Gets or sets the expected audience of the token.
+    /// Gets or sets the audience the introspection response must contain in <c>aud</c>.
     /// </summary>
     public string Audience { get; set; } = string.Empty;
 
@@ -71,6 +71,11 @@ public class OpaqueTokenOptions : AuthenticationSchemeOptions
         if (string.IsNullOrWhiteSpace(ConfidentialClientSecret))
         {
             throw new InvalidOperationException("Auth:ConfidentialClientSecret is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(Audience))
+        {
+            throw new InvalidOperationException("Auth:Audience is required.");
         }
     }
 }

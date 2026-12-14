@@ -146,6 +146,9 @@
 - After _Start processing_, the delivery view stays on the mandate step with a loading button until the job has been accepted, and only then opens the processing step with all its steps. If the start fails, the error shows on the mandate step, where processing can be started again.
 - A condition without `expression`, or with an empty one, prevents the application from starting, with the error `ConditionConfig (Expression): Condition Expression is required.`. geopilot used to accept such a condition at start. Pipeline definitions have to add the missing expression before the update.
 - A start whose pipeline cannot be created, for example because the constructor of a processor throws, is answered with `202` and the ID of its job, in the web (`POST api/v2/processing`) as in the machine delivery (`POST api/v1/submission`, `POST api/v1/submission/multipart`). The response already reports the job as `failed` with the notice for a technical error, exactly like every later status query, so clients handle a failed job in one way only. Until now such a start was answered with `400` or `500`. In the web, a mandate whose pipeline is not in the pipeline definition is refused with `400` before anything starts.
+- The status, downloads and visualizations of a processing run that a signed-in person or machine client started are available only to whoever started it and to administrators; anybody else gets the answer for an unknown job. A run started without signing in, on a public mandate, stays available with its job ID. Only whoever started a run can create its delivery.
+- A precursor delivery that a mandate requires is asked for only once the supplier has a delivery to choose from, so the first delivery of a series goes without one, in the delivery view as well.
+- With opaque access tokens, `Auth:Audience` is required, and the introspection response must contain it in `aud`. geopilot does not start without it.
 
 ### Removed
 
@@ -197,6 +200,8 @@
 - After restoring an older database, geopilot no longer deletes the files of deliveries created after the backup. It keeps them and logs a warning with their job IDs at every cleanup run, the first at startup, and does the same for deliveries whose files are missing. See _Löschen von Lieferungen_ in the README.
 - A machine delivery that sends its files with the request (`POST api/v1/submission/multipart`, installations without an object storage) no longer loses files when the cleanup runs during the transfer. A running transfer counts against `Upload:MaxActiveJobs` from its start.
 - The Content Security Policy of the application forbids web workers (`worker-src 'none'`), which geopilot does not use. Before, workers fell under `script-src`, whose `'strict-dynamic'` does not limit where a worker is loaded from.
+- A delivery can name as its precursor only a delivery of the mandate that belongs to an organisation of the mandate its own supplier is a member of, and the delivery view offers only these. A delivery belongs to the organisations of its mandate that its supplier, a person or a machine client, was a member of when it was made, and keeps them when memberships change later. On update, each existing delivery gets the organisations of its mandate its supplier is a member of at that time. A delivery whose supplier is in none of them gets the organisation of its mandate if the mandate is not public and has only that one; otherwise it gets none and is no longer offered as precursor.
+- geopilot no longer creates the delivery of a machine delivery when the person or machine client that submitted it has been deactivated since. The attempt reports the refusal, and the execution protocol records it like any other.
 
 ## v3.0.341 - 2026-06-17
 

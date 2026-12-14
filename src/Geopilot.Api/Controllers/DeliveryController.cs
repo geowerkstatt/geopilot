@@ -107,6 +107,7 @@ public class DeliveryController : ControllerBase
     /// <summary>
     /// The refusals that can meet a run whose data allow a delivery its starter may make. The others say that the run
     /// does not allow one (or not yet), or that it was delivered already, which the protocol shows without a reason.
+    /// The run of another is not the caller's to record on.
     /// </summary>
     private static bool IsRefusalToRecord(DeliveryCreationStatus status) => status
         is DeliveryCreationStatus.JobNotFound
@@ -135,6 +136,7 @@ public class DeliveryController : ControllerBase
         switch (result.Status)
         {
             case DeliveryCreationStatus.JobNotFound:
+            case DeliveryCreationStatus.JobStartedByAnother:
             case DeliveryCreationStatus.MandateNotDeliverable:
                 return NotFound(result.Message);
 
@@ -189,7 +191,8 @@ public class DeliveryController : ControllerBase
 
         var deliveries = context.Deliveries
             .AsNoTracking()
-            .Where(d => d.Mandate != null && d.Mandate.Id == mandateId);
+            .Where(d => d.Mandate != null && d.Mandate.Id == mandateId)
+            .FilterDeliveriesVisibleTo(Supplier.ForUser(user.Id));
 
         var result = await deliveries.ToSummaries().ToListAsync();
         return Ok(result);

@@ -155,7 +155,7 @@ public class SubmissionController : ControllerBase
             return ValidationProblem(ModelState);
 
         var fields = new DeliveryFields(request.PartialDelivery, request.PrecursorDeliveryId, request.Comment, request.Metadata, clientReference);
-        var fieldErrors = await ValidateDeliveryFieldsAsync(mandate.Id, fields, cancellationToken);
+        var fieldErrors = await ValidateDeliveryFieldsAsync(mandate, fields, supplier, cancellationToken);
         if (fieldErrors.Count > 0)
         {
             foreach (var fieldError in fieldErrors)
@@ -402,16 +402,16 @@ public class SubmissionController : ControllerBase
             .Select(d => (int?)d.Id)
             .FirstOrDefaultAsync();
 
-    private async Task<Dictionary<string, string[]>> ValidateDeliveryFieldsAsync(int mandateId, DeliveryFields fields, CancellationToken cancellationToken)
+    private async Task<Dictionary<string, string[]>> ValidateDeliveryFieldsAsync(Mandate mandate, DeliveryFields fields, Supplier supplier, CancellationToken cancellationToken)
     {
-        // The precursor is looked up among the deliveries of the mandate, which the key lookup does not load.
-        var mandate = await context.Mandates
+        // shortcut: loads every delivery of the mandate the supplier sees; a lookup by id and an existence check
+        // once mandates collect thousands.
+        var visibleDeliveries = await context.Deliveries
             .AsNoTracking()
-            .Include(m => m.Deliveries)
-            .SingleAsync(m => m.Id == mandateId, cancellationToken);
-
-        var precursor = mandate.Deliveries.SingleOrDefault(d => d.Id == fields.PrecursorDeliveryId);
-        return DeliveryFieldValidator.Validate(mandate, fields, precursor);
+            .Where(d => d.Mandate.Id == mandate.Id)
+            .FilterDeliveriesVisibleTo(supplier)
+            .ToListAsync(cancellationToken);
+        return DeliveryFieldValidator.Validate(mandate, fields, visibleDeliveries);
     }
 
     /// <summary>
@@ -557,7 +557,7 @@ public class SubmissionController : ControllerBase
         if (!ModelState.IsValid)
             return (null, null, ValidationProblem(ModelState));
 
-        var fieldErrors = await ValidateDeliveryFieldsAsync(mandate.Id, deliveryFields, cancellationToken);
+        var fieldErrors = await ValidateDeliveryFieldsAsync(mandate, deliveryFields, supplier, cancellationToken);
         if (fieldErrors.Count > 0)
         {
             foreach (var fieldError in fieldErrors)

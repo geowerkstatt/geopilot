@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json.Serialization;
 
 namespace Geopilot.Api.Models;
 
@@ -53,6 +54,13 @@ public class Delivery
     /// The mandate the delivery fulfills.
     /// </summary>
     public Mandate Mandate { get; set; } = null!;
+
+    /// <summary>
+    /// The organisations of the <see cref="Mandate"/> its supplier was a member of when the delivery was made. The
+    /// delivery belongs to them and stays with them when memberships change later.
+    /// </summary>
+    [JsonIgnore]
+    public List<Organisation> Organisations { get; set; } = [];
 
     /// <summary>
     /// Assets delivered or created by the validation and delivery process.
