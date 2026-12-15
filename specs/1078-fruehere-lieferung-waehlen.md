@@ -25,13 +25,13 @@ Die Antworten bekommt die Pipeline über eine Überladung von `IPipeline.Run`, n
 
 In Conditions ist `[start_input.id]` die Datei oder `null` (`PipelineExtensions.ToExpressionParameters`), ohne dass geopilot die Datei holt. Die Doku nennt nur `== null` und `!= null`, wie bei Dateien aus Schritten. Bei den Werten einer Condition zeigt das Protokoll eine Datei mit ihrem Dateinamen statt dem Klassennamen, auch bei Dateien aus Schritten (`PipelineStep.RenderValue`).
 
-**Auswahl.** `GET api/v1/mandate/{id}/startinputs` liefert die Starteingaben der Pipeline des Mandats mit Id, Typ und Anzeigenamen. Für `previous_delivery_asset_select` kommen die wählbaren Lieferungen dazu, höchstens die 20 neuesten mit passender Datei. Jede hat Id, Datum und ihre passenden Dateien mit Asset-Id und Dateinamen. Wählbar ist eine nicht gelöschte Lieferung zum selben Mandat, nach derselben Regel wie der Vorgänger (`FilterDeliveriesVisibleTo`).
+**Auswahl.** `GET api/v1/mandate/{id}/startinputs` liefert die Starteingaben der Pipeline des Mandats mit Id, Typ und Anzeigenamen. Für `previous_delivery_asset_select` kommen alle wählbaren Lieferungen mit passender Datei dazu, die neueste zuerst. Jede hat Id, Datum und ihre passenden Dateien mit Asset-Id und Dateinamen. Wählbar ist eine nicht gelöschte Lieferung zum selben Mandat, nach derselben Regel wie der Vorgänger (`FilterDeliveriesVisibleTo`).
 
 Die Regel ist bewusst offen. Ein Mitglied liest über einen Schritt auch Dateien aus Lieferungen seiner Kolleginnen und Kollegen, auch erzeugte, die nie zum Download angeboten wurden. Ist ein Lieferant in mehreren Organisationen des Mandats, zählt seine Lieferung für alle. Beides ist erwünscht. Wer es trennen will, nutzt ein Konto pro Organisation.
 
 Ohne Anmeldung ist die Liste leer. Ein Maschinen-Client gilt wie in der Mandatsübersicht als anonym. Darf der Aufrufer für das Mandat keine Verarbeitung starten (`GetMandateForSupplierAsync`), antwortet der Endpunkt mit 404, wie die Auswahl des Vorgängers bei einem fremden Mandat. So verrät er keine nicht öffentlichen Mandate.
 
-Die Grenze von 20 weicht von ADR 0018 ab, das alle erlaubten Antworten anbietet. Sie hält Antwort und Auswahl klein, wo ein Mandat viele Lieferungen hat. Der Start prüft sie nicht.
+Als `shortcut:` markiert: Der Endpunkt liefert alle wählbaren Lieferungen auf einmal, ohne Paging. Das braucht es erst, wenn eine Organisation in einem Mandat sehr viele Lieferungen hat.
 
 **Wizard.** Nach der Wahl des Mandats ruft der Wizard die Starteingaben ab und fragt unter dem Mandat in zwei Stufen nach Lieferung und Datei. Vorausgewählt ist die neueste Lieferung und, wenn sie genau eine passende Datei hat, diese Datei. Hat sie mehrere, wählt der Lieferant selbst. Das weicht vom Issue ab, das immer eine Datei vorauswählt: Eine beliebige von mehreren könnte unbemerkt die falsche sein. Gibt es nichts zu wählen, zeigt der Wizard einen Hinweis. Feste Texte bleiben neutral («Lieferung», «Datei»), den Zweck nennt der Anzeigename aus der Pipeline.
 
@@ -66,7 +66,7 @@ Als `shortcut:` markiert: Den Hash rechnet geopilot beim Lesen nicht nach, wie h
   - Eine Kollegin derselben Organisation kann die Lieferung ihres Kollegen wählen.
   - Nicht wählbar sind Lieferungen anderer Organisationen, anderer Mandate und gelöschte.
   - Eine Lieferung, die mit einer anderen Pipeline, aber demselben liefernden Schritt lief, ist wählbar.
-  - Das Fehlerprotokoll eines Validierungsschritts steht nicht zur Wahl, und Lieferungen ohne passende Datei zählen nicht zu den 20.
+  - Das Fehlerprotokoll eines Validierungsschritts steht nicht zur Wahl, und Lieferungen ohne passende Datei fehlen in der Liste.
   - Ohne Anmeldung und als Maschinen-Client ist die Liste leer, und ein Start mit Antwort ergibt 400. Ein Mandat, für das der Aufrufer nicht starten darf, ergibt 404.
   - Ein fremdes und ein erfundenes Asset ergeben dieselbe Antwort.
 - Ein nach dem Start gelöschtes Asset lässt den Schritt scheitern.
