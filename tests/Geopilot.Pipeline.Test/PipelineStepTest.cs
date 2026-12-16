@@ -1316,16 +1316,19 @@ public class PipelineStepTest
         public LocalizedText? Message { get; init; }
 
         public IEnumerable<string>? Names { get; init; }
+
+        public IPipelineFile? File { get; init; }
     }
 
     [TestMethod]
-    public async Task ConditionEvaluationRendersLocalizedTextAndLazySequences()
+    public async Task ConditionEvaluationRendersLocalizedTextLazySequencesAndFiles()
     {
         var inputs = SingleUploadInput();
         var previousResult = new RenderingStepResult
         {
             Message = new LocalizedText(new Dictionary<string, string> { ["de"] = "Fehler", ["en"] = "Error" }),
             Names = new[] { "a", "b" }.Select(name => name),
+            File = new PipelineFile("never-read.xtf", "previous.xtf"),
         };
         var pipelineContext = ContextWith(
             ("upload", new MockPipelineProcessSingleInputResult { OutputData = "some_data" }),
@@ -1336,7 +1339,7 @@ public class PipelineStepTest
             {
                 SkipConditions = new List<ConditionConfig>
                 {
-                    new ConditionConfig { Expression = "[prev.Message] != null && [prev.Names] != null" },
+                    new ConditionConfig { Expression = "[prev.Message] != null && [prev.Names] != null && [prev.File] != null" },
                 },
             },
         };
@@ -1358,6 +1361,7 @@ public class PipelineStepTest
         var evaluation = pipelineStep.ConditionEvaluations.Single();
         Assert.AreEqual("de: Fehler, en: Error", evaluation.Parameters["prev.Message"], "a LocalizedText renders per language, not as a CLR type name.");
         Assert.AreEqual("<2 items>", evaluation.Parameters["prev.Names"], "a lazy sequence renders as its count, not as a CLR type name.");
+        Assert.AreEqual("previous.xtf", evaluation.Parameters["prev.File"], "a file renders as its file name, not as a CLR type name.");
     }
 
     private class MockPipelineProcessSynchronousException

@@ -368,6 +368,7 @@ internal sealed class PipelineStep : IPipelineStep
         null => null,
         string text => Truncate(text),
         LocalizedText localized => Truncate(string.Join(", ", localized.Languages.Select(language => $"{language}: {localized[language]}"))),
+        IPipelineFile file => Truncate(file.OriginalFileName),
         Array array => $"<{array.Length} items>",
         System.Collections.ICollection collection => $"<{collection.Count} items>",
 
