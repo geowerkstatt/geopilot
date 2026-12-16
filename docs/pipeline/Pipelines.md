@@ -15,6 +15,7 @@ Alle [Pipelines](../../GLOSSARY.md#pipeline) stehen in einer gemeinsamen Pipelin
 
 - __Prozesse__: Eine Liste von möglichen Prozessen (processes), die in den Schritten (steps) verwendet werden können. Jeder Prozess hat eine eindeutige Identifikation (ID), über die er in den Schritten referenziert werden kann. Ein Prozess kann dabei in mehreren Schritten verwendet werden. Ein Prozess kann eine Standardkonfiguration haben, welche in den Schritten überschrieben werden kann. Jeder Prozess muss die Klasse, welche die Logik des Prozesses enthält, definieren.
 - __Pipelines__: Eine Liste von Pipelines, welche die Verarbeitungsschritte beschreibt, die sequenziell ausgeführt werden. Jede Pipeline hat eine eindeutige Identifikation (ID) und eine Liste von Schritten.
+  - __Starteingaben__: Optional. Was die Pipeline beim Start einer Verarbeitung verlangt und weder aus dem Upload noch aus der Definition kommt, etwa eine Datei einer früheren Lieferung, siehe [Starteingaben](#starteingaben).
   - __Schritte__: Eine Liste von Schritten, die in der Pipeline ausgeführt werden. Jeder Schritt hat eine innerhalb der Pipeline eindeutige Identifikation (ID). Des Weiteren definiert der Schritt, wie er an seine Daten kommt und wie er seine Ergebnisse zur Verfügung stellt. Eine Referenz auf einen Prozess definiert die Logik des Schrittes, welche ausgeführt wird. Die Konfiguration des Schrittes überschreibt die Standardkonfiguration des Prozesses, und definiert somit die spezifische Logik des Schrittes.
 
 ## Wer darf eine Pipeline ausführen?
@@ -56,7 +57,7 @@ Der Status der Pipeline ergibt sich aus den Stati der Schritte.
 
 ### Datenfluss in der Pipeline
 
-Ein Schritt und somit auch ein Prozess kann 1-n Inputs und 1-n Outputs haben. Die Inputs eines Schrittes werden von vorherigen Schritten bezogen. Ein Input kann zudem die hochgeladenen Dateien über `${upload()}` beziehen. Ebenso kann ein Input über eine Datei-Referenz `${file(pfad)}` eine Datei aus dem konfigurierten Ressourcen-Verzeichnis beziehen. Die Outputs eines Schrittes sind implizit alle öffentlichen, lesbaren Properties seines Prozess-Ergebnisses; sie stehen den darauffolgenden Schritten unter ihrem Property-Namen (PascalCase) zur Verfügung, ohne einzeln deklariert werden zu müssen.
+Ein Schritt und somit auch ein Prozess kann 1-n Inputs und 1-n Outputs haben. Die Inputs eines Schrittes werden von vorherigen Schritten bezogen. Ein Input kann zudem die hochgeladenen Dateien über `${upload()}` beziehen. Ebenso kann ein Input über eine Datei-Referenz `${file(pfad)}` eine Datei aus dem konfigurierten Ressourcen-Verzeichnis beziehen. Über `${start_input(id)}` bezieht ein Input eine [Starteingabe](#starteingaben). Die Outputs eines Schrittes sind implizit alle öffentlichen, lesbaren Properties seines Prozess-Ergebnisses; sie stehen den darauffolgenden Schritten unter ihrem Property-Namen (PascalCase) zur Verfügung, ohne einzeln deklariert werden zu müssen.
 
 Die Daten der Schritte werden in einem Pipeline-Context akkumuliert. Die Schritte beziehen ihren Input von diesem Pipeline-Context. Downloads und Visualisierungen stehen bereit, sobald der jeweilige Schritt abgeschlossen ist. Die Dateien für die Datenlieferung werden erst am Ende der Pipeline-Ausführung bereitgestellt, und nur wenn die [Lieferung](../../GLOSSARY.md#lieferung) möglich ist. Welche Behandlung eine Ausgabe erhält, wird über `output_actions` gesteuert: dort wird einer Result-Property über ihren Namen eine oder mehrere Actions zugewiesen. Die folgenden Actions können definiert werden:
 
@@ -178,6 +179,7 @@ pipelines:
 - `pipelines`: Liste von [Pipelines](../../GLOSSARY.md#pipeline), welche die Verarbeitungsschritte beschreiben.
   - `pipelines[0].id`: Eindeutige ID der Pipeline, welche zur Ausführung der Pipeline verwendet wird. Diese ID wird als Referenz im Mandat verwendet, um die Berechtigung zur Ausführung der Pipeline zu regeln.
   - `pipelines[0].display_name`: Anzeigename der Pipeline, der in der Benutzeroberfläche verwendet wird. Wir übersetzen üblicherweise die folgenden Sprachen: Deutsch 'de', Englisch 'en', Französisch 'fr' und Italienisch 'it'.
+  - `pipelines[0].start_inputs`: Optional. Die [Starteingaben](#starteingaben) der Pipeline. Dieses Beispiel hat keine.
   - `pipelines[0].steps`: Liste der Schritte, die in der Pipeline ausgeführt werden. In diesem Beispiel ist der erste Schritt (`steps[0]`) der XTF Matcher, welcher die hochgeladenen Dateien filtert, und der zweite Schritt (`steps[1]`) die XTF Validierung.
     - `pipelines[0].steps[X].id`: ID des Schrittes. Diese ID muss für jeden Schritt innerhalb einer Pipeline eindeutig sein. In diesem Beispiel ist die ID des Matcher-Schrittes `xtf_matching` und die ID des Validierungsschrittes `validation`.
     - `pipelines[0].steps[X].display_name`: Anzeigename des Schrittes, der in der Benutzeroberfläche verwendet wird. Wir übersetzen üblicherweise die folgenden Sprachen: Deutsch 'de', Englisch 'en', Französisch 'fr' und Italienisch 'it'.
@@ -189,11 +191,90 @@ pipelines:
       - Mehrere Quellen auf denselben Parameter: Als Wert kann eine YAML-Liste von Einträgen (Referenzen und/oder Literale) angegeben werden, welche zu einem einzigen Parameter zusammengeführt werden. Bei einem Listen-Parameter (Array bzw. `params`) trägt jede Quelle ihre Werte bei. Bei einem **einwertigen** Parameter werden die Quellen genauso zusammengeführt, es muss danach aber genau ein Wert übrig bleiben: Quellen, die nichts liefern (eine leere Liste, ein `null` oder ein übersprungener Schritt), zählen nicht mit, und bleiben zwei oder mehr Werte übrig, schlägt der Schritt fehl. Das gilt auch für mehr als zwei Quellen; die Definition muss dann aber selbst dafür sorgen, dass höchstens eine davon einen Wert liefert, denn geprüft wird das erst zur Laufzeit. Damit lässt sich "die Datei kommt aus der einen **oder** der anderen Quelle" ausdrücken, ohne den Parameter auf eine Liste umzustellen.
       - Referenz auf einen übersprungenen Schritt: Ein übersprungener Schritt (siehe [PRE-Condition](#pre-condition)) führt keinen Prozess aus und liefert deshalb keinen Wert. Eine Referenz darauf ist trotzdem erlaubt und steuert einfach nichts bei: In einer Liste von Quellen entfällt der Eintrag, bei einem Listen-Parameter als einzige Quelle bleibt der Parameter leer, und bei einem einzelnen Parameter wird `null` übergeben, sofern der Parameter das zulässt. Damit lässt sich ein optionaler Zwischenschritt abbilden, ohne die nachfolgenden Schritte zu verdoppeln: Ein Entpack-Schritt wird übersprungen, wenn kein Archiv geliefert wurde, und der nachfolgende Schritt bezieht seine Dateien aus dem Upload **und** aus dem entpackten Archiv. Lässt ein einzelner Parameter kein `null` zu, schlägt der Schritt weiterhin fehl, mit einer Meldung, die den übersprungenen Schritt benennt.
       - Datei-Referenz: Als Wert kann eine Datei aus dem konfigurierten Ressourcen-Verzeichnis in der Form `${file(pfad)}` referenziert werden. Der Pfad ist relativ zum Ressourcen-Verzeichnis (Appsettings `Storage:ResourcesDirectory`), muss innerhalb dieses Verzeichnisses liegen (kein absoluter Pfad, keine `..`-Segmente) und wird dem Prozessparameter als `IPipelineFile` übergeben. Damit lässt sich eine konstante Datei (z.B. eine Vorlage oder eine Nachschlagetabelle) direkt injizieren, ohne dass ein vorheriger Schritt sie bereitstellen muss. Das Ressourcen-Verzeichnis wird vom Deployment bereitgestellt (z.B. als Volume gemountet).
+      - Starteingabe: `${start_input(id)}` nennt eine [Starteingabe](#starteingaben) derselben Pipeline. Mit Antwort ist der Wert ihre Datei. Ohne Antwort steuert sie nichts bei, wie ein übersprungener Schritt.
     - `pipelines[0].steps[X].output_actions`: Optional. Weist einzelnen Result-Properties des Prozesses eine oder mehrere Actions zu. Die Outputs selbst müssen nicht deklariert werden: alle öffentlichen Properties des Prozess-Ergebnisses stehen den nachfolgenden Schritten implizit unter ihrem Property-Namen zur Verfügung. `output_actions` wird nur benötigt, wenn eine Property zusätzlich behandelt werden soll (herunterladbar, in der [Lieferung](../../GLOSSARY.md#lieferung), als Statusnachricht oder als Visualisierung). In diesem Beispiel werden vom Validierungsschritt (`steps[1]`) die Properties `ErrorLog` und `XtfLog` je zum Download bereitgestellt.
       - `pipelines[0].steps[X].output_actions[X].property`: Der Name der Result-Property des Prozesses (PascalCase), auf welche die Actions angewendet werden.
       - `pipelines[0].steps[X].output_actions[X].actions`: Die Liste der Actions für diese Property. Es kann eine oder mehrere Actions geben (z.B. `Download` und `Delivery` gemeinsam). Die Lieferung beinhaltet nur Dateien, welche explizit von einem Schritt als `Delivery`-Action bereitgestellt werden (siehe `Delivery` im [Datenfluss in der Pipeline](#datenfluss-in-der-pipeline)).
 - `channels`: Optional. Liste von [Kanälen](../../GLOSSARY.md#kanal), welche in den [Reaktionen](../../GLOSSARY.md#reaktion) unter `reaction_sets` verwendet werden können, siehe [Reaktionen nach dem Abschluss](#reaktionen-nach-dem-abschluss).
 - `reaction_sets`: Optional. [Reaktions-Sätze](../../GLOSSARY.md#reaktions-satz), die laufen, sobald eine Lieferung nicht mehr zurückgezogen werden kann, siehe [Reaktionen nach dem Abschluss](#reaktionen-nach-dem-abschluss).
+
+## Starteingaben
+
+Eine [Starteingabe](../../GLOSSARY.md#starteingabe) steht beim Start einer [Verarbeitung](../../GLOSSARY.md#verarbeitung) fest, kommt aber weder aus dem Upload noch aus der Definition. Die Pipeline deklariert sie unter `start_inputs`, und ein Schritt liest sie mit `${start_input(id)}` als Input. Das folgende Beispiel vergleicht den Upload mit einer Datei einer früheren [Lieferung](../../GLOSSARY.md#lieferung). Ohne gewählte Datei überspringt es den Vergleich.
+
+```yaml
+processes:
+  - id: xtf_matcher
+    implementation: Geopilot.Pipeline.Processes.Matcher.XtfMatcher.XtfMatcherProcess
+    default_config:
+      fileExtensions:
+        - xtf
+  - id: xtf_diff
+    implementation: Geopilot.Pipeline.Processes.XtfDiff.XtfDiffProcess
+pipelines:
+  - id: xtf_diff_previous_delivery
+    display_name:
+      de: XTF-Vergleich mit einer früheren Lieferung
+      en: XTF comparison with a previous delivery
+    start_inputs:
+      - id: previous_state
+        type: previous_delivery_asset_select
+        display_name:
+          de: Früherer Stand
+          en: Previous state
+          fr: État précédent
+          it: Stato precedente
+        config:
+          fileExtensions:
+            - xtf
+          deliveringStep: xtf_matching
+    steps:
+      - id: xtf_matching
+        display_name:
+          de: XTF-Zuordnung
+          en: XTF matching
+        process_id: xtf_matcher
+        input:
+          files: "${upload()}"
+        output_actions:
+          - property: XtfFiles
+            actions:
+              - Delivery
+      - id: comparison
+        display_name:
+          de: Vergleich
+          en: Comparison
+        process_id: xtf_diff
+        conditions:
+          pre:
+            skip_conditions:
+              - expression: "[start_input.previous_state] == null"
+                message:
+                  de: "Übersprungen, weil kein früherer Stand gewählt ist."
+                  en: "Skipped because no previous state was selected."
+        input:
+          oldXtf: "${start_input(previous_state)}"
+          newXtf: "${step_output(xtf_matching.XtfFiles)}"
+        output_actions:
+          - property: Diff
+            actions:
+              - Download
+```
+
+- `start_inputs[X].id`: Die ID der Starteingabe, eindeutig in der Pipeline. Schritte und Conditions nennen die Starteingabe mit dieser ID.
+- `start_inputs[X].type`: Der Typ. Er bestimmt, wer antwortet, welche Antworten erlaubt sind und welchen Wert ein Schritt bekommt. geopilot kennt den Typ `previous_delivery_asset_select`: eine Datei einer früheren Lieferung zum selben Mandat.
+- `start_inputs[X].display_name`: Der Anzeigename, in den Sprachen wie bei Schritten.
+- `start_inputs[X].config`: Optional. Die Schlüssel legt der Typ fest, geschrieben werden sie wie in `default_config`. Bei `previous_delivery_asset_select` filtern sie, welche Dateien einer Lieferung zur Wahl stehen. Die Filter gelten zusammen, und ein leerer Filter schränkt nichts ein:
+  - `fileExtensions`: Die erlaubten Endungen, ohne Punkt. Gross- und Kleinschreibung zählt nicht.
+  - `deliveringStep`: Ein Schritt derselben Pipeline, der Dateien in die Lieferung gibt (Action `Delivery`). Zur Wahl stehen nur Dateien, die dieser Schritt in der früheren Lieferung geliefert hat. Es zählt die ID des Schritts, auch wenn die frühere Lieferung mit einer anderen Pipeline lief. Lieferungen ohne [Protokoll](../../GLOSSARY.md#protokoll) fallen damit weg.
+
+Mit Antwort bekommt ein Schritt die Datei als `IPipelineFile`. geopilot holt sie erst, wenn ein Schritt sie liest, und jeder Schritt bekommt seine eigene Kopie. Der Schritt scheitert, wenn die Datei dann nicht mehr da ist, etwa weil die Lieferung gelöscht wurde.
+
+Ohne Antwort hat eine Starteingabe keinen Wert und verhält sich wie ein übersprungener Schritt: In einer Liste von Quellen entfällt sie, und ein einzelner Parameter bekommt `null`, wenn er es zulässt. Sonst scheitert der Schritt mit einer Meldung, die die Starteingabe nennt.
+
+Eine Condition sieht eine Starteingabe als `[start_input.id]`, also ihre Datei oder `null`. Wie bei Dateien aus Schritten sind nur `== null` und `!= null` vorgesehen. Die Condition holt die Datei nicht. Kein Schritt darf die ID `start_input` haben, denn Conditions verweisen so auf Starteingaben.
+
+Heute übergibt nur ein Plugin-Test Antworten, siehe [Integrationstests im Plugin-Repository](pluginSystem.md#integrationstests-im-plugin-repository). Eine Verarbeitung läuft ohne Antworten, ihre Schritte bekommen aus einer Starteingabe also nie eine Datei.
 
 ## Schreibhilfe im Editor
 
@@ -236,6 +317,11 @@ Zum Programmstart wird validiert, ob die [Pipeline-Definition](../../GLOSSARY.md
 - Ein als Literal geschriebener Input-Wert muss sich in den Typ des Zielparameters konvertieren lassen.
 - Eine Datei-Referenz `${file(pfad)}` muss einen relativen Pfad ohne `..`-Segmente verwenden, so dass sie nicht aus dem Ressourcen-Verzeichnis ausbrechen kann.
 - Der Zielparameter einer Datei-Referenz muss ein `IPipelineFile` (oder eine Liste davon) entgegennehmen, und die referenzierte Datei muss im konfigurierten Ressourcen-Verzeichnis vorhanden sein.
+- Jede [Starteingabe](#starteingaben) einer Pipeline braucht eine eindeutige ID, einen Typ, den geopilot kennt, und einen Anzeigenamen. Ihre `config` darf nur Schlüssel ihres Typs enthalten.
+- Bei einer Starteingabe nennt `fileExtensions` Endungen ohne Punkt, und `deliveringStep` nennt einen Schritt derselben Pipeline, der eine Property mit der Action `Delivery` taggt.
+- Eine Input-Referenz `${start_input(id)}` und ein Parameter `[start_input.id]` in einer Condition müssen eine Starteingabe derselben Pipeline nennen. Kein Schritt darf die ID `start_input` haben.
+- Jede Starteingabe muss ein Schritt mit `${start_input(id)}` als Input lesen. Eine Starteingabe, die nur eine Condition nennt, lehnt geopilot ab, denn niemand läse die Antwort.
+- Der Zielparameter einer Starteingabe vom Typ `previous_delivery_asset_select` muss ein `IPipelineFile` (oder eine Liste davon) entgegennehmen.
 - Jede Condition muss eine nicht leere `expression` haben.
 - Innerhalb der `output_actions` eines Schrittes darf dieselbe `property` nicht mehrfach vorkommen.
 - Ein Schritt darf höchstens eine Property mit der Action `StatusMessage` taggen.
@@ -483,7 +569,7 @@ pipelines:
 
 ### Syntax der Expressions
 
-Als Basis dient [NCalc](https://ncalc.github.io/ncalc/articles/index.html). Dabei muss beachtet werden, dass die Expression ein Boolscher Ausdruck sein muss, welcher bei der Auswertung entweder zu `true` oder `false` ausgewertet wird. Es können dabei die Resultate von vorherigen Schritten referenziert werden, indem auf die Schritt-ID (`steps.id`) und den Property-Namen des Outputs (`step.PropertyName`) verwiesen wird. Diese referenzierten Parameter können dann in der Expression verwendet werden, um die Condition zu definieren. Parameter werden dabei in eckigen oder geschweiften Klammern referenziert (`[step.result]` oder `{step.result}`).
+Als Basis dient [NCalc](https://ncalc.github.io/ncalc/articles/index.html). Dabei muss beachtet werden, dass die Expression ein Boolscher Ausdruck sein muss, welcher bei der Auswertung entweder zu `true` oder `false` ausgewertet wird. Es können dabei die Resultate von vorherigen Schritten referenziert werden, indem auf die Schritt-ID (`steps.id`) und den Property-Namen des Outputs (`step.PropertyName`) verwiesen wird. Diese referenzierten Parameter können dann in der Expression verwendet werden, um die Condition zu definieren. Parameter werden dabei in eckigen oder geschweiften Klammern referenziert (`[step.result]` oder `{step.result}`). Eine [Starteingabe](#starteingaben) heisst in einer Condition `[start_input.id]`.
 
 Folgende Syntax-Elemente können in den Expressions verwendet werden:
 
@@ -508,6 +594,7 @@ Zusätzlich zu den Standard-NCalc-Funktionen stellt geopilot folgende eigene Fun
 - Bedingung Klammern: `[validation.ValidationSuccessful] == true && ([validation.ErrorLog] == null || [validation.XtfLog] == null)`
 - Anzahl Elemente prüfen: `Length([xtf_matching.XtfFiles]) == 1`
 - Kombination mit Length: `Length([xtf_matching.XtfFiles]) > 0 && [validation.ValidationSuccessful] == true`
+- Starteingabe ohne Antwort: `[start_input.previous_state] == null`
 
 ### Conditions auf Schritten
 

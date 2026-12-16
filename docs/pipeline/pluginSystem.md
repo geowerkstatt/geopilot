@@ -262,6 +262,18 @@ Ein Test gegen die produktive Definition prüft die Verdrahtung, wie sie beim Ku
 
 Hat der zu testende Schritt höchstens einen Datei-Input, lässt er sich aus dem Upload speisen (`someInput: "${upload()}"`) und über `pipeline.Run(uploadFiles, ct)` ausführen. Dann muss gar kein Ergebnis eines Vorgängerschritts gestellt werden. Bei mehreren Datei-Inputs geht das nicht, weil `${upload()}` allen verdrahteten Parametern dieselbe Liste reicht; dort führt `${file(...)}` mit einem auf die Testfixtures gesetzten `ResourcesDirectory` zum selben Ziel.
 
+Der Test übergibt die Antwort auf eine [Starteingabe](Pipelines.md#starteingaben) neben dem Upload an `Run`. So bekommt etwa ein Diff seinen früheren Stand aus der Starteingabe und den neuen aus dem Upload. Eine Antwort nennt den Dateinamen und öffnet den Inhalt. Die Pipeline öffnet ihn erst, wenn ein Schritt die Datei liest:
+
+```csharp
+var answers = new Dictionary<string, StartInputAnswer>
+{
+    ["previous_state"] = new StartInputAnswer("previous.xtf", _ => Task.FromResult<Stream>(File.OpenRead("TestData/previous.xtf"))),
+};
+var context = await pipeline.Run(uploadFiles, answers, CancellationToken.None);
+```
+
+Ohne Antwort an `Run` hat die Starteingabe keinen Wert, und der Schritt bekommt nichts aus ihr.
+
 Ob ein `${step_output(...)}` auf eine existierende und typkompatible Eigenschaft des echten Result-Typs zeigt, lässt sich ohne Ausführung prüfen. `IPipelineFactory.ValidateDefinition()` beantwortet das statisch für die ganze Definition, also auch für Schritte, die der Test nicht mitlaufen lässt. Als Preflight vor dem Lauf:
 
 ```csharp
