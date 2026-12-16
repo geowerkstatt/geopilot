@@ -515,6 +515,7 @@ export const InputOrigin = {
   Upload: "upload",
   Configuration: "configuration",
   Binding: "binding",
+  StartInput: "startInput",
 } as const;
 
 export type InputOrigin = (typeof InputOrigin)[keyof typeof InputOrigin];

@@ -42,6 +42,7 @@ const inputOriginLabelKey: Record<InputOrigin, TranslationKey> = {
   [InputOrigin.Upload]: "inputOriginUpload",
   [InputOrigin.Configuration]: "inputOriginConfiguration",
   [InputOrigin.Binding]: "inputOriginBinding",
+  [InputOrigin.StartInput]: "inputOriginStartInput",
 };
 
 // A binding is recorded uncut and may hold the whole reference data mapping, so its value scrolls within this height.
