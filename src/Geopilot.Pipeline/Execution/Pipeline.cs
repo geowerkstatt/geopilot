@@ -1,4 +1,5 @@
-﻿using Geopilot.PipelineCore.Pipeline;
+﻿using Geopilot.Pipeline.Config;
+using Geopilot.PipelineCore.Pipeline;
 using Microsoft.Extensions.Logging;
 
 namespace Geopilot.Pipeline;
@@ -58,6 +59,8 @@ internal sealed class Pipeline : IPipeline
         => Steps.Select(step => step.AbandonedProcess).OfType<Task>().Where(process => !process.IsCompleted);
 
     private readonly string pipelineFileDirectory;
+
+    private readonly IReadOnlySet<string> startInputIds;
 
     /// <inheritdoc/>
     public string Id { get; }
@@ -142,13 +145,15 @@ internal sealed class Pipeline : IPipeline
     /// <param name="logger">The logger to use for logging.</param>
     /// <param name="pipelineDirectory">The directory for the pipeline to use for storing temporary files. The pipeline is responsible for cleaning up the temporary files during dispose.</param>
     /// <param name="jobId">The job id associated with the pipeline execution, used for logging and tracking purposes.</param>
+    /// <param name="startInputIds">The ids of the start inputs the pipeline declares.</param>
     private Pipeline(
         string id,
         LocalizedText displayName,
         List<IPipelineStep> steps,
         ILogger logger,
         string pipelineDirectory,
-        Guid jobId)
+        Guid jobId,
+        IReadOnlySet<string> startInputIds)
     {
         this.Id = id;
         this.DisplayName = displayName;
@@ -156,12 +161,25 @@ internal sealed class Pipeline : IPipeline
         this.pipelineFileDirectory = pipelineDirectory;
         this.logger = logger;
         this.JobId = jobId;
+        this.startInputIds = startInputIds;
     }
 
     /// <inheritdoc/>
-    public async Task<PipelineContext> Run(IReadOnlyList<IPipelineFile> files, CancellationToken cancellationToken)
+    public Task<PipelineContext> Run(IReadOnlyList<IPipelineFile> files, CancellationToken cancellationToken)
+        => Run(files, new Dictionary<string, StartInputAnswer>(), cancellationToken);
+
+    /// <inheritdoc/>
+    public async Task<PipelineContext> Run(IReadOnlyList<IPipelineFile> files, IReadOnlyDictionary<string, StartInputAnswer> startInputs, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(files);
+        ArgumentNullException.ThrowIfNull(startInputs);
+
+        var undeclared = startInputs.Keys.Where(id => !startInputIds.Contains(id)).ToList();
+        if (undeclared.Count > 0)
+            throw new ArgumentException($"The pipeline <{Id}> declares no start input with the id {string.Join(", ", undeclared.Select(id => $"<{id}>"))}.", nameof(startInputs));
+
+        // No step can have the id start_input, so the directory is never the working directory of a step.
+        var startInputDirectory = Path.Combine(pipelineFileDirectory, StartInputConfig.Keyword);
 
         logger.LogInformation("starting pipeline");
         var context = new PipelineContext()
@@ -169,6 +187,7 @@ internal sealed class Pipeline : IPipeline
             Upload = files,
             StepResults = new Dictionary<string, StepResult>(),
             OnStepInputsBound = this.OnStepInputsBound,
+            StartInputs = startInputs.ToDictionary(answer => answer.Key, answer => new StartInputFile(answer.Value, startInputDirectory)),
         };
 
         try
@@ -211,6 +230,7 @@ internal sealed class Pipeline : IPipeline
         private ILogger? logger;
         private string? pipelineDirectory;
         private Guid? jobId;
+        private IReadOnlySet<string> startInputIds = new HashSet<string>(StringComparer.Ordinal);
 
         public PipelineBuilder Id(string id)
         {
@@ -248,6 +268,12 @@ internal sealed class Pipeline : IPipeline
             return this;
         }
 
+        public PipelineBuilder StartInputIds(IEnumerable<string> startInputIds)
+        {
+            this.startInputIds = startInputIds.ToHashSet(StringComparer.Ordinal);
+            return this;
+        }
+
         public Pipeline Build()
         {
             if (id == null)
@@ -263,7 +289,7 @@ internal sealed class Pipeline : IPipeline
             if (jobId == null)
                 throw new InvalidOperationException("Pipeline JobId must be provided.");
 
-            return new Pipeline(id, displayName, steps, logger, pipelineDirectory, jobId.Value);
+            return new Pipeline(id, displayName, steps, logger, pipelineDirectory, jobId.Value, startInputIds);
         }
     }
 }

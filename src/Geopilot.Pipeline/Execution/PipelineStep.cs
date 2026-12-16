@@ -577,8 +577,8 @@ internal sealed class PipelineStep : IPipelineStep
 
     /// <summary>
     /// Describes what one source of a parameter yielded: a literal its text, a reference each element of what it
-    /// resolved to, spread one level like the binding spreads it. A reference to a skipped step yields nothing, which is
-    /// recorded as such.
+    /// resolved to, spread one level like the binding spreads it. A reference to a skipped step or to a start input
+    /// without an answer yields nothing, which is recorded as such.
     /// </summary>
     private async Task<IReadOnlyList<StepInput>> DescribeSourceAsync(string parameter, InputValue source, PipelineContext context, IReadOnlyDictionary<InputValue, (ReferenceResolution Resolution, object? Value)> resolved, CancellationToken cancellationToken)
     {
@@ -590,6 +590,7 @@ internal sealed class PipelineStep : IPipelineStep
             InputValue.StepOutputReference stepOutput => (InputOrigin.StepOutput, $"{stepOutput.StepId}.{stepOutput.OutputName}"),
             InputValue.FileReference file => (InputOrigin.Resource, file.RelativePath),
             InputValue.UploadReference => (InputOrigin.Upload, (string?)null),
+            InputValue.StartInputReference startInput => (InputOrigin.StartInput, startInput.Id),
             _ => throw new UnreachableException($"Input value kind <{source.GetType().Name}> is no source."),
         };
 
@@ -612,14 +613,19 @@ internal sealed class PipelineStep : IPipelineStep
 
     /// <summary>
     /// Describes a file the process is given. An uploaded file, also one an earlier step passed on unchanged, is left to
-    /// the host, which knows its declared size and hash, so describing it never fetches it. A file on the local disk
-    /// gets its size, and a resource or configured file also its hash, because those are files the deployment ships.
+    /// the host, which knows its declared size and hash, so describing it never fetches it. The file of a start input,
+    /// also passed on unchanged, gets the size and hash its answer states, without being fetched either. A file on the
+    /// local disk gets its size, and a resource or configured file also its hash, because those are files the deployment
+    /// ships.
     /// </summary>
     private async Task<StepInput> DescribeFileAsync(string parameter, InputOrigin origin, string? reference, IPipelineFile file, PipelineContext context, CancellationToken cancellationToken)
     {
         var fileOrigin = file.UnwrapOrigin();
         if (context.Upload.Contains(fileOrigin, ReferenceEqualityComparer.Instance))
             return new StepInput(parameter, origin, reference, InputKind.File, FileName: file.OriginalFileName, FromUpload: true);
+
+        if (fileOrigin is StartInputFile startInputFile)
+            return new StepInput(parameter, origin, reference, InputKind.File, FileName: file.OriginalFileName, Size: startInputFile.Answer.Size, Sha256: startInputFile.Answer.Sha256, FromUpload: false);
 
         var withHash = origin is InputOrigin.Resource or InputOrigin.Configuration;
         var (size, sha256) = fileOrigin is PipelineFile localFile
@@ -649,9 +655,10 @@ internal sealed class PipelineStep : IPipelineStep
     }
 
     /// <summary>
-    /// Resolves an input reference to its runtime value: an earlier step's output or a
-    /// <c>${file(...)}</c> resource. Input files are isolated per step via <see cref="CopyOnWriteFile"/>
-    /// in the underlying resolvers.
+    /// Resolves an input reference to its runtime value: an earlier step's output, a
+    /// <c>${file(...)}</c> resource, the upload or the file of a start input. Input files are isolated
+    /// per step via <see cref="CopyOnWriteFile"/>. A start input without an answer resolves as
+    /// <see cref="ReferenceResolution.Absent"/>, like the output of a skipped step.
     /// </summary>
     private ReferenceResolution TryResolveReference(PipelineContext context, InputValue reference, out object? value)
     {
@@ -666,6 +673,12 @@ internal sealed class PipelineStep : IPipelineStep
             case InputValue.UploadReference:
                 value = this.WrapInput(context.Upload);
                 return ReferenceResolution.Resolved;
+            case InputValue.StartInputReference startInput when context.StartInputs.TryGetValue(startInput.Id, out var startInputFile):
+                value = this.WrapInput(startInputFile);
+                return ReferenceResolution.Resolved;
+            case InputValue.StartInputReference:
+                value = null;
+                return ReferenceResolution.Absent;
             default:
                 value = null;
                 return ReferenceResolution.Unresolvable;

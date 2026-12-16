@@ -24,4 +24,10 @@ public class PipelineContext
     /// <see cref="IPipeline.OnStepInputsBound"/>.
     /// </summary>
     internal Func<IPipelineStep, IReadOnlyList<StepInput>, CancellationToken, Task>? OnStepInputsBound { get; init; }
+
+    /// <summary>
+    /// The files of the start inputs that have an answer, keyed by the id of the start input. A start input without an
+    /// answer is missing. Set by the pipeline run from the answers it was given.
+    /// </summary>
+    internal IReadOnlyDictionary<string, StartInputFile> StartInputs { get; init; } = new Dictionary<string, StartInputFile>();
 }
