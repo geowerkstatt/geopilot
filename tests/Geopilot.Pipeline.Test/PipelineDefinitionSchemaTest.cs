@@ -115,6 +115,8 @@ public class PipelineDefinitionSchemaTest
             schema[propertyType == typeof(string) ? "minLength" : "minItems"] = minLength.Length;
         if (member.GetCustomAttribute<RegularExpressionAttribute>() is { } regularExpression)
             schema["pattern"] = regularExpression.Pattern;
+        if (member.GetCustomAttribute<AllowedValuesAttribute>() is { } allowedValues)
+            schema["enum"] = new JsonArray([.. allowedValues.Values.OfType<string>().Select(value => (JsonNode?)value)]);
 
         // Suggests the implementations geopilot ships, while a class from a plugin stays valid.
         if (SuggestedImplementations.TryGetValue(key, out var implementations))

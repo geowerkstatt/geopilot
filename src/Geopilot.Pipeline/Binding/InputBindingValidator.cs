@@ -12,7 +12,8 @@ namespace Geopilot.Pipeline;
 /// against that step's result type whenever the type resolves, and left unchecked otherwise so a valid
 /// pipeline is never rejected for a type the loader cannot see. A <c>${file(path)}</c>
 /// reference is type checked against the parameter and, when the resources root is known, verified to
-/// exist under it.
+/// exist under it. A <c>${start_input(id)}</c> reference is type checked as the file its answer
+/// provides.
 /// </summary>
 internal static class InputBindingValidator
 {
@@ -72,7 +73,7 @@ internal static class InputBindingValidator
                 continue;
             }
 
-            if (ContainsFileReference(compiled) || ContainsUploadReference(compiled))
+            if (ContainsFileReference(compiled) || ContainsUploadReference(compiled) || ContainsStartInputReference(compiled))
             {
                 ValidateResolvableReference(parameterName, parameter, compiled, resourcesRoot, errors);
                 continue;
@@ -184,6 +185,13 @@ internal static class InputBindingValidator
         _ => false,
     };
 
+    private static bool ContainsStartInputReference(InputValue value) => value switch
+    {
+        InputValue.StartInputReference => true,
+        InputValue.Sequence sequence => sequence.Items.Any(item => item is InputValue.StartInputReference),
+        _ => false,
+    };
+
     private static IEnumerable<string> FilePathsOf(InputValue value) => value switch
     {
         InputValue.FileReference file => new[] { file.RelativePath },
@@ -191,8 +199,8 @@ internal static class InputBindingValidator
         _ => Enumerable.Empty<string>(),
     };
 
-    // Stand-in values used only to type check a file or upload reference against the target parameter;
-    // the binder inspects the value's type and never reads them.
+    // Stand-in values used only to type check a file, upload or start input reference against the target
+    // parameter; the binder inspects the value's type and never reads them.
     private static readonly IPipelineFile SentinelFile = new PipelineFile("sentinel", "sentinel");
     private static readonly IPipelineFile[] SentinelFiles = new IPipelineFile[] { SentinelFile };
 
@@ -202,13 +210,14 @@ internal static class InputBindingValidator
         {
             InputValue.FileReference => SentinelFile,
             InputValue.UploadReference => SentinelFiles,
+            InputValue.StartInputReference => SentinelFile,
             _ => null,
         };
         return value is not null ? ReferenceResolution.Resolved : ReferenceResolution.Unresolvable;
     };
 
     /// <summary>
-    /// Validates a file or upload reference: its type against the target parameter (through the real
+    /// Validates a file, upload or start input reference: its type against the target parameter (through the real
     /// binder with a sentinel value) and, for file references when the resources root is known, the
     /// existence of each referenced file.
     /// </summary>

@@ -32,6 +32,14 @@ internal static partial class InputCompiler
     [GeneratedRegex(@"^\s*upload\s*\(\s*\)\s*$")]
     private static partial Regex UploadCallPattern();
 
+    // Matches a start_input(...) call and captures the argument between the parentheses.
+    [GeneratedRegex(@"^\s*start_input\s*\(\s*(.*?)\s*\)\s*$")]
+    private static partial Regex StartInputCallPattern();
+
+    // Matches exactly one start input id (no whitespace, dots or parentheses).
+    [GeneratedRegex(@"^[^.()\s]+$")]
+    private static partial Regex StartInputArgumentPattern();
+
     /// <summary>
     /// Compiles every entry of <paramref name="rawInput"/> into a typed <see cref="InputValue"/>. Each
     /// key is the name of the process run method parameter the value is bound to; each value is the raw
@@ -40,8 +48,8 @@ internal static partial class InputCompiler
     /// <param name="rawInput">
     /// The raw input map of a step as deserialized from YAML, keyed by the name of the process run
     /// method parameter each value is bound to. Each value is the raw YAML node for that parameter: a
-    /// scalar (a literal, or a <c>${step_output(stepId.outputName)}</c>, <c>${file(path)}</c> or
-    /// <c>${upload()}</c> reference) or a sequence of those.
+    /// scalar (a literal, or a <c>${step_output(stepId.outputName)}</c>, <c>${file(path)}</c>,
+    /// <c>${upload()}</c> or <c>${start_input(id)}</c> reference) or a sequence of those.
     /// </param>
     /// <returns>A compiled input value per parameter name.</returns>
     /// <exception cref="InputCompilationException">A value is not a supported input shape.</exception>
@@ -118,7 +126,8 @@ internal static partial class InputCompiler
     /// <summary>
     /// Parses the content of a <c>${...}</c> reference, that is the text between the braces already
     /// unwrapped by <see cref="CompileScalar"/>, into a typed <see cref="InputValue"/>. The content
-    /// reads as a function call: <c>step_output(stepId.outputName)</c>, <c>file(path)</c> or <c>upload()</c>.
+    /// reads as a function call: <c>step_output(stepId.outputName)</c>, <c>file(path)</c>, <c>upload()</c>
+    /// or <c>start_input(id)</c>.
     /// </summary>
     private static InputValue ParseReference(string reference)
     {
@@ -136,8 +145,12 @@ internal static partial class InputCompiler
         if (UploadCallPattern().IsMatch(reference))
             return new InputValue.UploadReference();
 
+        var startInputCall = StartInputCallPattern().Match(reference);
+        if (startInputCall.Success)
+            return ParseStartInputReference(startInputCall.Groups[1].Value, display);
+
         throw new InputCompilationException(
-            $"Reference '{display}' is not supported. Use ${{step_output(stepId.outputName)}}, ${{file(path)}} or ${{upload()}}.");
+            $"Reference '{display}' is not supported. Use ${{step_output(stepId.outputName)}}, ${{file(path)}}, ${{upload()}} or ${{start_input(id)}}.");
     }
 
     private static InputValue.StepOutputReference ParseStepOutputReference(string argument, string display)
@@ -150,6 +163,17 @@ internal static partial class InputCompiler
         }
 
         return new InputValue.StepOutputReference(parts.Groups[1].Value, parts.Groups[2].Value);
+    }
+
+    private static InputValue.StartInputReference ParseStartInputReference(string argument, string display)
+    {
+        if (!StartInputArgumentPattern().IsMatch(argument))
+        {
+            throw new InputCompilationException(
+                $"Reference '{display}' must be of the form ${{start_input(id)}} with exactly one id.");
+        }
+
+        return new InputValue.StartInputReference(argument);
     }
 
     /// <summary>
