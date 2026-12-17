@@ -16,10 +16,9 @@ import {
   Typography,
 } from "@mui/material";
 import { StepResultResponse, StepState } from "../../api/generated";
-import { px2rem } from "../../appTheme.ts";
+import { px2rem, STATE_ICON_FRAME_SIZE } from "../../appTheme.ts";
 import { Button } from "../../components/buttons.tsx";
 import { ScrollMarginContext } from "../../components/scrollMargin/ScrollMarginContext.tsx";
-import { STATE_ICON_FRAME_SIZE } from "../../components/stateIconFrame.tsx";
 import { StepIcon } from "../../components/stepIcon.tsx";
 import { scrollIntoFullView } from "../../components/visualizations/scrollIntoFullView.ts";
 import { VisualizationLoader } from "../../components/visualizations/visualizationLoader.tsx";
@@ -45,7 +44,7 @@ const summaryWithIconsOnFirstLine: SxProps<Theme> = {
   alignItems: "flex-start",
   [`& .${accordionSummaryClasses.expandIconWrapper}`]: {
     alignItems: "center",
-    height: px2rem(STATE_ICON_FRAME_SIZE),
+    height: STATE_ICON_FRAME_SIZE,
     marginTop: px2rem(12),
   },
 };
@@ -171,7 +170,7 @@ export const DeliveryProcessing = () => {
                   // Beside a reason the name keeps its width and the reason takes the rest of the row.
                   flexShrink: skipReason ? { sm: 0 } : undefined,
                   // As high as the step icon, so the icons stay level with the first line when the text wraps.
-                  lineHeight: px2rem(STATE_ICON_FRAME_SIZE),
+                  lineHeight: STATE_ICON_FRAME_SIZE,
                   color: isMuted ? "text.secondary" : undefined,
                 }}>
                 {localized(step.name)}
