@@ -3,8 +3,20 @@ import { useTranslation } from "react-i18next";
 import BlockIcon from "@mui/icons-material/Block";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import FileDownloadIcon from "@mui/icons-material/FileDownload";
-import { Accordion, AccordionDetails, AccordionSummary, Alert, Stack, Typography } from "@mui/material";
+import {
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
+  accordionSummaryClasses,
+  Alert,
+  Box,
+  Stack,
+  SxProps,
+  Theme,
+  Typography,
+} from "@mui/material";
 import { StepResultResponse, StepState } from "../../api/generated";
+import { px2rem, STATE_ICON_FRAME_SIZE } from "../../appTheme.ts";
 import { Button } from "../../components/buttons.tsx";
 import { ScrollMarginContext } from "../../components/scrollMargin/ScrollMarginContext.tsx";
 import { StepIcon } from "../../components/stepIcon.tsx";
@@ -22,7 +34,20 @@ const stepHasContent = (step: StepResultResponse) =>
   step.downloads.length > 0 ||
   (step.visualizations?.length ?? 0) > 0;
 
-const stepIsExpandable = (step: StepResultResponse) => step && step.state !== StepState.Pending && stepHasContent(step);
+// A skipped step shows its reason in its row and has nothing more to expand.
+const stepIsExpandable = (step: StepResultResponse) =>
+  step && step.state !== StepState.Pending && step.state !== StepState.Skipped && stepHasContent(step);
+
+// Puts the expand arrow on the first line of the name, like the step icon: below the 12px margin MUI gives the
+// summary content, in a box as high as that line.
+const summaryWithIconsOnFirstLine: SxProps<Theme> = {
+  alignItems: "flex-start",
+  [`& .${accordionSummaryClasses.expandIconWrapper}`]: {
+    alignItems: "center",
+    height: STATE_ICON_FRAME_SIZE,
+    marginTop: px2rem(12),
+  },
+};
 
 const TERMINAL_STATES: ReadonlySet<StepState> = new Set<StepState>([
   StepState.Success,
@@ -53,10 +78,9 @@ export const DeliveryProcessing = () => {
   const stepRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [scrollToStep, setScrollToStep] = useState<StepResultResponse | null>(null);
 
-  // Auto-expand each step once it has reached a terminal state and has displayable
-  // content. State and content can arrive in separate polls, so we re-evaluate on
-  // every update and only auto-expand each step once — manual collapses afterward
-  // are respected because we track which ids we've already auto-expanded.
+  // Auto-expand each step once it has reached a terminal state and can be expanded. State and content can
+  // arrive in separate polls, so we re-evaluate on every update and only auto-expand each step once: manual
+  // collapses afterward are respected because we track which ids we've already auto-expanded.
   useEffect(() => {
     if (steps.length === 0) return;
 
@@ -64,7 +88,7 @@ export const DeliveryProcessing = () => {
     for (const step of steps) {
       if (autoExpandedIds.current.has(step.id)) continue;
       if (!TERMINAL_STATES.has(step.state)) continue;
-      if (!stepHasContent(step)) continue;
+      if (!stepIsExpandable(step)) continue;
 
       autoExpandedIds.current.add(step.id);
       newlyExpanded.push(step.id);
@@ -124,6 +148,45 @@ export const DeliveryProcessing = () => {
       {steps.map((step, index) => {
         const isExpandable = stepIsExpandable(step);
         const isExpanded = isExpandable && expandedStepIds.has(step.id);
+        const isMuted = step.state === StepState.Skipped || step.state === StepState.Pending;
+        const skipReason =
+          step.state === StepState.Skipped && step.conditionMessage ? localized(step.conditionMessage) : undefined;
+
+        // Spans, because the header can stand inside the button of the summary.
+        const header = (
+          <Stack component="span" direction="row" sx={{ flexGrow: 1, alignItems: "flex-start", flexWrap: "nowrap" }}>
+            <StepIcon step={index + 1} state={step.state} variant={"outlined"} />
+            <Stack
+              component="span"
+              direction={{ xs: "column", sm: "row" }}
+              spacing={{ xs: 0, sm: 4 }}
+              sx={{ flexGrow: 1, minWidth: 0, alignItems: { sm: "baseline" } }}>
+              <Typography
+                component="span"
+                variant="h4"
+                data-cy="step-name"
+                sx={{
+                  margin: 0,
+                  // Beside a reason the name keeps its width and the reason takes the rest of the row.
+                  flexShrink: skipReason ? { sm: 0 } : undefined,
+                  // As high as the step icon, so the icons stay level with the first line when the text wraps.
+                  lineHeight: STATE_ICON_FRAME_SIZE,
+                  color: isMuted ? "text.secondary" : undefined,
+                }}>
+                {localized(step.name)}
+              </Typography>
+              {skipReason && (
+                <Typography
+                  component="span"
+                  variant="body1"
+                  data-cy="skip-reason"
+                  sx={{ color: "text.secondary", marginLeft: { sm: "auto" }, overflowWrap: "anywhere" }}>
+                  {skipReason}
+                </Typography>
+              )}
+            </Stack>
+          </Stack>
+        );
 
         return (
           <Accordion
@@ -136,53 +199,50 @@ export const DeliveryProcessing = () => {
             slotProps={{ transition: { onEntered: handleStepExpanded(step.id) } }}
             sx={{ position: "relative", scrollMarginTop, scrollMarginBottom }}
             data-cy={`processing-step-${step.id}`}>
-            <AccordionSummary expandIcon={isExpandable ? <ExpandMoreIcon /> : null}>
-              <Stack direction="row" sx={{ alignItems: "center", flexWrap: "nowrap" }}>
-                <StepIcon step={index + 1} state={step.state} variant={"outlined"} />
-                <Typography
-                  variant="h4"
-                  sx={{ margin: 0, color: step.state === StepState.Pending ? "text.secondary" : undefined }}>
-                  {localized(step.name)}
-                </Typography>
-              </Stack>
-            </AccordionSummary>
-            <AccordionDetails>
-              <Stack>
-                {step.failureNotice && <Alert severity="error">{localized(step.failureNotice)}</Alert>}
-                {step.conditionMessage &&
-                  (step.state === StepState.DeliveryRestriction ? (
-                    <Alert severity="error" icon={<BlockIcon fontSize="inherit" />}>
-                      {t("deliveryNotPossible")}: {localized(step.conditionMessage)}
-                    </Alert>
-                  ) : (
-                    <Alert
-                      severity={
-                        step.state === StepState.Skipped
-                          ? "info"
-                          : step.state === StepState.Warning
-                            ? "warning"
-                            : "error"
-                      }>
-                      {localized(step.conditionMessage)}
-                    </Alert>
-                  ))}
-                {step.statusMessage && <Typography variant="body1">{localized(step.statusMessage)}</Typography>}
-                {step.downloads.length > 0 && (
-                  <Stack direction="row" sx={{ alignItems: "center", flexWrap: "wrap" }}>
-                    {step.downloads.map(d => (
-                      <Button
-                        key={d.originalFileName}
-                        onClick={() => download(d.url, d.originalFileName)}
-                        startIcon={<FileDownloadIcon />}
-                        data-cy={`${d.originalFileName}-button`}>
-                        {d.originalFileName}
-                      </Button>
+            {isExpandable ? (
+              <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={summaryWithIconsOnFirstLine}>
+                {header}
+              </AccordionSummary>
+            ) : (
+              // Without a summary there is no button that would open nothing. The padding is that of a summary.
+              // MUI wraps this row in a heading with `all: unset`, so border-box has to be set again, as the
+              // summary button does; a span, because a heading holds no div.
+              <Box component="span" sx={{ display: "block", boxSizing: "border-box", paddingX: 2, paddingY: 1.5 }}>
+                {header}
+              </Box>
+            )}
+            {isExpandable && (
+              <AccordionDetails>
+                <Stack>
+                  {step.failureNotice && <Alert severity="error">{localized(step.failureNotice)}</Alert>}
+                  {step.conditionMessage &&
+                    (step.state === StepState.DeliveryRestriction ? (
+                      <Alert severity="error" icon={<BlockIcon fontSize="inherit" />}>
+                        {t("deliveryNotPossible")}: {localized(step.conditionMessage)}
+                      </Alert>
+                    ) : (
+                      <Alert severity={step.state === StepState.Warning ? "warning" : "error"}>
+                        {localized(step.conditionMessage)}
+                      </Alert>
                     ))}
-                  </Stack>
-                )}
-                {isExpanded && step.visualizations?.map(v => <VisualizationLoader key={v.url} url={v.url} />)}
-              </Stack>
-            </AccordionDetails>
+                  {step.statusMessage && <Typography variant="body1">{localized(step.statusMessage)}</Typography>}
+                  {step.downloads.length > 0 && (
+                    <Stack direction="row" sx={{ alignItems: "center", flexWrap: "wrap" }}>
+                      {step.downloads.map(d => (
+                        <Button
+                          key={d.originalFileName}
+                          onClick={() => download(d.url, d.originalFileName)}
+                          startIcon={<FileDownloadIcon />}
+                          data-cy={`${d.originalFileName}-button`}>
+                          {d.originalFileName}
+                        </Button>
+                      ))}
+                    </Stack>
+                  )}
+                  {isExpanded && step.visualizations?.map(v => <VisualizationLoader key={v.url} url={v.url} />)}
+                </Stack>
+              </AccordionDetails>
+            )}
           </Accordion>
         );
       })}

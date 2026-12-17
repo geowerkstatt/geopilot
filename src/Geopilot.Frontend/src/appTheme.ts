@@ -14,6 +14,8 @@ export const NEOGEO_LETTERSPACING = "0.05em";
 export const NEOGEO_FONTWEIGHT_REGULAR = 400;
 export const NEOGEO_FONTWEIGHT_BOLD = 600;
 export const px2rem = (pxValue: number) => `${pxValue / 16}rem`;
+/** Width and height of the square a state icon stands in, so icons and titles line up. */
+export const STATE_ICON_FRAME_SIZE = px2rem(28);
 
 const DEFAULT_BORDER_RADIUS = 4;
 const themeRadius: ThemeOptions["radius"] = {

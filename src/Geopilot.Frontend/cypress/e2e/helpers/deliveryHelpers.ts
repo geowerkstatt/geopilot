@@ -260,6 +260,15 @@ export const resultStepShowsMessage = (stepId: string, text: string) => {
   cy.dataCy(`processing-step-${stepId}`).contains(text);
 };
 
+/**
+ * Asserts the results-pane row for a pipeline step offers nothing to open: no button, so neither a keyboard stop
+ * nor an expanded or collapsed state for screen readers.
+ */
+export const resultStepCannotExpand = (stepId: string) => {
+  cy.dataCy(`processing-step-${stepId}`).should("exist");
+  cy.dataCy(`processing-step-${stepId}`).find("button, [role='button'], [aria-expanded]").should("not.exist");
+};
+
 /** Asserts the stepper node for a wizard step shows the icon for the given state. */
 export const stepperStepHasIcon = (stepName: string, state: string) => {
   cy.dataCy(`${stepName}-step`).dataCy(`stepIcon-${state}`).should("exist");

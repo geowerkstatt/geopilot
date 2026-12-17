@@ -1,6 +1,6 @@
 import { FC, ReactNode } from "react";
 import { Stack } from "@mui/material";
-import { px2rem } from "../appTheme.ts";
+import { STATE_ICON_FRAME_SIZE } from "../appTheme.ts";
 
 interface StateIconFrameProps {
   /** The name of the state the icon shows, read out by a screen reader. Without it the frame is empty space. */
@@ -20,8 +20,8 @@ export const StateIconFrame: FC<StateIconFrameProps> = ({ label, dataCy, childre
     aria-label={label}
     data-cy={dataCy}
     sx={{
-      width: px2rem(28),
-      height: px2rem(28),
+      width: STATE_ICON_FRAME_SIZE,
+      height: STATE_ICON_FRAME_SIZE,
       flexShrink: 0,
       position: "relative",
       alignItems: "center",

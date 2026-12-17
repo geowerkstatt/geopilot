@@ -19,6 +19,7 @@ import {
   nonDeliverableMandate,
   processingJob,
   processingStep,
+  resultStepCannotExpand,
   resultStepHasIcon,
   resultStepShowsMessage,
   runMockedProcessingJob,
@@ -227,6 +228,11 @@ describe("Delivery tests", () => {
     resultStepHasIcon("validation", "success");
     resultStepHasIcon("error_visualization", "skipped");
     resultStepShowsMessage("error_visualization", "Skipped because no errors were reported.");
+    resultStepCannotExpand("error_visualization");
+    cy.dataCy("processing-step-error_visualization")
+      .dataCy("skip-reason")
+      .should("be.visible")
+      .and("have.text", "Skipped because no errors were reported.");
 
     stepperStepHasIcon("processing", "success");
     stepperStepHasIcon("delivery", "enabled");
@@ -246,6 +252,104 @@ describe("Delivery tests", () => {
 
     cy.dataCy("createDelivery-button").should("not.exist");
     stepIsCompleted("delivery");
+  });
+
+  it("shows a skipped step as one row with its reason, beside the name or under it on phones", () => {
+    const longReason =
+      "No archive unpacked. There are no files from the archive to match, no models were delivered with the archive either, so model matching is skipped as well, and the reference data of the archive cannot be checked against the delivered transfer file.";
+    const job = processingJob("e2e-skipped-job", "success", [
+      processingStep("validation", "XTF Validation", "success"),
+      processingStep("unzip", "Unzip Archive", "skipped", longReason),
+      processingStep("zip_matching", "Archive Matching", "skipped", "No archive delivered."),
+      processingStep("silent_skip", "Silent Skip", "skipped"),
+    ]);
+    runMockedProcessingJob(job);
+
+    resultStepCannotExpand("unzip");
+    resultStepCannotExpand("silent_skip");
+    cy.dataCy("processing-step-silent_skip").dataCy("skip-reason").should("not.exist");
+
+    const boxes = (stepId: string) =>
+      cy.dataCy(`processing-step-${stepId}`).then($step => ({
+        name: $step.find('[data-cy="step-name"]')[0].getBoundingClientRect(),
+        reasonElement: $step.find('[data-cy="skip-reason"]')[0],
+        reason: $step.find('[data-cy="skip-reason"]')[0].getBoundingClientRect(),
+      }));
+
+    // Desktop: the name on one line, then a 32px gap, then the reason in the rest of the row.
+    cy.dataCy("processing-step-unzip").dataCy("skip-reason").should("be.visible");
+    boxes("unzip").then(long => {
+      expect(long.name.height, "name on one line").to.be.at.most(29);
+      expect(long.reason.left - long.name.right, "gap after the name").to.be.closeTo(32, 1);
+      expect(long.reason.top, "reason beside the name").to.be.below(long.name.bottom);
+      expect(long.reason.height, "long reason wraps").to.be.greaterThan(30);
+      expect(long.reasonElement.scrollWidth, "reason fully shown").to.be.at.most(long.reasonElement.clientWidth);
+
+      boxes("zip_matching").then(short => {
+        expect(short.reason.right, "short reason flush right").to.be.closeTo(long.reason.right, 1);
+        expect(short.reason.left - short.name.right, "short reason away from the name").to.be.greaterThan(32);
+      });
+    });
+
+    // Phone: under the name, aligned with it.
+    cy.viewport("iphone-x");
+    boxes("unzip").then(long => {
+      expect(long.reason.top, "reason under the name").to.be.at.least(long.name.bottom);
+      expect(long.reason.left, "reason aligned with the name").to.be.closeTo(long.name.left, 1);
+    });
+  });
+
+  it("keeps long step names and reasons inside their row on narrow screens", () => {
+    const longName =
+      "Validation of the delivered transfer file against the models and the reference data of the mandate";
+    const job = processingJob("e2e-crowded-job", "success", [
+      processingStep("validation", longName, "success"),
+      processingStep(
+        "analysis",
+        "Hochgeladene Dateien werden analysiert",
+        "skipped",
+        "Fehlervisualisierungsschritt übersprungen.",
+      ),
+    ]);
+    runMockedProcessingJob(job);
+
+    // Just above the phone breakpoint, where the name and the reason share one row.
+    cy.viewport(620, 1000);
+    for (const stepId of ["validation", "analysis"]) {
+      cy.dataCy(`processing-step-${stepId}`).then($step => {
+        const row = $step[0].getBoundingClientRect();
+        for (const element of $step.find('[data-cy="step-name"], [data-cy="skip-reason"]').toArray()) {
+          expect(element.getBoundingClientRect().right, `${stepId} stays inside its row`).to.be.at.most(row.right);
+        }
+      });
+    }
+    cy.dataCy("processing-step-validation")
+      .find('[data-cy="step-name"]')
+      .should($name => expect($name[0].getBoundingClientRect().height, "long name wraps").to.be.greaterThan(29));
+  });
+
+  it("keeps the step icon and the expand arrow level with the first line of a wrapping name", () => {
+    const job = processingJob("e2e-wrapping-job", "warning", [
+      processingStep(
+        "topology_check",
+        "Topology check of the delivered geometries against the municipal boundaries",
+        "warning",
+        "Minor topology issues detected.",
+      ),
+    ]);
+    runMockedProcessingJob(job);
+
+    cy.viewport("iphone-x");
+    cy.dataCy("processing-step-topology_check").then($step => {
+      const name = $step.find('[data-cy="step-name"]')[0].getBoundingClientRect();
+      const stepIcon = $step.find('[data-cy="stepIcon-warning"]')[0].getBoundingClientRect();
+      const arrow = $step.find(".MuiAccordionSummary-expandIconWrapper svg")[0].getBoundingClientRect();
+      // The name's lines are 28px high, so its first line is centred 14px below its top.
+      const firstLineCenter = name.top + 14;
+      expect(name.height, "name wraps").to.be.greaterThan(29);
+      expect(stepIcon.top + stepIcon.height / 2, "step icon on the first line").to.be.closeTo(firstLineCenter, 1);
+      expect(arrow.top + arrow.height / 2, "arrow on the first line").to.be.closeTo(firstLineCenter, 1);
+    });
   });
 
   it("shows warnings on the steps without blocking delivery", () => {
@@ -516,6 +620,24 @@ describe("Delivery tests", () => {
     stepIsActive("mandate");
     stepHasError("mandate", true, "Unexpected server error during processing. (Error 500)");
     cy.dataCy("startProcessing-button").should("be.enabled");
+  });
+
+  it("leaves a gap between the number of a running step and its spinner", () => {
+    const runningJob = processingJob("e2e-spinner-job", "running", [
+      processingStep("validation", "XTF Validation", "running"),
+    ]);
+    runMockedProcessingJob(runningJob, [deliverableMandate(1, "Test Mandate")]);
+
+    cy.dataCy("processing-step-validation").dataCy("stepIcon-loading").should("exist");
+    cy.dataCy("processing-step-validation")
+      .dataCy("stepIcon-running")
+      .then($frame => {
+        const frame = $frame[0].getBoundingClientRect();
+        const number = $frame.children()[0].getBoundingClientRect();
+        // The spinner fills the frame, so a 20px number, border included, leaves a ring as in the stepper.
+        expect(number.width, "number with its border").to.be.closeTo(20, 0.5);
+        expect(frame.width, "frame the spinner fills").to.be.closeTo(28, 0.5);
+      });
   });
 
   it("stops polling a running job on restart", () => {
