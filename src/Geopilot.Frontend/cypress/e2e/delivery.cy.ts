@@ -21,6 +21,7 @@ import {
   processingStep,
   resultStepHasIcon,
   resultStepShowsMessage,
+  resultStepStaysCollapsed,
   runMockedProcessingJob,
   selectMandate,
   selectStep,
@@ -227,6 +228,11 @@ describe("Delivery tests", () => {
     resultStepHasIcon("validation", "success");
     resultStepHasIcon("error_visualization", "skipped");
     resultStepShowsMessage("error_visualization", "Skipped because no errors were reported.");
+    resultStepStaysCollapsed("error_visualization");
+    cy.dataCy("processing-step-error_visualization")
+      .dataCy("skip-reason")
+      .should("be.visible")
+      .and("have.text", "Skipped because no errors were reported.");
 
     stepperStepHasIcon("processing", "success");
     stepperStepHasIcon("delivery", "enabled");
@@ -246,6 +252,51 @@ describe("Delivery tests", () => {
 
     cy.dataCy("createDelivery-button").should("not.exist");
     stepIsCompleted("delivery");
+  });
+
+  it("shows a skipped step as one row with its reason, beside the name or under it on phones", () => {
+    const longReason =
+      "No archive unpacked. There are no files from the archive to match, no models were delivered with the archive either, so model matching is skipped as well, and the reference data of the archive cannot be checked against the delivered transfer file.";
+    const job = processingJob("e2e-skipped-job", "success", [
+      processingStep("validation", "XTF Validation", "success"),
+      processingStep("unzip", "Unzip Archive", "skipped", longReason),
+      processingStep("zip_matching", "Archive Matching", "skipped", "No archive delivered."),
+      processingStep("silent_skip", "Silent Skip", "skipped"),
+    ]);
+    runMockedProcessingJob(job);
+
+    resultStepStaysCollapsed("unzip");
+    resultStepStaysCollapsed("silent_skip");
+    cy.dataCy("processing-step-silent_skip").dataCy("skip-reason").should("not.exist");
+
+    const boxes = (stepId: string) =>
+      cy.dataCy(`processing-step-${stepId}`).then($step => ({
+        name: $step.find('[data-cy="step-name"]')[0].getBoundingClientRect(),
+        reasonElement: $step.find('[data-cy="skip-reason"]')[0],
+        reason: $step.find('[data-cy="skip-reason"]')[0].getBoundingClientRect(),
+      }));
+
+    // Desktop: the name on one line, then a 32px gap, then the reason in the rest of the row.
+    cy.dataCy("processing-step-unzip").dataCy("skip-reason").should("be.visible");
+    boxes("unzip").then(long => {
+      expect(long.name.height, "name on one line").to.be.at.most(29);
+      expect(long.reason.left - long.name.right, "gap after the name").to.be.closeTo(32, 1);
+      expect(long.reason.top, "reason beside the name").to.be.below(long.name.bottom);
+      expect(long.reason.height, "long reason wraps").to.be.greaterThan(30);
+      expect(long.reasonElement.scrollWidth, "reason fully shown").to.be.at.most(long.reasonElement.clientWidth);
+
+      boxes("zip_matching").then(short => {
+        expect(short.reason.right, "short reason flush right").to.be.closeTo(long.reason.right, 1);
+        expect(short.reason.left - short.name.right, "short reason away from the name").to.be.greaterThan(32);
+      });
+    });
+
+    // Phone: under the name, aligned with it.
+    cy.viewport("iphone-x");
+    boxes("unzip").then(long => {
+      expect(long.reason.top, "reason under the name").to.be.at.least(long.name.bottom);
+      expect(long.reason.left, "reason aligned with the name").to.be.closeTo(long.name.left, 1);
+    });
   });
 
   it("shows warnings on the steps without blocking delivery", () => {

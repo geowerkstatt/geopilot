@@ -5,6 +5,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import FileDownloadIcon from "@mui/icons-material/FileDownload";
 import { Accordion, AccordionDetails, AccordionSummary, Alert, Stack, Typography } from "@mui/material";
 import { StepResultResponse, StepState } from "../../api/generated";
+import { px2rem } from "../../appTheme.ts";
 import { Button } from "../../components/buttons.tsx";
 import { ScrollMarginContext } from "../../components/scrollMargin/ScrollMarginContext.tsx";
 import { StepIcon } from "../../components/stepIcon.tsx";
@@ -22,7 +23,9 @@ const stepHasContent = (step: StepResultResponse) =>
   step.downloads.length > 0 ||
   (step.visualizations?.length ?? 0) > 0;
 
-const stepIsExpandable = (step: StepResultResponse) => step && step.state !== StepState.Pending && stepHasContent(step);
+// A skipped step shows its reason in its row and has nothing more to expand.
+const stepIsExpandable = (step: StepResultResponse) =>
+  step && step.state !== StepState.Pending && step.state !== StepState.Skipped && stepHasContent(step);
 
 const TERMINAL_STATES: ReadonlySet<StepState> = new Set<StepState>([
   StepState.Success,
@@ -53,8 +56,8 @@ export const DeliveryProcessing = () => {
   const stepRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [scrollToStep, setScrollToStep] = useState<StepResultResponse | null>(null);
 
-  // Auto-expand each step once it has reached a terminal state and has displayable
-  // content. State and content can arrive in separate polls, so we re-evaluate on
+  // Auto-expand each step once it has reached a terminal state and can be expanded.
+  // State and content can arrive in separate polls, so we re-evaluate on
   // every update and only auto-expand each step once — manual collapses afterward
   // are respected because we track which ids we've already auto-expanded.
   useEffect(() => {
@@ -64,7 +67,7 @@ export const DeliveryProcessing = () => {
     for (const step of steps) {
       if (autoExpandedIds.current.has(step.id)) continue;
       if (!TERMINAL_STATES.has(step.state)) continue;
-      if (!stepHasContent(step)) continue;
+      if (!stepIsExpandable(step)) continue;
 
       autoExpandedIds.current.add(step.id);
       newlyExpanded.push(step.id);
@@ -124,6 +127,8 @@ export const DeliveryProcessing = () => {
       {steps.map((step, index) => {
         const isExpandable = stepIsExpandable(step);
         const isExpanded = isExpandable && expandedStepIds.has(step.id);
+        const isSkipped = step.state === StepState.Skipped;
+        const isMuted = isSkipped || step.state === StepState.Pending;
 
         return (
           <Accordion
@@ -137,32 +142,46 @@ export const DeliveryProcessing = () => {
             sx={{ position: "relative", scrollMarginTop, scrollMarginBottom }}
             data-cy={`processing-step-${step.id}`}>
             <AccordionSummary expandIcon={isExpandable ? <ExpandMoreIcon /> : null}>
-              <Stack direction="row" sx={{ alignItems: "center", flexWrap: "nowrap" }}>
+              <Stack direction="row" sx={{ flexGrow: 1, alignItems: "flex-start", flexWrap: "nowrap" }}>
                 <StepIcon step={index + 1} state={step.state} variant={"outlined"} />
-                <Typography
-                  variant="h4"
-                  sx={{ margin: 0, color: step.state === StepState.Pending ? "text.secondary" : undefined }}>
-                  {localized(step.name)}
-                </Typography>
+                <Stack
+                  direction={{ xs: "column", sm: "row" }}
+                  spacing={{ xs: 0, sm: 4 }}
+                  sx={{ flexGrow: 1, minWidth: 0, alignItems: { sm: "baseline" } }}>
+                  <Typography
+                    variant="h4"
+                    data-cy="step-name"
+                    sx={{
+                      margin: 0,
+                      flexShrink: { sm: 0 },
+                      // As high as the step icon, so the icon stays level with the first line when the reason wraps.
+                      lineHeight: px2rem(28),
+                      color: isMuted ? "text.secondary" : undefined,
+                    }}>
+                    {localized(step.name)}
+                  </Typography>
+                  {isSkipped && step.conditionMessage && (
+                    <Typography
+                      variant="body1"
+                      data-cy="skip-reason"
+                      sx={{ color: "text.secondary", marginLeft: { sm: "auto" } }}>
+                      {localized(step.conditionMessage)}
+                    </Typography>
+                  )}
+                </Stack>
               </Stack>
             </AccordionSummary>
             <AccordionDetails>
               <Stack>
                 {step.failureNotice && <Alert severity="error">{localized(step.failureNotice)}</Alert>}
                 {step.conditionMessage &&
+                  !isSkipped &&
                   (step.state === StepState.DeliveryRestriction ? (
                     <Alert severity="error" icon={<BlockIcon fontSize="inherit" />}>
                       {t("deliveryNotPossible")}: {localized(step.conditionMessage)}
                     </Alert>
                   ) : (
-                    <Alert
-                      severity={
-                        step.state === StepState.Skipped
-                          ? "info"
-                          : step.state === StepState.Warning
-                            ? "warning"
-                            : "error"
-                      }>
+                    <Alert severity={step.state === StepState.Warning ? "warning" : "error"}>
                       {localized(step.conditionMessage)}
                     </Alert>
                   ))}

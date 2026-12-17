@@ -260,6 +260,14 @@ export const resultStepShowsMessage = (stepId: string, text: string) => {
   cy.dataCy(`processing-step-${stepId}`).contains(text);
 };
 
+/** Asserts the results-pane accordion for a pipeline step is collapsed and stays so when clicked. */
+export const resultStepStaysCollapsed = (stepId: string) => {
+  cy.dataCy(`processing-step-${stepId}`).find("[aria-expanded]").first().as("summary");
+  cy.get("@summary").should("have.attr", "aria-expanded", "false");
+  cy.get("@summary").click();
+  cy.get("@summary").should("have.attr", "aria-expanded", "false");
+};
+
 /** Asserts the stepper node for a wizard step shows the icon for the given state. */
 export const stepperStepHasIcon = (stepName: string, state: string) => {
   cy.dataCy(`${stepName}-step`).dataCy(`stepIcon-${state}`).should("exist");
