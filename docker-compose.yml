@@ -209,6 +209,68 @@ services:
       MP_SMTP_REQUIRE_STARTTLS: "true"
       MP_SMTP_AUTH: "geopilot:geopilot"
 
+  # The broker of the Kafka channel. Like the two Mailpit instances, it takes a connection without encryption on port
+  # 9092 and one that demands a login (SASL PLAIN) over TLS with the dev certificate on port 9093; services of the
+  # compose file use kafka:19092. Topics are never created on the fly, kafka-init creates the one of the example.
+  # Only with --profile kafka, see docs/pipeline/Kanaele/kafka.md.
+  kafka:
+    image: apache/kafka:4.4.0
+    profiles: [kafka]
+    ports:
+      - 9092:9092
+      - 9093:9093
+    volumes:
+      - ./certs:/certs:ro
+    # Kafka reads a PEM keystore from one file holding the key and the certificate. The dev certificate files end
+    # without a line break, and Kafka finds no key that runs straight into the certificate. Chained with &&, so a
+    # missing file stops the start instead of leaving an empty keystore.
+    command: ["sh", "-c", "{ cat /certs/cert.key && echo && cat /certs/cert.pem && echo; } > /tmp/keystore.pem && exec /etc/kafka/docker/run"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9094
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: INTERNAL://:19092,HOST://:9092,SECURE://:9093,CONTROLLER://:9094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,HOST://localhost:9092,SECURE://localhost:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,HOST:PLAINTEXT,SECURE:SASL_SSL,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_SASL_ENABLED_MECHANISMS: PLAIN
+      KAFKA_LISTENER_NAME_SECURE_PLAIN_SASL_JAAS_CONFIG: org.apache.kafka.common.security.plain.PlainLoginModule required user_geopilot="geopilot";
+      KAFKA_LISTENER_NAME_SECURE_SSL_KEYSTORE_TYPE: PEM
+      KAFKA_LISTENER_NAME_SECURE_SSL_KEYSTORE_LOCATION: /tmp/keystore.pem
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_HEAP_OPTS: -Xmx512m -Xms512m
+    healthcheck:
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS=-Xmx64m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
+
+  kafka-init:
+    image: apache/kafka:4.4.0
+    profiles: [kafka]
+    command: ["/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:19092", "--create", "--if-not-exists", "--topic", "geopilot.deliveries", "--partitions", "1", "--replication-factor", "1"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  # Shows the topics and their messages at http://localhost:8090 and can write test messages.
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:v1.5.1
+    profiles: [kafka]
+    ports:
+      - 8090:8080
+    environment:
+      KAFKA_CLUSTERS_0_NAME: geopilot
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:19092
+    depends_on:
+      kafka:
+        condition: service_healthy
+
   ilitools-wrapper:
     image: ghcr.io/geowerkstatt/ilitools-wrapper:v1.1.28
     restart: unless-stopped

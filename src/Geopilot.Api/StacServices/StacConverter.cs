@@ -1,4 +1,5 @@
-﻿using Geopilot.Api.Models;
+﻿using Geopilot.Api.Conventions;
+using Geopilot.Api.Models;
 using Geopilot.Pipeline;
 using Itenso.TimePeriod;
 using Microsoft.AspNetCore.StaticFiles;
@@ -67,6 +68,11 @@ public class StacConverter
     /// Returns the item id of the delivery with the given id.
     /// </summary>
     internal static string ItemId(int deliveryId) => "item_" + deliveryId;
+
+    /// <summary>
+    /// Returns the path of the item of a delivery in the STAC API, relative to the address of geopilot.
+    /// </summary>
+    internal static string ItemPath(int mandateId, int deliveryId) => $"{StacRoutingConvention.Template.TrimStart('/')}/collections/{CollectionId(mandateId)}/items/{ItemId(deliveryId)}";
 
     /// <summary>
     /// Converts a <see cref="Mandate"/> to a <see cref="StacCollection"/>.
@@ -190,6 +196,11 @@ public class StacConverter
     }
 
     /// <summary>
+    /// Returns the path to download an asset from, relative to the address of geopilot.
+    /// </summary>
+    internal static string AssetPath(int assetId) => "api/v1/delivery/assets/" + assetId;
+
+    /// <summary>
     /// Converts a <see cref="Asset"/> to a <see cref="StacAsset"/>.
     /// </summary>
     /// <param name="asset">The <see cref="Asset"/> to convert.</param>
@@ -200,7 +211,7 @@ public class StacConverter
     {
         ArgumentNullException.ThrowIfNull(asset);
 
-        var downloadLink = new Uri(baseUri, "api/v1/delivery/assets/" + asset.Id);
+        var downloadLink = new Uri(baseUri, AssetPath(asset.Id));
         return new StacAsset(parent, downloadLink, new List<string>() { asset.AssetType.ToString() }, asset.OriginalFilename, FileContentTypeProvider.GetContentType(asset));
     }
 

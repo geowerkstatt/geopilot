@@ -131,6 +131,7 @@ public static class ContextSeedExtensions
             .Ignore(o => o.Coordinates)
             .RuleFor(o => o.Organisations, f => f.PickRandom(context.Organisations.ToList(), 1).ToList())
             .RuleFor(o => o.Deliveries, _ => new List<Delivery>())
+            .RuleFor(o => o.Consumers, _ => new List<MachineClient>())
             .RuleFor(o => o.IsPublic, f => false)
             .RuleFor(o => o.AllowDelivery, f => true)
             .RuleFor(o => o.StacAccess, f => StacAccess.AdminsOnly)

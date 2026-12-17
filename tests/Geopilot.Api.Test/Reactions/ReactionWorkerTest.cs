@@ -127,6 +127,7 @@ public class ReactionWorkerTest
         Assert.AreEqual(withPrecursor.Mandate.Id, info.Mandate.Id);
         Assert.AreEqual(withPrecursor.Mandate.Name, info.Mandate.Name);
         Assert.AreEqual(withPrecursor.Mandate.Key, info.Mandate.Key);
+        Assert.AreEqual($"api/stac/collections/coll_{withPrecursor.Mandate.Id}/items/item_{withPrecursor.Id}", info.StacItemPath);
         Assert.AreEqual(SupplierKind.User, info.Supplier.Kind);
         Assert.AreEqual("Erika Muster", info.Supplier.Name);
         Assert.AreEqual("erika.muster@example.com", info.Supplier.Email);
@@ -178,6 +179,20 @@ public class ReactionWorkerTest
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
+    }
+
+    [TestMethod]
+    public async Task RunNextGivesTheChannelTheDownloadPathOfEveryFile()
+    {
+        var probe = new ChannelProbe(Answer(Delivered));
+        AddReaction(Probe, ProbeSnapshot(probe));
+
+        using var worker = CreateWorker();
+        await worker.RunNextAsync(CancellationToken.None);
+
+        CollectionAssert.AreEqual(
+            new[] { (FileName, $"api/v1/delivery/assets/{delivery.Assets[0].Id}") },
+            probe.Files.Select(file => (file.Name, file.DownloadPath)).ToArray());
     }
 
     [TestMethod]
