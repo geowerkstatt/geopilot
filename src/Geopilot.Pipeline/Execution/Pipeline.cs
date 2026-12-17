@@ -191,6 +191,7 @@ internal sealed class Pipeline : IPipeline
             StartInputs = startInputs.ToDictionary(answer => answer.Key, answer => answer.Value switch
             {
                 StartInputFileAnswer file => new StartInputFile(file, startInputDirectory),
+                null => throw new ArgumentException($"The answer to start input <{answer.Key}> is null.", nameof(startInputs)),
                 _ => throw new UnreachableException($"The answer to start input <{answer.Key}> is of a kind the pipeline cannot read."),
             }),
         };

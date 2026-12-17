@@ -83,7 +83,7 @@ public interface IPipeline : IDisposable
     /// <param name="startInputs">The answers to the start inputs of the pipeline, keyed by the id of the start input.</param>
     /// <param name="cancellationToken">Cancellation token to cancel the pipeline run.</param>
     /// <returns>The context containing the results of the pipeline execution.</returns>
-    /// <exception cref="ArgumentException">An answer is keyed by an id that the pipeline does not declare as start input.</exception>
+    /// <exception cref="ArgumentException">An answer is keyed by an id that the pipeline does not declare as start input, or an answer is <see langword="null"/>.</exception>
     /// <exception cref="PipelineRunException">The pipeline run failed due to a misconfigured pipeline or an misbehaving process.</exception>
     /// <exception cref="OperationCanceledException">The pipeline run was cancelled.</exception>
     Task<PipelineContext> Run(IReadOnlyList<IPipelineFile> files, IReadOnlyDictionary<string, StartInputAnswer> startInputs, CancellationToken cancellationToken);

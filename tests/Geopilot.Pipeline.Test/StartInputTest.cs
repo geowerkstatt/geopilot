@@ -319,6 +319,18 @@ public class StartInputTest
     }
 
     [TestMethod]
+    public async Task RunRejectsAnAnswerThatIsNull()
+    {
+        using var pipeline = CreatePipeline("copies");
+
+        var answers = new Dictionary<string, StartInputAnswer> { ["previous_state"] = null! };
+        var exception = await Assert.ThrowsAsync<ArgumentException>(() => pipeline.Run([], answers, CancellationToken.None));
+
+        Assert.Contains("<previous_state>", exception.Message);
+        Assert.IsTrue(pipeline.Steps.All(step => step.State == StepState.Pending), "No step runs.");
+    }
+
+    [TestMethod]
     [DataRow(true, new[] { "upload.xtf", AnswerFileName }, DisplayName = "With answer")]
     [DataRow(false, new[] { "upload.xtf" }, DisplayName = "Without answer")]
     public async Task RunDropsAStartInputWithoutAnswerFromAList(bool answered, string[] expectedFileNames)
