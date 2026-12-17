@@ -103,14 +103,14 @@ internal sealed class ValidExpressionParameterReferencesAttribute : ValidationAt
             }
 
             return parameterNames
-                .Where(p => !ValidParameterName(p, currentStep, includeCurrentStep, pipeline.Steps))
+                .Where(p => !ValidParameterName(p, currentStep, includeCurrentStep, pipeline))
                 .Select(p => $"pipeline '{pipeline.Id}', step '{currentStep.Id}', invalid expression '{expression}' on field {field}, parameter '{p}' is not valid");
         }
 
         return new List<string>();
     }
 
-    private static bool ValidParameterName(string parameterName, StepConfig currentStep, bool includeCurrentStep, List<StepConfig> allSteps)
+    private static bool ValidParameterName(string parameterName, StepConfig currentStep, bool includeCurrentStep, PipelineConfig pipeline)
     {
         if (string.IsNullOrEmpty(parameterName))
             return false;
@@ -121,9 +121,11 @@ internal sealed class ValidExpressionParameterReferencesAttribute : ValidationAt
         if (!Regex.IsMatch(parameterName, parameterPattern))
             return false;
 
-        var stepId = parameterName.Split(parameterSeparator)[0];
+        var parts = parameterName.Split(parameterSeparator);
+        if (parts[0] == StartInputConfig.Keyword)
+            return pipeline.StartInputs?.Any(startInput => startInput.Id == parts[1]) == true;
 
-        return IsValidStepOutputReference(stepId, currentStep.Id, includeCurrentStep, allSteps);
+        return IsValidStepOutputReference(parts[0], currentStep.Id, includeCurrentStep, pipeline.Steps);
     }
 
     // Steps before the current one are always referenceable; the current step itself only when

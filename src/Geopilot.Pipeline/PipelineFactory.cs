@@ -144,6 +144,7 @@ public class PipelineFactory : IPipelineFactory
                     .Build())
                 .PipelineDirectory(jobPipelineDirectory)
                 .JobId(jobId)
+                .StartInputIds(pipelineConfig.StartInputs?.Select(startInput => startInput.Id).ToList() ?? [])
                 .Build();
         }
         else

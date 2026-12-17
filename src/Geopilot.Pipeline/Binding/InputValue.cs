@@ -40,4 +40,11 @@ internal abstract record InputValue
     /// <c>${upload()}</c>. Resolved to the uploaded files when the step runs.
     /// </summary>
     public sealed record UploadReference : InputValue;
+
+    /// <summary>
+    /// A reference to a start input of the pipeline, written in the definition as
+    /// <c>${start_input(id)}</c>. Resolved to the answer of the start input when the step runs; a start
+    /// input without an answer has no value.
+    /// </summary>
+    public sealed record StartInputReference(string Id) : InputValue;
 }

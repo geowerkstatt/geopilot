@@ -387,7 +387,7 @@ public class ProcessingRunner : BackgroundService
     /// Copies a step output into a job file store. The source may still have to be fetched from remote
     /// storage (a matcher passes an uploaded file through unchanged, so a matcher output tagged for
     /// download or delivery can trigger the very first fetch here), which is why the job's token has to
-    /// reach this far: the caller is awaited inside <see cref="IPipeline.Run"/>, so a fetch that cannot
+    /// reach this far: the caller is awaited inside <see cref="IPipeline.Run(IReadOnlyList{IPipelineFile}, CancellationToken)"/>, so a fetch that cannot
     /// be cancelled would outlive both the job timeout and a host shutdown.
     /// </summary>
     private static async Task CopyToAsync(IJobFileStore store, Guid jobId, string fileName, IPipelineFile source, CancellationToken cancellationToken)

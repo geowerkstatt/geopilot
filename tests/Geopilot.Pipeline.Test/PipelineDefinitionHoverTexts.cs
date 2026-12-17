@@ -20,13 +20,22 @@ internal static class PipelineDefinitionHoverTexts
 
         ["PipelineConfig.Id"] = "Unique id of the pipeline. A mandate references the pipeline by this id.",
         ["PipelineConfig.DisplayName"] = "Name of the pipeline in the user interface, one text per language code.",
+        ["PipelineConfig.StartInputs"] = "Optional. What the pipeline needs at the start of a processing that comes neither from the upload nor from the definition, such as a file of an earlier delivery. A step reads a start input with ${start_input(id)}.",
         ["PipelineConfig.Steps"] = "The steps of the pipeline, run in the order listed.",
 
-        ["StepConfig.Id"] = "Id of the step, unique within the pipeline. Inputs of later steps and conditions of this and later steps reference its outputs by it.",
+        ["StartInputConfig.Id"] = "Id of the start input, unique within the pipeline. Steps read it with ${start_input(id)}, conditions reference it as [start_input.id].",
+        ["StartInputConfig.Type"] = "Type of the start input. previous_delivery_asset_select: before the start, the supplier selects a file of an earlier delivery to the same mandate, or nothing. Without a selection the start input has no value.",
+        ["StartInputConfig.DisplayName"] = "Name of the start input in the user interface, one text per language code. It tells the supplier what the selection is for.",
+        ["StartInputConfig.Config"] = "Optional. Filters for the files that can be selected. All filters apply together, and an empty filter restricts nothing.",
+
+        ["PreviousDeliveryAssetSelectConfig.FileExtensions"] = "Optional. The allowed file extensions without the leading dot, such as xtf. Case is ignored.",
+        ["PreviousDeliveryAssetSelectConfig.DeliveringStep"] = "Optional. Id of a step of this pipeline with the output action Delivery. Only files this step delivered can be selected, even if the earlier delivery ran another pipeline. Deliveries made before geopilot kept recordings drop out.",
+
+        ["StepConfig.Id"] = "Id of the step, unique within the pipeline and not start_input. Inputs of later steps and conditions of this and later steps reference its outputs by it.",
         ["StepConfig.DisplayName"] = "Name of the step in the user interface, one text per language code.",
         ["StepConfig.ProcessId"] = "Id of the process under processes that this step runs.",
         ["StepConfig.ProcessConfigOverwrites"] = "Optional. Overwrites keys of the default_config of the process for this step. Only keys the default_config defines can be overwritten.",
-        ["StepConfig.Input"] = "Optional. Maps the parameters of the run method of the process to their values: a literal, ${upload()}, ${step_output(stepId.PropertyName)} of an earlier step, ${file(path)} from the resources directory, or a list of these.",
+        ["StepConfig.Input"] = "Optional. Maps the parameters of the run method of the process to their values: a literal, ${upload()}, ${step_output(stepId.PropertyName)} of an earlier step, ${file(path)} from the resources directory, ${start_input(id)} of a start input of the pipeline, or a list of these.",
         ["StepConfig.OutputActions"] = "Optional. Assigns actions such as Download or Delivery to result properties of the process. Later steps can use every result property without it being listed here.",
         ["StepConfig.Conditions"] = "Optional. Conditions evaluated before (pre) and after (post) the step runs.",
 
@@ -49,7 +58,7 @@ internal static class PipelineDefinitionHoverTexts
         ["PipelineStepPostConditionConfig.RestrictDeliveryConditions"] = "If no fail condition is true and any of these is, the step restricts delivery. The pipeline continues, but its data cannot be delivered.",
 
         ["ConditionConfig.Id"] = "Optional stable id of the condition. The recording keeps it with the result of the condition. Unique within the step.",
-        ["ConditionConfig.Expression"] = "NCalc expression that evaluates to true or false. It references outputs of steps as [stepId.PropertyName].",
+        ["ConditionConfig.Expression"] = "NCalc expression that evaluates to true or false. It references outputs of steps as [stepId.PropertyName] and start inputs as [start_input.id].",
         ["ConditionConfig.Message"] = "Optional status message of the step if the condition is true, one text per language code.",
 
         ["ChannelConfig.Id"] = "Unique id of the channel. Reactions reference it in channel_id.",

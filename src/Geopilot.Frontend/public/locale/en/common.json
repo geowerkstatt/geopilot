@@ -171,6 +171,7 @@
   "inputOriginConfiguration": "Configuration",
   "inputOriginDefinition": "Definition",
   "inputOriginResource": "Resource",
+  "inputOriginStartInput": "Start input",
   "inputOriginStepOutput": "Step",
   "inputOriginUpload": "Upload",
   "inputSource": "Source",
