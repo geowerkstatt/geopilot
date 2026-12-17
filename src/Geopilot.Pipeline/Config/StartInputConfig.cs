@@ -12,11 +12,6 @@ namespace Geopilot.Pipeline.Config;
 public class StartInputConfig
 {
     /// <summary>
-    /// The type of a start input for which the supplier selects a file of an earlier delivery to the same mandate.
-    /// </summary>
-    public const string PreviousDeliveryAssetSelect = "previous_delivery_asset_select";
-
-    /// <summary>
     /// The word that names a start input in <c>${start_input(id)}</c> and <c>[start_input.id]</c>. No step may have
     /// it as its id.
     /// </summary>
@@ -30,12 +25,13 @@ public class StartInputConfig
     public required string Id { get; set; }
 
     /// <summary>
-    /// The type of the start input. It decides who answers, which answers are allowed and what value a step gets.
+    /// The type of the start input. <see langword="null"/> only in a definition without a type, which the check on
+    /// load rejects, as it rejects a number that names no type: YamlDotNet reads any number into an enum.
     /// </summary>
     [YamlMember(Alias = "type")]
-    [Required(AllowEmptyStrings = false, ErrorMessage = "Start Input Type is required.")]
-    [AllowedValues(PreviousDeliveryAssetSelect, ErrorMessage = "Start Input Type is unknown. Known types: " + PreviousDeliveryAssetSelect + ".")]
-    public required string Type { get; set; }
+    [Required(ErrorMessage = "Start Input Type is required.")]
+    [EnumDataType(typeof(StartInputType), ErrorMessage = "Start Input Type is unknown.")]
+    public required StartInputType? Type { get; set; }
 
     /// <summary>
     /// The start input's localized display name, shown in the user interface.

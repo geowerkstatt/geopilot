@@ -382,7 +382,7 @@ public class StartInputTest
     [DataRow("          deliveringStep: matching\n", "          deliveringStep: matching\n      - id: previous_state\n        type: previous_delivery_asset_select\n        display_name:\n          en: Previous state again\n", "Duplicate Id found: previous_state.", DisplayName = "Duplicate id")]
     [DataRow("      - id: previous_state\n        type:", "      - type:", "Start Input ID is required.", DisplayName = "No id")]
     [DataRow("        type: previous_delivery_asset_select\n", "", "Start Input Type is required.", DisplayName = "No type")]
-    [DataRow("type: previous_delivery_asset_select", "type: previous_delivery", "Start Input Type is unknown. Known types: previous_delivery_asset_select.", DisplayName = "Unknown type")]
+    [DataRow("type: previous_delivery_asset_select", "type: 5", "Start Input Type is unknown.", DisplayName = "Number that names no type")]
     [DataRow("        display_name:\n          en: Previous state\n", "", "Start Input Display Name is required.", DisplayName = "No display name")]
     [DataRow("            - xtf", "            - .xtf", "start input 'previous_state': fileExtensions contains '.xtf'.", DisplayName = "Extension with a dot")]
     [DataRow("            - xtf", "            - \"\"", "start input 'previous_state': fileExtensions contains ''.", DisplayName = "Empty extension")]
@@ -400,6 +400,15 @@ public class StartInputTest
 
         Assert.IsFalse(result.IsValid);
         Assert.Contains(expectedError, result.ErrorMessage ?? string.Empty);
+    }
+
+    [TestMethod]
+    public void LoadingRejectsAnUnknownStartInputType()
+    {
+        var definition = Change(LoadDefinition, "type: previous_delivery_asset_select", "type: previous_delivery");
+
+        var exception = Assert.Throws<YamlException>(() => CreatePipelineFactory(definition));
+        Assert.Contains("previous_delivery", exception.InnerException?.Message ?? string.Empty);
     }
 
     [TestMethod]

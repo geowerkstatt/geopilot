@@ -111,8 +111,6 @@
                 },
                 "type": {
                   "description": "Type of the start input. previous_delivery_asset_select: before the start, the supplier selects a file of an earlier delivery to the same mandate, or nothing. Without a selection the start input has no value.",
-                  "type": "string",
-                  "minLength": 1,
                   "enum": [
                     "previous_delivery_asset_select"
                   ]

@@ -4,7 +4,7 @@ namespace Geopilot.Pipeline.Config;
 
 /// <summary>
 /// The <see cref="StartInputConfig.Config"/> of a start input of type
-/// <see cref="StartInputConfig.PreviousDeliveryAssetSelect"/>. Its filters decide which files of an earlier delivery
+/// <see cref="StartInputType.PreviousDeliveryAssetSelect"/>. Its filters decide which files of an earlier delivery
 /// can be selected. All filters apply together, and an empty filter restricts nothing.
 /// </summary>
 /// <remarks>

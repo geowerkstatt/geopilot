@@ -4,6 +4,7 @@ using Geopilot.Pipeline.Process;
 using Geopilot.PipelineCore.Pipeline;
 using System.ComponentModel.DataAnnotations;
 using System.Reflection;
+using System.Runtime.Serialization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -97,6 +98,8 @@ public class PipelineDefinitionSchemaTest
             schema = LocalizedTextSchema(nullable: context.PropertyInfo is { IsSetNullable: true }, usedDescriptions);
         if (type == typeof(OutputAction))
             schema["enumDescriptions"] = new JsonArray([.. Enum.GetNames<OutputAction>().Select(name => (JsonNode?)Describe($"{nameof(OutputAction)}.{name}", usedDescriptions))]);
+        if ((Nullable.GetUnderlyingType(type) ?? type) is { IsEnum: true } enumType && YamlNames(enumType) is [_, ..] yamlNames)
+            schema["enum"] = new JsonArray([.. yamlNames.Select(name => (JsonNode?)name)]);
 
         if (context.PropertyInfo?.AttributeProvider is MemberInfo member && schema is JsonObject propertySchema)
             ApplyMember(propertySchema, member, context.PropertyInfo.PropertyType, usedDescriptions);
@@ -122,6 +125,14 @@ public class PipelineDefinitionSchemaTest
         if (SuggestedImplementations.TryGetValue(key, out var implementations))
             schema["anyOf"] = new JsonArray(new JsonObject { ["enum"] = new JsonArray([.. implementations.Select(name => (JsonNode?)name)]) }, new JsonObject { ["type"] = "string" });
     }
+
+    // The values of an enum as the definition writes them: the names from [EnumMember], which YamlDotNet reads.
+    private static List<string> YamlNames(Type enumType) =>
+    [
+        .. enumType.GetFields(BindingFlags.Public | BindingFlags.Static)
+            .Select(field => field.GetCustomAttribute<EnumMemberAttribute>()?.Value)
+            .OfType<string>(),
+    ];
 
     private static JsonObject LocalizedTextSchema(bool nullable, ISet<string> usedDescriptions) => new()
     {
