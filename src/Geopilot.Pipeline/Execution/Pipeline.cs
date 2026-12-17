@@ -1,6 +1,7 @@
 ﻿using Geopilot.Pipeline.Config;
 using Geopilot.PipelineCore.Pipeline;
 using Microsoft.Extensions.Logging;
+using System.Diagnostics;
 
 namespace Geopilot.Pipeline;
 
@@ -187,7 +188,11 @@ internal sealed class Pipeline : IPipeline
             Upload = files,
             StepResults = new Dictionary<string, StepResult>(),
             OnStepInputsBound = this.OnStepInputsBound,
-            StartInputs = startInputs.ToDictionary(answer => answer.Key, answer => new StartInputFile(answer.Value, startInputDirectory)),
+            StartInputs = startInputs.ToDictionary(answer => answer.Key, answer => answer.Value switch
+            {
+                StartInputFileAnswer file => new StartInputFile(file, startInputDirectory),
+                _ => throw new UnreachableException($"The answer to start input <{answer.Key}> is of a kind the pipeline cannot read."),
+            }),
         };
 
         try

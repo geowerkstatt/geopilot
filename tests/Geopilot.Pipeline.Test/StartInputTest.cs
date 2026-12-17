@@ -295,7 +295,7 @@ public class StartInputTest
     public async Task RunFailsTheStepThatReadsADeletedAsset()
     {
         const string reason = "The asset no longer exists.";
-        var deletedAnswer = new StartInputAnswer(AnswerFileName, _ => Task.FromException<Stream>(new FileNotFoundException(reason)));
+        var deletedAnswer = new StartInputFileAnswer(AnswerFileName, _ => Task.FromException<Stream>(new FileNotFoundException(reason)));
         using var pipeline = CreatePipeline("copies");
 
         await Assert.ThrowsAsync<Exception>(() => pipeline.Run([], Answers(deletedAnswer), CancellationToken.None));
@@ -459,7 +459,7 @@ public class StartInputTest
         return recorded;
     }
 
-    private StartInputAnswer CountingAnswer() => new(AnswerFileName, OpenAnswerAsync, AnswerContent.Length, AnswerSha256);
+    private StartInputFileAnswer CountingAnswer() => new(AnswerFileName, OpenAnswerAsync, AnswerContent.Length, AnswerSha256);
 
     private Task<Stream> OpenAnswerAsync(CancellationToken cancellationToken)
     {

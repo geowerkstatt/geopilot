@@ -3,7 +3,7 @@
 namespace Geopilot.Pipeline;
 
 /// <summary>
-/// The file of a <see cref="StartInputAnswer"/>. It is fetched into the pipeline working directory when a step first
+/// The file of a <see cref="StartInputFileAnswer"/>. It is fetched into the pipeline working directory when a step first
 /// reads it and reused from there, so a start input that no step reads is never fetched, and a condition that sees the
 /// file does not fetch it either. Steps see the file through <see cref="CopyOnWriteFile"/>, so a step changes only its
 /// own copy.
@@ -19,7 +19,7 @@ internal sealed class StartInputFile : IPipelineFile
     /// </summary>
     /// <param name="answer">The answer the file belongs to.</param>
     /// <param name="fetchDirectory">The directory the file is fetched into on first access.</param>
-    public StartInputFile(StartInputAnswer answer, string fetchDirectory)
+    public StartInputFile(StartInputFileAnswer answer, string fetchDirectory)
     {
         ArgumentNullException.ThrowIfNull(answer);
         ArgumentException.ThrowIfNullOrEmpty(fetchDirectory);
@@ -31,7 +31,7 @@ internal sealed class StartInputFile : IPipelineFile
     /// <summary>
     /// The answer the file belongs to.
     /// </summary>
-    public StartInputAnswer Answer { get; }
+    public StartInputFileAnswer Answer { get; }
 
     /// <inheritdoc/>
     public string OriginalFileName => Answer.FileName;
