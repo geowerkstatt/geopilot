@@ -32,12 +32,13 @@ public class RecordingInput
 
     /// <summary>
     /// The referenced output as <c>stepId.Property</c>, for a resource or a configured file its path below the
-    /// resources directory, for a binding its key.
+    /// resources directory, for a binding its key, for a start input its id.
     /// </summary>
     public string? Reference { get; set; }
 
     /// <summary>
-    /// Whether the input is a value, a file or a reference to a step that was skipped.
+    /// Whether the input is a value, a file, or a reference to a step that was skipped or to a start input without an
+    /// answer.
     /// </summary>
     public InputKind Kind { get; set; }
 
@@ -59,7 +60,8 @@ public class RecordingInput
 
     /// <summary>
     /// The SHA-256 of the file content as lowercase hex: for an upload the one of the manifest, when the file was
-    /// scanned; for a resource or a configured file computed when the step started.
+    /// scanned; for a resource or a configured file computed when the step started; for the file of a start input the
+    /// one its answer states.
     /// </summary>
     public string? Sha256 { get; set; }
 

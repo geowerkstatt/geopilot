@@ -665,6 +665,42 @@ namespace Geopilot.Api.Migrations
                     b.ToTable("RecordingReactionEvents");
                 });
 
+            modelBuilder.Entity("Geopilot.Api.Models.RecordingStartInput", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("AssetId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("DeliveryId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("FileName")
+                        .HasColumnType("text");
+
+                    b.Property<int>("RecordingId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Sha256")
+                        .HasColumnType("text");
+
+                    b.Property<string>("StartInputId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RecordingId", "StartInputId")
+                        .IsUnique();
+
+                    b.ToTable("RecordingStartInputs");
+                });
+
             modelBuilder.Entity("Geopilot.Api.Models.RecordingStep", b =>
                 {
                     b.Property<int>("Id")
@@ -1040,6 +1076,15 @@ namespace Geopilot.Api.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("Geopilot.Api.Models.RecordingStartInput", b =>
+                {
+                    b.HasOne("Geopilot.Api.Models.Recording", null)
+                        .WithMany("StartInputs")
+                        .HasForeignKey("RecordingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Geopilot.Api.Models.RecordingStep", b =>
                 {
                     b.HasOne("Geopilot.Api.Models.Recording", "Recording")
@@ -1140,6 +1185,8 @@ namespace Geopilot.Api.Migrations
                     b.Navigation("Files");
 
                     b.Navigation("ReactionEvents");
+
+                    b.Navigation("StartInputs");
 
                     b.Navigation("Steps");
                 });

@@ -18,4 +18,10 @@ public class StartJobRequest
     /// </summary>
     [Required]
     public int MandateId { get; set; }
+
+    /// <summary>
+    /// The answers to the start inputs of the pipeline of the mandate, by start input id. A start input without an
+    /// answer is left out. Omit it to start without answers.
+    /// </summary>
+    public Dictionary<string, StartInputAnswerRequest>? StartInputs { get; set; }
 }

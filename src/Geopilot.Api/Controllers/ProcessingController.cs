@@ -62,11 +62,11 @@ public class ProcessingController : ControllerBase
     /// <summary>
     /// Creates and starts a processing job for the previously uploaded files referenced by the request.
     /// </summary>
-    /// <param name="startJobRequest">The upload and the mandate to process it for.</param>
+    /// <param name="startJobRequest">The upload, the mandate to process it for and the answers to the start inputs of its pipeline.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     [HttpPost]
     [SwaggerResponse(StatusCodes.Status202Accepted, "The job was created. Its status is the one the status endpoint returns: queued for background preflight and processing, or already failed because its pipeline could not be created.", typeof(ProcessingJobResponse), "application/json")]
-    [SwaggerResponse(StatusCodes.Status400BadRequest, "The server cannot process the request due to invalid or malformed request, or the mandate is not valid for the user/upload or names no pipeline of the pipeline definition.", typeof(ProblemDetails), "application/json")]
+    [SwaggerResponse(StatusCodes.Status400BadRequest, "The server cannot process the request due to invalid or malformed request, the mandate is not valid for the user/upload or names no pipeline of the pipeline definition, or an answer to a start input is refused.", typeof(ProblemDetails), "application/json")]
     [SwaggerResponse(StatusCodes.Status404NotFound, "The upload with the specified uploadId cannot be found.", typeof(ProblemDetails), "application/json")]
     [SwaggerResponse(StatusCodes.Status409Conflict, "A job for the upload is still pending or running. Retry once it has ended.", typeof(ProblemDetails), "application/json")]
     [SwaggerResponse(StatusCodes.Status500InternalServerError, "The server encountered an unexpected error while starting the job.", typeof(ProblemDetails), "application/json")]
@@ -84,7 +84,7 @@ public class ProcessingController : ControllerBase
                         : null;
 
             logger.LogInformation("Starting job for upload <{UploadId}> with mandate <{MandateId}> for <{Supplier}>.", startJobRequest.UploadId, startJobRequest.MandateId, supplier?.ToString() ?? "Unauthenticated");
-            job = await processingService.StartJobAsync(startJobRequest.UploadId, startJobRequest.MandateId, supplier, deliveryFields: null);
+            job = await processingService.StartJobAsync(startJobRequest.UploadId, startJobRequest.MandateId, supplier, deliveryFields: null, startJobRequest.StartInputs ?? []);
             logger.LogInformation("Job with id <{JobId}> was accepted.", job.Id);
         }
         catch (ArgumentException ex)

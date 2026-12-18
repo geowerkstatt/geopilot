@@ -183,6 +183,11 @@ public class Context : DbContext
     public DbSet<RecordingFile> RecordingFiles { get; set; }
 
     /// <summary>
+    /// Set of all <see cref="RecordingStartInput"/> records.
+    /// </summary>
+    public DbSet<RecordingStartInput> RecordingStartInputs { get; set; }
+
+    /// <summary>
     /// Set of all <see cref="RecordingInput"/> records.
     /// </summary>
     public DbSet<RecordingInput> RecordingInputs { get; set; }
@@ -221,6 +226,7 @@ public class Context : DbContext
         {
             return Recordings
                 .Include(r => r.Files)
+                .Include(r => r.StartInputs)
                 .Include(r => r.Steps)
                 .ThenInclude(s => s.Inputs)
                 .Include(r => r.Steps)
@@ -418,6 +424,7 @@ public class Context : DbContext
             run.ToTable(t => t.HasCheckConstraint("CK_Recordings_StartedBy", "NOT (\"UserId\" IS NOT NULL AND \"MachineClientId\" IS NOT NULL)"));
 
             run.HasMany(r => r.Files).WithOne(f => f.Recording).HasForeignKey(f => f.RecordingId).OnDelete(DeleteBehavior.Cascade);
+            run.HasMany(r => r.StartInputs).WithOne().HasForeignKey(s => s.RecordingId).OnDelete(DeleteBehavior.Cascade);
             run.HasMany(r => r.Steps).WithOne(s => s.Recording).HasForeignKey(s => s.RecordingId).OnDelete(DeleteBehavior.Cascade);
             run.HasMany(r => r.ReactionEvents).WithOne().HasForeignKey(e => e.RecordingId).OnDelete(DeleteBehavior.Cascade);
         });
@@ -457,6 +464,12 @@ public class Context : DbContext
             step.HasMany(s => s.Inputs).WithOne().HasForeignKey(i => i.RecordingStepId).OnDelete(DeleteBehavior.Cascade);
             step.HasMany(s => s.Conditions).WithOne(c => c.Step).HasForeignKey(c => c.RecordingStepId).OnDelete(DeleteBehavior.Cascade);
             step.HasMany(s => s.Artifacts).WithOne(a => a.Step).HasForeignKey(a => a.RecordingStepId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<RecordingStartInput>(startInput =>
+        {
+            startInput.Property(s => s.StartInputId).HasMaxLength(128);
+            startInput.HasIndex(s => new { s.RecordingId, s.StartInputId }).IsUnique();
         });
 
         modelBuilder.Entity<RecordingInput>(input =>

@@ -31,7 +31,7 @@ public class ProcessingJobStore : IProcessingJobStore
     public IReadOnlyCollection<Guid> GetJobIds() => jobs.Keys.ToList();
 
     /// <inheritdoc/>
-    public ProcessingJob CreateJob(Guid uploadId, bool mayDeliver, DeliveryIntent? deliveryIntent = null)
+    public ProcessingJob CreateJob(Guid uploadId, bool mayDeliver, DeliveryIntent? deliveryIntent = null, IReadOnlyDictionary<string, PreviousDeliveryAsset>? startInputs = null)
     {
         var newJob = new ProcessingJob(
             Id: Guid.NewGuid(),
@@ -41,6 +41,7 @@ public class ProcessingJobStore : IProcessingJobStore
         {
             MayDeliver = mayDeliver,
             DeliveryIntent = deliveryIntent,
+            StartInputs = startInputs ?? new Dictionary<string, PreviousDeliveryAsset>(),
         };
 
         jobs[newJob.Id] = newJob;
@@ -103,7 +104,7 @@ public class ProcessingJobStore : IProcessingJobStore
             });
 
         // A job left in Running without a work item would never run and never end, so a refused write must surface.
-        if (!processingQueue.Writer.TryWrite(new ProcessingWorkItem(updatedJob.Pipeline!, files, updatedJob.MayDeliver)))
+        if (!processingQueue.Writer.TryWrite(new ProcessingWorkItem(updatedJob.Pipeline!, files, updatedJob.MayDeliver, updatedJob.StartInputs)))
             throw new InvalidOperationException($"Job <{jobId}> could not be queued for processing.");
 
         return updatedJob;

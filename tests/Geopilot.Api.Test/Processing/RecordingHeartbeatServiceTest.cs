@@ -1,4 +1,5 @@
-﻿using Geopilot.Api.Models;
+﻿using Geopilot.Api.Contracts;
+using Geopilot.Api.Models;
 using Geopilot.Api.Processing;
 using Geopilot.Api.Services;
 using Geopilot.Pipeline;
@@ -368,7 +369,7 @@ public class RecordingHeartbeatServiceTest
     private async Task<Guid> StartJobAsync()
     {
         var upload = await services.GetRequiredService<IUploadStore>().CreateUploadAsync(Guid.NewGuid(), ImmutableList<UploadedFileInfo>.Empty);
-        var job = await lifecycle.StartAsync(upload, mandate, PipelineId, supplier: null, mayDeliver: false, deliveryFields: null);
+        var job = await lifecycle.StartAsync(upload, mandate, PipelineId, supplier: null, mayDeliver: false, deliveryFields: null, new Dictionary<string, StartInputAnswerRequest>());
         return job.Id;
     }
 

@@ -23,7 +23,7 @@ internal static class PipelineDefinitionHoverTexts
         ["PipelineConfig.StartInputs"] = "Optional. What the pipeline needs at the start of a processing that comes neither from the upload nor from the definition, such as a file of an earlier delivery. A step reads a start input with ${start_input(id)}.",
         ["PipelineConfig.Steps"] = "The steps of the pipeline, run in the order listed.",
 
-        ["StartInputConfig.Id"] = "Id of the start input, unique within the pipeline. Steps read it with ${start_input(id)}, conditions reference it as [start_input.id].",
+        ["StartInputConfig.Id"] = "Id of the start input, unique within the pipeline. Steps read it with ${start_input(id)}, conditions reference it as [start_input.id]. Lowercase letters, digits and '_', starting with a letter or digit, at most 128 characters.",
         ["StartInputConfig.Type"] = "Type of the start input. previous_delivery_asset_select: before the start, the supplier selects a file of an earlier delivery to the same mandate, or nothing. Without a selection the start input has no value.",
         ["StartInputConfig.DisplayName"] = "Name of the start input in the user interface, one text per language code. It tells the supplier what the selection is for.",
         ["StartInputConfig.Config"] = "Optional. Filters for the files that can be selected. All filters apply together, and an empty filter restricts nothing.",

@@ -1073,7 +1073,7 @@ export type RecordingInputResponse = {
   parameter: string;
   origin: InputOrigin;
   /**
-   * The referenced output as `stepId.Property`, for a resource or a configured file its path below the resources directory, for a binding its key.
+   * The referenced output as `stepId.Property`, for a resource or a configured file its path below the resources directory, for a binding its key, for a start input its id.
    */
   reference?: string | null;
   kind: InputKind;
@@ -1090,7 +1090,7 @@ export type RecordingInputResponse = {
    */
   size?: number | null;
   /**
-   * The SHA-256 of a file as lowercase hex: for an upload when it was scanned, for a resource or a configured file always. Files of an earlier step carry none.
+   * The SHA-256 of a file as lowercase hex: for an upload when it was scanned, for a resource or a configured file always, for the file of a start input the one its answer states. Files of an earlier step carry none.
    */
   sha256?: string | null;
   /**
@@ -1279,6 +1279,10 @@ export type RecordingResponse = {
    */
   files: Array<RecordingFileResponse>;
   /**
+   * The start inputs of the pipeline in the order it declares them, each with the answer the run started with or without one.
+   */
+  startInputs: Array<RecordingStartInputResponse>;
+  /**
    * The per-step records, in pipeline order.
    */
   steps: Array<RecordingStepResponse>;
@@ -1295,6 +1299,32 @@ export type RecordingResponse = {
    * The attempts of the delivery the run belongs to, newest first and this run among them. A run without Geopilot.Api.Contracts.RecordingResponse.ClientReference is the only attempt of its delivery.
    */
   attempts: Array<RecordingSummaryResponse>;
+};
+
+/**
+ * One start input of the pipeline with the answer the run started with: a file of an earlier delivery, or nothing.
+ */
+export type RecordingStartInputResponse = {
+  /**
+   * The id of the start input in the pipeline definition.
+   */
+  startInputId: string;
+  /**
+   * The id of the delivery whose file was chosen, or null without an answer. It stays when the delivery is deleted.
+   */
+  deliveryId?: number | null;
+  /**
+   * The id of the asset of the chosen file, or null without an answer.
+   */
+  assetId?: number | null;
+  /**
+   * The original name of the chosen file, or null without an answer.
+   */
+  fileName?: string | null;
+  /**
+   * The SHA-256 of the chosen file as lowercase hex, computed when its delivery was created, or null without an answer.
+   */
+  sha256?: string | null;
 };
 
 /**
@@ -1479,6 +1509,38 @@ export const ScanState = {
 export type ScanState = (typeof ScanState)[keyof typeof ScanState];
 
 /**
+ * An earlier delivery whose files a caller may choose for a start input.
+ */
+export type SelectableDeliveryResponse = {
+  /**
+   * The id of the delivery.
+   */
+  id: number;
+  /**
+   * When the delivery was created.
+   */
+  date: string;
+  /**
+   * The files of the delivery the caller may choose.
+   */
+  files: Array<SelectableFileResponse>;
+};
+
+/**
+ * A file of an earlier delivery that a caller may choose for a start input.
+ */
+export type SelectableFileResponse = {
+  /**
+   * The id of the asset, which a start sends as the answer to the start input.
+   */
+  assetId: number;
+  /**
+   * The name of the file.
+   */
+  fileName: string;
+};
+
+/**
  * Who may see the deliveries of a Geopilot.Api.Models.Mandate in the STAC catalog and download their assets.
  */
 export const StacAccess = { AdminsOnly: "adminsOnly", Public: "public" } as const;
@@ -1503,6 +1565,42 @@ export type StacItemReference = {
 };
 
 /**
+ * The answer to a start input when a job is started. Which field it needs depends on the type of the start input.
+ */
+export type StartInputAnswerRequest = {
+  /**
+   * For `previous_delivery_asset_select`: the id of the asset of an earlier delivery the
+   * supplier chose, as `GET api/v1/mandate/{id}/startinputs` offers them.
+   */
+  assetId?: number | null;
+};
+
+/**
+ * A start input of the pipeline of a mandate, with the answers the caller may give it.
+ */
+export type StartInputResponse = {
+  /**
+   * The id of the start input, under which a start answers it.
+   */
+  id: string;
+  type: StartInputType;
+  /**
+   * The name of the start input in the user interface. It tells the supplier what the selection is for.
+   */
+  displayName: {
+    [key: string]: string;
+  };
+  /**
+   * The earlier deliveries the caller may choose a file of, newest first, each with its files that pass the filters of the start input. Empty when there is nothing to choose, also for an anonymous caller and a machine client.
+   */
+  deliveries: Array<SelectableDeliveryResponse>;
+};
+
+export const StartInputType = { PreviousDeliveryAssetSelect: "previousDeliveryAssetSelect" } as const;
+
+export type StartInputType = (typeof StartInputType)[keyof typeof StartInputType];
+
+/**
  * Request to start a job.
  */
 export type StartJobRequest = {
@@ -1514,6 +1612,13 @@ export type StartJobRequest = {
    * The id of the mandate the job should be started with.
    */
   mandateId: number;
+  /**
+   * The answers to the start inputs of the pipeline of the mandate, by start input id. A start input without an
+   * answer is left out. Omit it to start without answers.
+   */
+  startInputs?: {
+    [key: string]: StartInputAnswerRequest;
+  } | null;
 };
 
 /**
@@ -2553,6 +2658,38 @@ export type GetApiV1MandateByIdResponses = {
 
 export type GetApiV1MandateByIdResponse = GetApiV1MandateByIdResponses[keyof GetApiV1MandateByIdResponses];
 
+export type GetApiV1MandateByIdStartinputsData = {
+  body?: never;
+  path: {
+    /**
+     * The id of the mandate.
+     */
+    id: number;
+  };
+  query?: never;
+  url: "/api/v1/Mandate/{id}/startinputs";
+};
+
+export type GetApiV1MandateByIdStartinputsErrors = {
+  /**
+   * The mandate does not exist, or the caller may not start a processing for it.
+   */
+  404: ProblemDetails;
+};
+
+export type GetApiV1MandateByIdStartinputsError =
+  GetApiV1MandateByIdStartinputsErrors[keyof GetApiV1MandateByIdStartinputsErrors];
+
+export type GetApiV1MandateByIdStartinputsResponses = {
+  /**
+   * The start inputs of the pipeline of the mandate, empty when it declares none. Without signing in and for a machine client there is nothing to choose.
+   */
+  200: Array<StartInputResponse>;
+};
+
+export type GetApiV1MandateByIdStartinputsResponse =
+  GetApiV1MandateByIdStartinputsResponses[keyof GetApiV1MandateByIdStartinputsResponses];
+
 export type GetApiV1OrganisationData = {
   body?: never;
   path?: never;
@@ -2711,7 +2848,7 @@ export type GetApiV2ProcessingResponse = GetApiV2ProcessingResponses[keyof GetAp
 
 export type PostApiV2ProcessingData = {
   /**
-   * The upload and the mandate to process it for.
+   * The upload, the mandate to process it for and the answers to the start inputs of its pipeline.
    */
   body?: StartJobRequest;
   path?: never;
@@ -2721,7 +2858,7 @@ export type PostApiV2ProcessingData = {
 
 export type PostApiV2ProcessingErrors = {
   /**
-   * The server cannot process the request due to invalid or malformed request, or the mandate is not valid for the user/upload or names no pipeline of the pipeline definition.
+   * The server cannot process the request due to invalid or malformed request, the mandate is not valid for the user/upload or names no pipeline of the pipeline definition, or an answer to a start input is refused.
    */
   400: ProblemDetails;
   /**

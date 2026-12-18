@@ -147,6 +147,22 @@ public class ProcessingJobStoreTest
     }
 
     [TestMethod]
+    public void EnqueueForProcessingCarriesTheAnswersToTheStartInputs()
+    {
+        var startInputs = new Dictionary<string, PreviousDeliveryAsset>
+        {
+            ["previous_state"] = new PreviousDeliveryAsset(7, DateTime.UtcNow, Guid.NewGuid(), 11, "previous.xtf", "previous.xtf", "0a1b"),
+        };
+        var job = store.CreateJob(Guid.NewGuid(), mayDeliver: true, startInputs: startInputs);
+        store.AttachPipeline(job.Id, new Mock<IPipeline>().Object, 1);
+
+        store.EnqueueForProcessing(job.Id, Array.Empty<IPipelineFile>());
+
+        Assert.IsTrue(store.ProcessingQueue.TryRead(out var item));
+        Assert.AreSame(startInputs, item.StartInputs, "The run reads the files checked at the start, not any others.");
+    }
+
+    [TestMethod]
     public void EnqueueForProcessingThrowsIfNoPipelineAttached()
     {
         var job = store.CreateJob(Guid.NewGuid(), mayDeliver: false);

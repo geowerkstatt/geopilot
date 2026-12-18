@@ -380,6 +380,22 @@ public class StartInputTest
     }
 
     [TestMethod]
+    public async Task TheNextReaderFetchesAgainAfterACancelledFetch()
+    {
+        var answer = new StartInputFileAnswer(AnswerFileName, cancellationToken =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return OpenAnswerAsync(cancellationToken);
+        });
+        var file = new StartInputFile(answer, Path.Combine(testDirectory, "fetched"));
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => file.GetLocalPathAsync(new CancellationToken(canceled: true)));
+        var path = await file.GetLocalPathAsync(CancellationToken.None);
+
+        Assert.AreEqual(AnswerContent, await File.ReadAllTextAsync(path));
+    }
+
+    [TestMethod]
     [DataRow(LoadDefinition, DisplayName = "Definition of the load checks")]
     [DataRow(DocumentedDefinition, DisplayName = "Example of the documentation")]
     [DataRow(RunDefinition, DisplayName = "Definition of the run tests")]
@@ -393,6 +409,7 @@ public class StartInputTest
     [TestMethod]
     [DataRow("          deliveringStep: matching\n", "          deliveringStep: matching\n      - id: previous_state\n        type: previous_delivery_asset_select\n        display_name:\n          en: Previous state again\n", "Duplicate Id found: previous_state.", DisplayName = "Duplicate id")]
     [DataRow("      - id: previous_state\n        type:", "      - type:", "Start Input ID is required.", DisplayName = "No id")]
+    [DataRow("      - id: previous_state\n        type:", "      - id: previous-state\n        type:", "A start input id consists of lowercase letters, digits and '_'", DisplayName = "Id a condition cannot read")]
     [DataRow("        type: previous_delivery_asset_select\n", "", "Start Input Type is required.", DisplayName = "No type")]
     [DataRow("type: previous_delivery_asset_select", "type: 5", "Start Input Type is unknown.", DisplayName = "Number that names no type")]
     [DataRow("        display_name:\n          en: Previous state\n", "", "Start Input Display Name is required.", DisplayName = "No display name")]

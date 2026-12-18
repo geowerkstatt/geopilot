@@ -1,4 +1,5 @@
-﻿using Geopilot.Api.Models;
+﻿using Geopilot.Api.Contracts;
+using Geopilot.Api.Models;
 using Geopilot.Api.Processing;
 using Geopilot.Api.Services;
 using Geopilot.Pipeline;
@@ -66,7 +67,7 @@ public class ProcessingServiceTest
 
         var exception = await Assert.ThrowsExactlyAsync<ArgumentException>(async () =>
         {
-            await processingService.StartJobAsync(uploadId, 1, null, null);
+            await processingService.StartJobAsync(uploadId, 1, null, null, new Dictionary<string, StartInputAnswerRequest>());
         });
 
         Assert.AreEqual("uploadId", exception.ParamName);
@@ -88,7 +89,7 @@ public class ProcessingServiceTest
         // Act & Assert
         var exception = await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () =>
         {
-            await processingService.StartJobAsync(uploadId, mandateId, supplier, null);
+            await processingService.StartJobAsync(uploadId, mandateId, supplier, null, new Dictionary<string, StartInputAnswerRequest>());
         });
 
         Assert.AreEqual($"The upload <{uploadId}> could not be started with mandate <{mandateId}>.", exception.Message);
@@ -114,7 +115,7 @@ public class ProcessingServiceTest
         // Act & Assert
         var exception = await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () =>
         {
-            await processingService.StartJobAsync(uploadId, mandateId, supplier, null);
+            await processingService.StartJobAsync(uploadId, mandateId, supplier, null, new Dictionary<string, StartInputAnswerRequest>());
         });
 
         Assert.AreEqual($"The upload <{uploadId}> could not be started with mandate <{mandateId}>.", exception.Message);

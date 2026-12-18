@@ -12,7 +12,7 @@ public sealed class StartInputFileAnswer : StartInputAnswer
     /// Initializes a new instance of the <see cref="StartInputFileAnswer"/> class.
     /// </summary>
     /// <param name="fileName">The original name of the file, including its extension.</param>
-    /// <param name="openRead">Opens the content of the file for reading. A run calls it at most once, when the first step reads the file. If it fails, for example because the file no longer exists, every step that reads the file fails.</param>
+    /// <param name="openRead">Opens the content of the file for reading. A run calls it when a step first reads the file, and again only after that read was cancelled, for the next step that reads it. If it fails, for example because the file no longer exists, every step that reads the file fails.</param>
     /// <param name="size">The size of the file in bytes, recorded with each step that reads it. <see langword="null"/> when unknown.</param>
     /// <param name="sha256">The SHA-256 of the content of the file as lowercase hex, recorded with each step that reads it. <see langword="null"/> when unknown.</param>
     public StartInputFileAnswer(string fileName, Func<CancellationToken, Task<Stream>> openRead, long? size = null, string? sha256 = null)

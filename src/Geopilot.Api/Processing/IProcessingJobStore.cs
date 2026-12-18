@@ -39,7 +39,9 @@ public interface IProcessingJobStore
     /// <param name="mayDeliver">Whether whoever started the run may deliver to its mandate, see <see cref="ProcessingJob.MayDeliver"/>.</param>
     /// <param name="deliveryIntent">The wish that geopilot creates the delivery itself, see
     /// <see cref="ProcessingJob.DeliveryIntent"/>; <see langword="null"/> for a job without one.</param>
-    ProcessingJob CreateJob(Guid uploadId, bool mayDeliver, DeliveryIntent? deliveryIntent = null);
+    /// <param name="startInputs">The checked answers to the start inputs of its pipeline, see
+    /// <see cref="ProcessingJob.StartInputs"/>; <see langword="null"/> for a job without answers.</param>
+    ProcessingJob CreateJob(Guid uploadId, bool mayDeliver, DeliveryIntent? deliveryIntent = null, IReadOnlyDictionary<string, PreviousDeliveryAsset>? startInputs = null);
 
     /// <summary>
     /// Marks the job as failed (e.g. a preflight failure before a pipeline could be created) and reports
@@ -92,8 +94,8 @@ public interface IProcessingJobStore
     ProcessingJob AttachPipeline(Guid jobId, IPipeline pipeline, int mandateId);
 
     /// <summary>
-    /// Queues the job's already-attached pipeline for execution together with its staged <paramref name="files"/>,
-    /// transitioning the job to <see cref="ProcessingState.Running"/>.
+    /// Queues the job's already-attached pipeline for execution together with its staged <paramref name="files"/> and
+    /// the answers to its start inputs, transitioning the job to <see cref="ProcessingState.Running"/>.
     /// </summary>
     /// <exception cref="ArgumentException">If no job with the <paramref name="jobId"/> was found, or <paramref name="files"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">If no pipeline is attached or the job is no longer pending.</exception>

@@ -11,9 +11,10 @@ namespace Geopilot.Api.Processing;
 
 /// <summary>
 /// Background worker that consumes pipelines from the <see cref="IProcessingJobStore.ProcessingQueue"/>
-/// and runs them. A step's user-downloadable files (<see cref="OutputAction.Download"/>) are extracted to the
-/// download store, and its visualization configs (<see cref="OutputAction.Visualization"/>) are serialized to
-/// JSON in the dedicated visualization store, as soon as that step finishes via <see cref="IPipeline.OnStepCompleted"/>,
+/// and runs them, with the answers to their start inputs read from the asset store. A step's user-downloadable files
+/// (<see cref="OutputAction.Download"/>) are extracted to the download store, and its visualization configs
+/// (<see cref="OutputAction.Visualization"/>) are serialized to JSON in the dedicated visualization store, as soon as
+/// that step finishes via <see cref="IPipeline.OnStepCompleted"/>,
 /// so they are available while later steps still run and regardless of whether the run ultimately succeeds. Delivery
 /// payload files (<see cref="OutputAction.Delivery"/>) are staged once, only when the run finished successfully and
 /// delivery is allowed; creating the delivery promotes them into the asset store. They populate
@@ -110,7 +111,8 @@ public class ProcessingRunner : BackgroundService
                 // A job aborted while it waited for a free slot does not start.
                 abortToken.ThrowIfCancellationRequested();
 
-                var pipelineContext = await pipeline.Run(workItem.Files, linkedCts.Token);
+                var startInputs = await ToStartInputAnswersAsync(workItem.StartInputs, linkedCts.Token);
+                var pipelineContext = await pipeline.Run(workItem.Files, startInputs, linkedCts.Token);
 
                 // Stage the delivery payload only when the run is deliverable and somebody may deliver it, by the
                 // same rules the creation applies to the job (DeliveryCreationService). The job only turns
@@ -197,6 +199,58 @@ public class ProcessingRunner : BackgroundService
         // A cancelled token tells the lifecycle that the host shuts down, which limits each protocol write to its budget.
         var shutdown = new CancellationToken(canceled: true);
         await Task.WhenAll(queued.Select(workItem => lifecycle.RunFinishedAsync(workItem.Pipeline, new RunOutcome.ShutDown(), shutdown)));
+    }
+
+    /// <summary>
+    /// The answers to the start inputs a job was started with, as the pipeline takes them: each opens the chosen file in
+    /// the directory of its delivery in the asset store, only once a step reads it.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, StartInputAnswer>> ToStartInputAnswersAsync(IReadOnlyDictionary<string, PreviousDeliveryAsset> startInputs, CancellationToken cancellationToken)
+    {
+        var answers = new Dictionary<string, StartInputAnswer>();
+        foreach (var (startInputId, asset) in startInputs)
+        {
+            var size = await TryGetSizeAsync(asset, cancellationToken);
+
+            // shortcut: the hash from the creation of the delivery is recorded, not checked on read, as for forwarding
+            // and uploads; the asset store would have to check it for everybody who reads delivered files.
+            answers[startInputId] = new StartInputFileAnswer(asset.FileName, _ => Task.FromResult(OpenAsset(asset)), size, asset.Sha256);
+        }
+
+        return answers;
+    }
+
+    /// <summary>
+    /// The size of the file of an earlier delivery chosen as the answer to a start input, or <see langword="null"/> once
+    /// it was deleted with its delivery. Measured before the run, so a deletion must not fail it: only the step that
+    /// reads the file fails.
+    /// </summary>
+    private async Task<long?> TryGetSizeAsync(PreviousDeliveryAsset asset, CancellationToken cancellationToken)
+    {
+        using var scope = serviceScopeFactory.CreateScope();
+        var assetFileStore = scope.ServiceProvider.GetRequiredService<IAssetFileStore>();
+        try
+        {
+            return await assetFileStore.GetSizeAsync(asset.DeliveryJobId, asset.StoredFileName, cancellationToken);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Opens the file of an earlier delivery chosen as the answer to a start input. A file deleted since the start, with
+    /// its delivery, fails the step that reads it.
+    /// </summary>
+    private Stream OpenAsset(PreviousDeliveryAsset asset)
+    {
+        using var scope = serviceScopeFactory.CreateScope();
+        var assetFileStore = scope.ServiceProvider.GetRequiredService<IAssetFileStore>();
+        if (!assetFileStore.Exists(asset.DeliveryJobId, asset.StoredFileName))
+            throw new FileNotFoundException($"The file <{asset.FileName}> of delivery <{asset.DeliveryId}>, chosen at the start, no longer exists.");
+
+        return assetFileStore.OpenFile(asset.DeliveryJobId, asset.StoredFileName);
     }
 
     /// <summary>

@@ -1,4 +1,5 @@
-﻿using Geopilot.Api.Enums;
+﻿using Geopilot.Api.Contracts;
+using Geopilot.Api.Enums;
 using Geopilot.Api.Exceptions;
 using Geopilot.Api.FileAccess;
 using Geopilot.Api.Models;
@@ -221,7 +222,7 @@ public class UploadPollingTest
         pipelineFactoryMock.SetupGet(x => x.Pipelines).Returns([new PipelineConfig { Id = pipelineId, DisplayName = TestHelpers.Localized(pipelineId), Steps = [] }]);
         pipelineFactoryMock.Setup(x => x.CreatePipeline(pipelineId, It.IsAny<Guid>())).Returns(pipeline.Object);
 
-        var job = await processingService.StartJobAsync(uploadId, mandate.Id, Supplier.ForUser(user.Id), deliveryFields);
+        var job = await processingService.StartJobAsync(uploadId, mandate.Id, Supplier.ForUser(user.Id), deliveryFields, new Dictionary<string, StartInputAnswerRequest>());
 
         return (job.Id, uploadId, mandate, user);
     }

@@ -2,7 +2,9 @@
 using Geopilot.Api.Models;
 using Geopilot.Api.Processing;
 using Geopilot.Pipeline;
+using Geopilot.Pipeline.Config;
 using Geopilot.PipelineCore.Pipeline;
+using System.Diagnostics;
 using System.Text.Json;
 
 namespace Geopilot.Api;
@@ -262,6 +264,26 @@ internal static class DtoMapperExtensions
     }
 
     /// <summary>
+    /// Maps a start input of a pipeline to a <see cref="StartInputResponse"/> with the files of earlier deliveries the
+    /// caller may choose for it, grouped by delivery in the order given.
+    /// </summary>
+    /// <param name="startInput">The start input as the pipeline declares it.</param>
+    /// <param name="assets">The files the caller may choose, newest delivery first.</param>
+    public static StartInputResponse ToResponse(this StartInputConfig startInput, IReadOnlyList<PreviousDeliveryAsset> assets)
+    {
+        var deliveries = assets
+            .GroupBy(asset => asset.DeliveryId)
+            .Select(delivery => new SelectableDeliveryResponse(
+                delivery.Key,
+                delivery.First().DeliveryDate,
+                delivery.Select(asset => new SelectableFileResponse(asset.AssetId, asset.FileName)).ToList()))
+            .ToList();
+
+        var type = startInput.Type ?? throw new UnreachableException($"The start input <{startInput.Id}> has no type, which loading the definition rejects.");
+        return new StartInputResponse(startInput.Id, type, startInput.DisplayName, deliveries);
+    }
+
+    /// <summary>
     /// Maps a <see cref="Recording"/> including its children to a <see cref="RecordingResponse"/>.
     /// The definition snapshot is deliberately not part of the response; it is served by its own endpoint.
     /// </summary>
@@ -288,6 +310,10 @@ internal static class DtoMapperExtensions
             run.Files
                 .OrderBy(file => file.Id)
                 .Select(file => new RecordingFileResponse(file.FileName, file.StorageKey, file.DeclaredSize, file.Sha256))
+                .ToList(),
+            run.StartInputs
+                .OrderBy(startInput => startInput.Id)
+                .Select(startInput => new RecordingStartInputResponse(startInput.StartInputId, startInput.DeliveryId, startInput.AssetId, startInput.FileName, startInput.Sha256))
                 .ToList(),
             run.Steps
                 .OrderBy(step => step.Order)

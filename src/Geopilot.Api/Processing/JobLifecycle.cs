@@ -1,7 +1,9 @@
-﻿using Geopilot.Api.Exceptions;
+﻿using Geopilot.Api.Contracts;
+using Geopilot.Api.Exceptions;
 using Geopilot.Api.Models;
 using Geopilot.Api.Services;
 using Geopilot.Pipeline;
+using Geopilot.Pipeline.Config;
 using Geopilot.Pipeline.Ilitools;
 using Geopilot.Pipeline.Process;
 using Geopilot.PipelineCore.Pipeline;
@@ -162,10 +164,11 @@ public class JobLifecycle
     }
 
     /// <summary>
-    /// Starts a job for an upload against a mandate the caller has checked: creates the job, instantiates its
-    /// pipeline with what the host binds to the processing (the reference data mapping, where the installation
-    /// maintains it, read only once a step asks for it, see <see cref="CreateJobBindings"/>), attaches it, records the
-    /// start in the execution protocol and hands the job to the preflight. From the lock
+    /// Starts a job for an upload against a mandate the caller has checked: checks the answers to the start inputs of
+    /// its pipeline, creates the job with them, instantiates its pipeline with what the host binds to the processing
+    /// (the reference data mapping, where the installation maintains it, read only once a step asks for it, see
+    /// <see cref="CreateJobBindings"/>), attaches it, records the start in the execution protocol and hands the job to
+    /// the preflight. From the lock
     /// on the upload to the start record it is one transaction, so of two starts of the same upload, on whichever
     /// instances, the later one finds the run of the earlier. A start that fails once the job exists leaves no job
     /// behind: it is removed again and its pipeline disposed, while the upload stays for another start.
@@ -184,12 +187,15 @@ public class JobLifecycle
     /// <param name="deliveryFields">The delivery fields of a machine delivery, which geopilot then creates itself
     /// once the run allows it (see <see cref="ProcessingJob.DeliveryIntent"/>); <see langword="null"/> for a start
     /// whose delivery is created by hand, if at all.</param>
+    /// <param name="startInputAnswers">The answers to the start inputs of the pipeline, by start input id. Each is
+    /// checked against the rule of the type of its start input and bound to the job (see
+    /// <see cref="ProcessingJob.StartInputs"/>).</param>
     /// <returns>The pending job with its pipeline attached, or the failed job without one when its pipeline could not
     /// be created.</returns>
     /// <exception cref="ArgumentException">If <paramref name="deliveryFields"/> come without a
     /// <paramref name="supplier"/> to create the delivery for, or the upload no longer exists.</exception>
     /// <exception cref="InvalidOperationException">If <paramref name="pipelineId"/> is not in the pipeline
-    /// definition. Nothing was created then.</exception>
+    /// definition, or an answer to a start input is refused. Nothing was created then.</exception>
     /// <exception cref="JobAlreadyActiveException">If a run of the upload is still alive (see <see cref="Liveness"/>),
     /// on whichever instance. Nothing was created then.</exception>
     /// <exception cref="DbUpdateException">If the end of a job whose pipeline could not be created could not be
@@ -198,14 +204,15 @@ public class JobLifecycle
     /// Whatever writing the start record throws is rethrown: accepting a job is a promise, and without the record
     /// nothing could account for it (see <see cref="IRecorder"/>).
     /// </remarks>
-    public async Task<ProcessingJob> StartAsync(UploadInfo upload, Mandate mandate, string pipelineId, Supplier? supplier, bool mayDeliver, DeliveryFields? deliveryFields)
+    public async Task<ProcessingJob> StartAsync(UploadInfo upload, Mandate mandate, string pipelineId, Supplier? supplier, bool mayDeliver, DeliveryFields? deliveryFields, IReadOnlyDictionary<string, StartInputAnswerRequest> startInputAnswers)
     {
         ArgumentNullException.ThrowIfNull(upload);
         ArgumentNullException.ThrowIfNull(mandate);
+        ArgumentNullException.ThrowIfNull(startInputAnswers);
 
         // The start can tell this up front, so it refuses the mandate instead of accepting a processing that cannot run.
-        if (!pipelineFactory.Pipelines.Exists(pipeline => pipeline.Id == pipelineId))
-            throw new InvalidOperationException($"The pipeline <{pipelineId}> of mandate <{mandate.Id}> is not in the pipeline definition.");
+        var pipelineConfig = pipelineFactory.Pipelines.Find(pipeline => pipeline.Id == pipelineId)
+            ?? throw new InvalidOperationException($"The pipeline <{pipelineId}> of mandate <{mandate.Id}> is not in the pipeline definition.");
 
         // Bound to the job when it is created, so its run cannot end before the intent is known. The key is the one
         // the mandate carries, not the one a request spelled, so every route echoes the same value.
@@ -216,7 +223,10 @@ public class JobLifecycle
                 mandate.Key ?? string.Empty,
                 deliveryFields);
 
-        var job = jobStore.CreateJob(upload.Id, mayDeliver, deliveryIntent);
+        // Bound to the job like the intent, so the run reads exactly the files checked here.
+        var startInputs = await CheckStartInputAnswersAsync(pipelineConfig, mandate, supplier, startInputAnswers);
+
+        var job = jobStore.CreateJob(upload.Id, mayDeliver, deliveryIntent, startInputs);
         IPipeline? pipeline = null;
         RunOutcome.Crashed? creationFailure = null;
         ProcessingJob startedJob;
@@ -262,6 +272,45 @@ public class JobLifecycle
         heldJobs[job.Id] = new HeldJob();
         await preflightQueue.WriteAsync(new PreflightRequest(job.Id, upload.Id));
         return startedJob;
+    }
+
+    /// <summary>
+    /// Checks each answer to a start input against the rule of the type of the start input and returns the files the
+    /// answers choose, by start input id. A missing asset is refused with the same message as one the supplier may not
+    /// choose, so the answer does not reveal which assets exist.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">If an answer names a start input the pipeline does not declare or
+    /// one whose type takes no answer at the start, names no asset, or names an asset the supplier may not choose,
+    /// which is every asset for an anonymous start and a machine client.</exception>
+    private async Task<IReadOnlyDictionary<string, PreviousDeliveryAsset>> CheckStartInputAnswersAsync(PipelineConfig pipelineConfig, Mandate mandate, Supplier? supplier, IReadOnlyDictionary<string, StartInputAnswerRequest> startInputAnswers)
+    {
+        var startInputs = new Dictionary<string, PreviousDeliveryAsset>();
+        if (startInputAnswers.Count == 0)
+            return startInputs;
+
+        using var scope = serviceScopeFactory.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<Context>();
+        foreach (var (startInputId, answer) in startInputAnswers)
+        {
+            var startInput = pipelineConfig.StartInputs?.Find(declared => declared.Id == startInputId)
+                ?? throw new InvalidOperationException($"The pipeline of mandate <{mandate.Id}> declares no start input <{startInputId}>.");
+
+            // Only a type with a rule here takes an answer, so a new type is refused until it gets its own rule.
+            if (startInput.Type != StartInputType.PreviousDeliveryAssetSelect)
+                throw new InvalidOperationException($"The start input <{startInputId}> takes no answer at the start.");
+
+            // The JSON of a request can hold null for an answer.
+            if (answer?.AssetId is not int assetId)
+                throw new InvalidOperationException($"The answer to start input <{startInputId}> names no asset.");
+
+            var selectable = await context.LoadSelectablePreviousDeliveryAssetsAsync(mandate.Id, supplier, startInput.Config, assetId, CancellationToken.None);
+            if (selectable.Count == 0)
+                throw new InvalidOperationException($"The asset <{assetId}> cannot be chosen for start input <{startInputId}>.");
+
+            startInputs[startInputId] = selectable[0];
+        }
+
+        return startInputs;
     }
 
     /// <summary>

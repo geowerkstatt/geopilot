@@ -46,6 +46,12 @@ public record class ProcessingJob(
     public DeliveryIntent? DeliveryIntent { get; init; }
 
     /// <summary>
+    /// The answers to the start inputs of its pipeline, by start input id: the file of an earlier delivery the supplier
+    /// chose, checked and bound when the job started. A start input without an answer has no entry.
+    /// </summary>
+    public IReadOnlyDictionary<string, PreviousDeliveryAsset> StartInputs { get; init; } = new Dictionary<string, PreviousDeliveryAsset>();
+
+    /// <summary>
     /// Why geopilot could not create the delivery of its <see cref="DeliveryIntent"/>, although the run allowed it.
     /// Whether a delivery exists is not kept here: the delivery itself is the record of that.
     /// </summary>
