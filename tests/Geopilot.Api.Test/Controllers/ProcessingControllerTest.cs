@@ -536,7 +536,7 @@ public sealed class ProcessingControllerTest
         var processingJob = await StartedJobAsync(mandate, uploadId);
         var jobId = processingJob.Id;
 
-        validationServiceMock.Setup(x => x.StartJobAsync(uploadId, mandate.Id, Supplier.ForUser(user.Id), null)).ReturnsAsync(processingJob);
+        validationServiceMock.Setup(x => x.StartJobAsync(uploadId, mandate.Id, Supplier.ForUser(user.Id), null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>())).ReturnsAsync(processingJob);
 
         // Act
         var response = await controller.StartJobAsync(startJobRequest, CancellationToken.None) as AcceptedAtActionResult;
@@ -553,7 +553,31 @@ public sealed class ProcessingControllerTest
         Assert.AreEqual(mandate.Id, jobResponse.MandateId);
         Assert.AreEqual(ProcessingState.Pending, jobResponse.State);
 
-        validationServiceMock.Verify(x => x.StartJobAsync(uploadId, mandate.Id, Supplier.ForUser(user.Id), null), Times.Once);
+        validationServiceMock.Verify(x => x.StartJobAsync(uploadId, mandate.Id, Supplier.ForUser(user.Id), null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()), Times.Once);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task StartJobAsyncPassesTheAnswersToTheStartInputsOn(bool withAnswers)
+    {
+        var uploadId = Guid.NewGuid();
+        var (user, mandate) = context.AddMandateWithUserOrganisation(
+            new Mandate { Name = TestHelpers.Localized(nameof(StartJobAsyncPassesTheAnswersToTheStartInputsOn)) });
+        controller.SetupTestUser(user);
+        var processingJob = await StartedJobAsync(mandate, uploadId);
+
+        // Without answers in the request the start gets none, not null, which the lifecycle refuses.
+        var answers = new Dictionary<string, StartInputAnswerRequest> { ["previous_state"] = new(AssetId: 42) };
+        var expected = withAnswers ? answers : new Dictionary<string, StartInputAnswerRequest>();
+        validationServiceMock
+            .Setup(x => x.StartJobAsync(uploadId, mandate.Id, Supplier.ForUser(user.Id), null, It.Is<IReadOnlyDictionary<string, StartInputAnswerRequest>>(given => given != null && given.SequenceEqual(expected))))
+            .ReturnsAsync(processingJob);
+
+        var request = new StartJobRequest { UploadId = uploadId, MandateId = mandate.Id, StartInputs = withAnswers ? answers : null };
+        var response = await controller.StartJobAsync(request, CancellationToken.None);
+
+        Assert.IsInstanceOfType<AcceptedAtActionResult>(response, "The strict mock matches only the answers of the request.");
     }
 
     [TestMethod]
@@ -566,7 +590,7 @@ public sealed class ProcessingControllerTest
 
         // The protocol has no start record, as when reading it fails right after the start.
         var processingJob = new ProcessingJob(Guid.NewGuid(), uploadId, mandate.Id, DateTime.UtcNow) { State = ProcessingState.Failed };
-        validationServiceMock.Setup(x => x.StartJobAsync(uploadId, mandate.Id, Supplier.ForUser(user.Id), null)).ReturnsAsync(processingJob);
+        validationServiceMock.Setup(x => x.StartJobAsync(uploadId, mandate.Id, Supplier.ForUser(user.Id), null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>())).ReturnsAsync(processingJob);
 
         var response = await controller.StartJobAsync(new StartJobRequest { UploadId = uploadId, MandateId = mandate.Id }, CancellationToken.None);
 
@@ -603,7 +627,7 @@ public sealed class ProcessingControllerTest
 
         var processingJob = await StartedJobAsync(publicMandate.Entity, uploadId);
 
-        validationServiceMock.Setup(x => x.StartJobAsync(uploadId, publicMandate.Entity.Id, It.IsAny<Supplier?>(), null)).ReturnsAsync(processingJob);
+        validationServiceMock.Setup(x => x.StartJobAsync(uploadId, publicMandate.Entity.Id, It.IsAny<Supplier?>(), null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>())).ReturnsAsync(processingJob);
 
         // Act
         var response = await controller.StartJobAsync(startJobRequest, CancellationToken.None) as AcceptedAtActionResult;
@@ -630,12 +654,12 @@ public sealed class ProcessingControllerTest
 
         var startJobRequest = new StartJobRequest { UploadId = uploadId, MandateId = publicMandate.Entity.Id };
         var processingJob = await StartedJobAsync(publicMandate.Entity, uploadId);
-        validationServiceMock.Setup(x => x.StartJobAsync(uploadId, publicMandate.Entity.Id, null, null)).ReturnsAsync(processingJob);
+        validationServiceMock.Setup(x => x.StartJobAsync(uploadId, publicMandate.Entity.Id, null, null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>())).ReturnsAsync(processingJob);
 
         var response = await controller.StartJobAsync(startJobRequest, CancellationToken.None) as AcceptedAtActionResult;
 
         Assert.IsInstanceOfType<AcceptedAtActionResult>(response, "An unknown subject is no error of the request; the caller is treated as anonymous.");
-        validationServiceMock.Verify(x => x.StartJobAsync(uploadId, publicMandate.Entity.Id, null, null), Times.Once);
+        validationServiceMock.Verify(x => x.StartJobAsync(uploadId, publicMandate.Entity.Id, null, null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()), Times.Once);
     }
 
     [TestMethod]
@@ -663,12 +687,12 @@ public sealed class ProcessingControllerTest
 
         var expectedSupplier = state == MachineClientState.Active ? Supplier.ForClient(client.Entity.Id) : null;
         var processingJob = await StartedJobAsync(mandate.Entity, uploadId);
-        validationServiceMock.Setup(x => x.StartJobAsync(uploadId, mandate.Entity.Id, expectedSupplier, null)).ReturnsAsync(processingJob);
+        validationServiceMock.Setup(x => x.StartJobAsync(uploadId, mandate.Entity.Id, expectedSupplier, null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>())).ReturnsAsync(processingJob);
 
         var response = await controller.StartJobAsync(new StartJobRequest { UploadId = uploadId, MandateId = mandate.Entity.Id }, CancellationToken.None);
 
         Assert.IsInstanceOfType<AcceptedAtActionResult>(response);
-        validationServiceMock.Verify(x => x.StartJobAsync(uploadId, mandate.Entity.Id, expectedSupplier, null), Times.Once);
+        validationServiceMock.Verify(x => x.StartJobAsync(uploadId, mandate.Entity.Id, expectedSupplier, null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()), Times.Once);
     }
 
     [TestMethod]
@@ -689,12 +713,12 @@ public sealed class ProcessingControllerTest
 
         var expectedSupplier = state == UserState.Active ? Supplier.ForUser(user.Entity.Id) : null;
         var processingJob = await StartedJobAsync(mandate.Entity, uploadId);
-        validationServiceMock.Setup(x => x.StartJobAsync(uploadId, mandate.Entity.Id, expectedSupplier, null)).ReturnsAsync(processingJob);
+        validationServiceMock.Setup(x => x.StartJobAsync(uploadId, mandate.Entity.Id, expectedSupplier, null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>())).ReturnsAsync(processingJob);
 
         var response = await controller.StartJobAsync(new StartJobRequest { UploadId = uploadId, MandateId = mandate.Entity.Id }, CancellationToken.None);
 
         Assert.IsInstanceOfType<AcceptedAtActionResult>(response);
-        validationServiceMock.Verify(x => x.StartJobAsync(uploadId, mandate.Entity.Id, expectedSupplier, null), Times.Once);
+        validationServiceMock.Verify(x => x.StartJobAsync(uploadId, mandate.Entity.Id, expectedSupplier, null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()), Times.Once);
     }
 
     [TestMethod]
@@ -703,7 +727,7 @@ public sealed class ProcessingControllerTest
         // Arrange
         var startJobRequest = new StartJobRequest { UploadId = Guid.NewGuid(), MandateId = 42 };
 
-        validationServiceMock.Setup(x => x.StartJobAsync(startJobRequest.UploadId, startJobRequest.MandateId, null, null))
+        validationServiceMock.Setup(x => x.StartJobAsync(startJobRequest.UploadId, startJobRequest.MandateId, null, null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
             .ThrowsAsync(new ArgumentException($"Upload with id <{startJobRequest.UploadId}> not found."));
 
         // Act
@@ -714,7 +738,7 @@ public sealed class ProcessingControllerTest
         Assert.AreEqual(StatusCodes.Status404NotFound, response!.StatusCode);
         Assert.AreEqual($"Upload with id <{startJobRequest.UploadId}> not found.", ((ProblemDetails)response.Value!).Detail);
 
-        validationServiceMock.Verify(x => x.StartJobAsync(startJobRequest.UploadId, startJobRequest.MandateId, null, null), Times.Once);
+        validationServiceMock.Verify(x => x.StartJobAsync(startJobRequest.UploadId, startJobRequest.MandateId, null, null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()), Times.Once);
     }
 
     [TestMethod]
@@ -728,7 +752,7 @@ public sealed class ProcessingControllerTest
 
         controller.SetupTestUser(user);
 
-        validationServiceMock.Setup(x => x.StartJobAsync(startJobRequest.UploadId, mandate.Id, It.IsAny<Supplier>(), null))
+        validationServiceMock.Setup(x => x.StartJobAsync(startJobRequest.UploadId, mandate.Id, It.IsAny<Supplier>(), null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
             .ThrowsAsync(new InvalidOperationException("User not authorized for mandate"));
 
         // Act
@@ -746,7 +770,7 @@ public sealed class ProcessingControllerTest
         var startJobRequest = new StartJobRequest { UploadId = Guid.NewGuid(), MandateId = 42 };
         var exception = new JobAlreadyActiveException(startJobRequest.UploadId);
 
-        validationServiceMock.Setup(x => x.StartJobAsync(startJobRequest.UploadId, startJobRequest.MandateId, null, null))
+        validationServiceMock.Setup(x => x.StartJobAsync(startJobRequest.UploadId, startJobRequest.MandateId, null, null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
             .ThrowsAsync(exception);
 
         var response = await controller.StartJobAsync(startJobRequest, CancellationToken.None) as ObjectResult;
@@ -763,7 +787,7 @@ public sealed class ProcessingControllerTest
         var startJobRequest = new StartJobRequest { UploadId = Guid.NewGuid(), MandateId = 42 };
 
 #pragma warning disable CA2201 // Do not raise reserved exception types
-        validationServiceMock.Setup(x => x.StartJobAsync(startJobRequest.UploadId, startJobRequest.MandateId, null, null))
+        validationServiceMock.Setup(x => x.StartJobAsync(startJobRequest.UploadId, startJobRequest.MandateId, null, null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
             .ThrowsAsync(new Exception());
 #pragma warning restore CA2201 // Do not raise reserved exception types
 
@@ -790,7 +814,7 @@ public sealed class ProcessingControllerTest
 
         var startJobRequest = new StartJobRequest { UploadId = Guid.NewGuid(), MandateId = nonPublicMandate.Entity.Id };
 
-        validationServiceMock.Setup(x => x.StartJobAsync(startJobRequest.UploadId, nonPublicMandate.Entity.Id, null, null))
+        validationServiceMock.Setup(x => x.StartJobAsync(startJobRequest.UploadId, nonPublicMandate.Entity.Id, null, null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
             .ThrowsAsync(new InvalidOperationException("User not authorized for mandate"));
 
         // Act
@@ -812,7 +836,7 @@ public sealed class ProcessingControllerTest
         var startJobRequest = new StartJobRequest { UploadId = Guid.NewGuid(), MandateId = mandate.Id };
 
         controller.SetupTestUser(user);
-        validationServiceMock.Setup(x => x.StartJobAsync(startJobRequest.UploadId, mandate.Id, It.IsAny<Supplier>(), null))
+        validationServiceMock.Setup(x => x.StartJobAsync(startJobRequest.UploadId, mandate.Id, It.IsAny<Supplier>(), null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
             .ThrowsAsync(new InvalidOperationException("The user is not authorized to start the job with the specified mandate."));
 
         // Act
@@ -836,7 +860,7 @@ public sealed class ProcessingControllerTest
             failureReason: "The pipeline <pipe_a> could not be created: Access to /srv/geopilot/pipelines is denied.",
             mandate: mandate);
         var startJobRequest = new StartJobRequest { UploadId = run.UploadId, MandateId = mandate.Id };
-        validationServiceMock.Setup(x => x.StartJobAsync(run.UploadId, mandate.Id, null, null))
+        validationServiceMock.Setup(x => x.StartJobAsync(run.UploadId, mandate.Id, null, null, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
             .ReturnsAsync(new ProcessingJob(run.JobId, run.UploadId, mandate.Id, DateTime.Now) { State = ProcessingState.Failed });
 
         var response = await controller.StartJobAsync(startJobRequest, CancellationToken.None) as AcceptedAtActionResult;

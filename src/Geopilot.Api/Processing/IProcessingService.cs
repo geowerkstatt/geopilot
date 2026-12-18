@@ -1,4 +1,5 @@
-﻿using Geopilot.Api.Exceptions;
+﻿using Geopilot.Api.Contracts;
+using Geopilot.Api.Exceptions;
 using Geopilot.Api.Services;
 
 namespace Geopilot.Api.Processing;
@@ -19,12 +20,14 @@ public interface IProcessingService
     /// <param name="deliveryFields">The delivery fields of a machine delivery, whose delivery geopilot then creates
     /// itself once the run allows it; <see langword="null"/> for a start whose delivery is created by hand, if at
     /// all. Requires a <paramref name="supplier"/>.</param>
+    /// <param name="startInputAnswers">The answers to the start inputs of the pipeline, by start input id. Empty for a
+    /// start without answers.</param>
     /// <exception cref="ArgumentException">If no upload with the specified <paramref name="uploadId"/> exists, or
     /// <paramref name="deliveryFields"/> come without a <paramref name="supplier"/>.</exception>
     /// <exception cref="InvalidOperationException">If the job could not be started with the given mandate, also when
-    /// its pipeline is not in the pipeline definition.</exception>
+    /// its pipeline is not in the pipeline definition, or an answer to a start input is refused.</exception>
     /// <exception cref="JobAlreadyActiveException">If a run of the upload is still alive, on whichever instance.</exception>
-    Task<ProcessingJob> StartJobAsync(Guid uploadId, int mandateId, Supplier? supplier, DeliveryFields? deliveryFields);
+    Task<ProcessingJob> StartJobAsync(Guid uploadId, int mandateId, Supplier? supplier, DeliveryFields? deliveryFields, IReadOnlyDictionary<string, StartInputAnswerRequest> startInputAnswers);
 
     /// <summary>
     /// All file extensions supported for upload.

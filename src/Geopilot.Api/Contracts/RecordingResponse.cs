@@ -28,6 +28,7 @@ namespace Geopilot.Api.Contracts;
 /// <param name="FailureReason">Why the run failed or was cancelled, when no step says why: the preflight failed, the job timed out, the host shut down, or creating the pipeline, persisting the downloads or staging the delivery files failed.</param>
 /// <param name="DeliveryFailure">Why geopilot last refused or could not create the delivery although the run allowed it, on the web or for a machine delivery.</param>
 /// <param name="Files">The manifest of the uploaded files.</param>
+/// <param name="StartInputs">The start inputs of the pipeline in the order it declares them, each with the answer the run started with or without one.</param>
 /// <param name="Steps">The per-step records, in pipeline order.</param>
 /// <param name="ReactionEvents">What happened to the reactions of the delivery the run produced, in the order it happened.</param>
 /// <param name="StartedBy">Who started the run, or <see langword="null"/> when it was started without signing in. Who delivered is recorded on the delivery itself.</param>
@@ -55,6 +56,7 @@ public record RecordingResponse(
     string? FailureReason,
     string? DeliveryFailure,
     List<RecordingFileResponse> Files,
+    List<RecordingStartInputResponse> StartInputs,
     List<RecordingStepResponse> Steps,
     List<RecordingReactionEventResponse> ReactionEvents,
     RecordingStarter? StartedBy,
@@ -75,6 +77,21 @@ public record RecordingFileResponse(
     string FileName,
     string StorageKey,
     long DeclaredSize,
+    string? Sha256);
+
+/// <summary>
+/// One start input of the pipeline with the answer the run started with: a file of an earlier delivery, or nothing.
+/// </summary>
+/// <param name="StartInputId">The id of the start input in the pipeline definition.</param>
+/// <param name="DeliveryId">The id of the delivery whose file was chosen, or <see langword="null"/> without an answer. It stays when the delivery is deleted.</param>
+/// <param name="AssetId">The id of the asset of the chosen file, or <see langword="null"/> without an answer.</param>
+/// <param name="FileName">The original name of the chosen file, or <see langword="null"/> without an answer.</param>
+/// <param name="Sha256">The SHA-256 of the chosen file as lowercase hex, computed when its delivery was created, or <see langword="null"/> without an answer.</param>
+public record RecordingStartInputResponse(
+    string StartInputId,
+    int? DeliveryId,
+    int? AssetId,
+    string? FileName,
     string? Sha256);
 
 /// <summary>
@@ -116,12 +133,12 @@ public record RecordingStepResponse(
 /// </summary>
 /// <param name="Parameter">The name of the run method parameter, or of the constructor parameter for a configured file or a binding.</param>
 /// <param name="Origin">Where the value comes from.</param>
-/// <param name="Reference">The referenced output as <c>stepId.Property</c>, for a resource or a configured file its path below the resources directory, for a binding its key.</param>
-/// <param name="Kind">Whether the input is a value, a file or a reference to a step that was skipped, which contributes nothing.</param>
+/// <param name="Reference">The referenced output as <c>stepId.Property</c>, for a resource or a configured file its path below the resources directory, for a binding its key, for a start input its id.</param>
+/// <param name="Kind">Whether the input is a value, a file, or a reference to a step that was skipped or to a start input without an answer, which contributes nothing.</param>
 /// <param name="Value">For a value its text, formatted with the invariant culture and cut after 500 characters; for a binding its entries as JSON, uncut.</param>
 /// <param name="FileName">For a file its original name.</param>
 /// <param name="Size">For a file its size in bytes, when known.</param>
-/// <param name="Sha256">The SHA-256 of a file as lowercase hex: for an upload when it was scanned, for a resource or a configured file always. Files of an earlier step carry none.</param>
+/// <param name="Sha256">The SHA-256 of a file as lowercase hex: for an upload when it was scanned, for a resource or a configured file always, for the file of a start input the one its answer states. Files of an earlier step carry none.</param>
 /// <param name="FromUpload">For a file whether it is an uploaded file passed on unchanged.</param>
 public record RecordingInputResponse(
     string Parameter,

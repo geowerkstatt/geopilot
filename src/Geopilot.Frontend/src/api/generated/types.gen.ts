@@ -1073,7 +1073,7 @@ export type RecordingInputResponse = {
   parameter: string;
   origin: InputOrigin;
   /**
-   * The referenced output as `stepId.Property`, for a resource or a configured file its path below the resources directory, for a binding its key.
+   * The referenced output as `stepId.Property`, for a resource or a configured file its path below the resources directory, for a binding its key, for a start input its id.
    */
   reference?: string | null;
   kind: InputKind;
@@ -1090,7 +1090,7 @@ export type RecordingInputResponse = {
    */
   size?: number | null;
   /**
-   * The SHA-256 of a file as lowercase hex: for an upload when it was scanned, for a resource or a configured file always. Files of an earlier step carry none.
+   * The SHA-256 of a file as lowercase hex: for an upload when it was scanned, for a resource or a configured file always, for the file of a start input the one its answer states. Files of an earlier step carry none.
    */
   sha256?: string | null;
   /**
@@ -1279,6 +1279,10 @@ export type RecordingResponse = {
    */
   files: Array<RecordingFileResponse>;
   /**
+   * The start inputs of the pipeline in the order it declares them, each with the answer the run started with or without one.
+   */
+  startInputs: Array<RecordingStartInputResponse>;
+  /**
    * The per-step records, in pipeline order.
    */
   steps: Array<RecordingStepResponse>;
@@ -1295,6 +1299,32 @@ export type RecordingResponse = {
    * The attempts of the delivery the run belongs to, newest first and this run among them. A run without Geopilot.Api.Contracts.RecordingResponse.ClientReference is the only attempt of its delivery.
    */
   attempts: Array<RecordingSummaryResponse>;
+};
+
+/**
+ * One start input of the pipeline with the answer the run started with: a file of an earlier delivery, or nothing.
+ */
+export type RecordingStartInputResponse = {
+  /**
+   * The id of the start input in the pipeline definition.
+   */
+  startInputId: string;
+  /**
+   * The id of the delivery whose file was chosen, or null without an answer. It stays when the delivery is deleted.
+   */
+  deliveryId?: number | null;
+  /**
+   * The id of the asset of the chosen file, or null without an answer.
+   */
+  assetId?: number | null;
+  /**
+   * The original name of the chosen file, or null without an answer.
+   */
+  fileName?: string | null;
+  /**
+   * The SHA-256 of the chosen file as lowercase hex, computed when its delivery was created, or null without an answer.
+   */
+  sha256?: string | null;
 };
 
 /**
@@ -1503,6 +1533,17 @@ export type StacItemReference = {
 };
 
 /**
+ * The answer to a start input when a job is started. Which field it needs depends on the type of the start input.
+ */
+export type StartInputAnswerRequest = {
+  /**
+   * For `previous_delivery_asset_select`: the id of the asset of an earlier delivery the
+   * supplier chose, as `GET api/v1/mandate/{id}/startinputs` offers them.
+   */
+  assetId?: number | null;
+};
+
+/**
  * Request to start a job.
  */
 export type StartJobRequest = {
@@ -1514,6 +1555,13 @@ export type StartJobRequest = {
    * The id of the mandate the job should be started with.
    */
   mandateId: number;
+  /**
+   * The answers to the start inputs of the pipeline of the mandate, by start input id. A start input without an
+   * answer is left out. Omit it to start without answers.
+   */
+  startInputs?: {
+    [key: string]: StartInputAnswerRequest;
+  } | null;
 };
 
 /**
@@ -2711,7 +2759,7 @@ export type GetApiV2ProcessingResponse = GetApiV2ProcessingResponses[keyof GetAp
 
 export type PostApiV2ProcessingData = {
   /**
-   * The upload and the mandate to process it for.
+   * The upload, the mandate to process it for and the answers to the start inputs of its pipeline.
    */
   body?: StartJobRequest;
   path?: never;
@@ -2721,7 +2769,7 @@ export type PostApiV2ProcessingData = {
 
 export type PostApiV2ProcessingErrors = {
   /**
-   * The server cannot process the request due to invalid or malformed request, or the mandate is not valid for the user/upload or names no pipeline of the pipeline definition.
+   * The server cannot process the request due to invalid or malformed request, the mandate is not valid for the user/upload or names no pipeline of the pipeline definition, or an answer to a start input is refused.
    */
   400: ProblemDetails;
   /**

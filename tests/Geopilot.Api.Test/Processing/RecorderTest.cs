@@ -41,6 +41,7 @@ public class RecorderTest
 
         pipelineFactoryMock = new Mock<IPipelineFactory>();
         pipelineFactoryMock.Setup(f => f.GetDefinitionSnapshotJson(It.IsAny<string>())).Returns("{}");
+        pipelineFactoryMock.SetupGet(f => f.Pipelines).Returns([]);
 
         uploadStorageMock = new Mock<IUploadStorage>();
         uploadStorageMock.SetupGet(s => s.StorageLocation).Returns("https://storage.example.com/uploads");

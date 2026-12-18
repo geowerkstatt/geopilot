@@ -1,4 +1,5 @@
-﻿using Geopilot.Api.Services;
+﻿using Geopilot.Api.Contracts;
+using Geopilot.Api.Services;
 
 namespace Geopilot.Api.Processing;
 
@@ -22,7 +23,7 @@ public class ProcessingService : IProcessingService
     }
 
     /// <inheritdoc/>
-    public async Task<ProcessingJob> StartJobAsync(Guid uploadId, int mandateId, Supplier? supplier, DeliveryFields? deliveryFields)
+    public async Task<ProcessingJob> StartJobAsync(Guid uploadId, int mandateId, Supplier? supplier, DeliveryFields? deliveryFields, IReadOnlyDictionary<string, StartInputAnswerRequest> startInputAnswers)
     {
         var upload = await uploadStore.GetUploadAsync(uploadId)
             ?? throw new ArgumentException($"Upload with id <{uploadId}> not found.", nameof(uploadId));
@@ -32,7 +33,7 @@ public class ProcessingService : IProcessingService
             throw new InvalidOperationException($"The upload <{uploadId}> could not be started with mandate <{mandateId}>.");
 
         var mayDeliver = await mandateService.MayDeliverAsync(mandateId, supplier);
-        return await lifecycle.StartAsync(upload, mandate, mandate.PipelineId, supplier, mayDeliver, deliveryFields);
+        return await lifecycle.StartAsync(upload, mandate, mandate.PipelineId, supplier, mayDeliver, deliveryFields, startInputAnswers);
     }
 
     /// <inheritdoc/>

@@ -161,6 +161,26 @@ public sealed class RecordingControllerTest
     }
 
     [TestMethod]
+    public async Task GetReturnsTheStartInputsTheRunStartedWithAlsoOnceTheirDeliveryIsDeleted()
+    {
+        var chosen = SeedDelivery(Guid.NewGuid(), deleted: false);
+        var run = SeedRun(r => r.StartInputs =
+        [
+            new RecordingStartInput { StartInputId = "previous_state", DeliveryId = chosen.Id, AssetId = 11, FileName = "previous.xtf", Sha256 = "0a1b" },
+            new RecordingStartInput { StartInputId = "unanswered" },
+        ]);
+        chosen.Deleted = true;
+        context.SaveChanges();
+
+        var response = ActionResultAssert.IsOkObjectResult<RecordingResponse>(await controller.Get(run.JobId, CancellationToken.None));
+
+        CollectionAssert.AreEqual(
+            new[] { new RecordingStartInputResponse("previous_state", chosen.Id, 11, "previous.xtf", "0a1b"), new RecordingStartInputResponse("unanswered", null, null, null, null) },
+            response.StartInputs,
+            "In the order the pipeline declares them, and the choice stays once its delivery is deleted.");
+    }
+
+    [TestMethod]
     public async Task GetLeavesThePermissionOfAnOlderRunOpen()
     {
         var run = SeedRun();

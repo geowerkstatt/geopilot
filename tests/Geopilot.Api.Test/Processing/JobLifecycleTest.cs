@@ -1,4 +1,5 @@
-﻿using Geopilot.Api.Exceptions;
+﻿using Geopilot.Api.Contracts;
+using Geopilot.Api.Exceptions;
 using Geopilot.Api.Models;
 using Geopilot.Api.Services;
 using Geopilot.Pipeline;
@@ -26,6 +27,7 @@ namespace Geopilot.Api.Processing;
 public class JobLifecycleTest
 {
     private const string PipelineId = "pipe_a";
+    private const string StartInputId = "previous_state";
 
     private static readonly LocalizedText PipelineName = TestHelpers.Localized(PipelineId);
 
@@ -84,6 +86,20 @@ public class JobLifecycleTest
         RunSucceeded,
         PreflightFailed,
         PreflightInterrupted,
+    }
+
+    // An answer to a start input the start refuses, and why.
+    public enum RefusedAnswer
+    {
+        AssetOfAnotherOrganisation,
+        AssetOfAnotherMandate,
+        AssetOfADeletedDelivery,
+        UnknownAsset,
+        WithoutAsset,
+        UndeclaredStartInput,
+        StartInputOfAnotherType,
+        MachineClient,
+        Anonymous,
     }
 
     [TestInitialize]
@@ -223,6 +239,77 @@ public class JobLifecycleTest
     }
 
     [TestMethod]
+    public async Task StartBindsTheChosenFileOfAnEarlierDeliveryAndRecordsEveryStartInput()
+    {
+        var (_, own, _) = SetupStartInputs();
+        var upload = await CreateUploadAsync();
+        SetupPipeline();
+
+        var job = await StartJobAsync(upload, supplier, startInputAnswers: new Dictionary<string, StartInputAnswerRequest> { [StartInputId] = new(own.Id) });
+
+        var chosen = job.StartInputs[StartInputId];
+        Assert.HasCount(1, job.StartInputs, "A start input without an answer has no entry.");
+        Assert.AreEqual(own.Id, chosen.AssetId);
+        Assert.AreEqual(own.Delivery.Id, chosen.DeliveryId);
+        Assert.AreEqual(own.Delivery.JobId, chosen.DeliveryJobId, "The run reads the file from the directory of its delivery.");
+        Assert.AreEqual("previous.xtf", chosen.StoredFileName);
+        Assert.AreEqual("abcd", chosen.Sha256);
+
+        context.ChangeTracker.Clear();
+        var recorded = (await context.Recordings.Include(r => r.StartInputs).SingleAsync(r => r.JobId == job.Id)).StartInputs.OrderBy(s => s.StartInputId, StringComparer.Ordinal).ToList();
+        Assert.HasCount(2, recorded, "The protocol holds every start input the pipeline declares.");
+        Assert.AreEqual<(string, int?, int?, string?, string?)>((StartInputId, own.Delivery.Id, own.Id, "previous.xtf", "abcd"), (recorded[0].StartInputId, recorded[0].DeliveryId, recorded[0].AssetId, recorded[0].FileName, recorded[0].Sha256));
+        Assert.AreEqual<(string, int?, int?, string?, string?)>(("unanswered", null, null, null, null), (recorded[1].StartInputId, recorded[1].DeliveryId, recorded[1].AssetId, recorded[1].FileName, recorded[1].Sha256));
+    }
+
+    [TestMethod]
+    [DataRow(RefusedAnswer.AssetOfAnotherOrganisation)]
+    [DataRow(RefusedAnswer.AssetOfAnotherMandate)]
+    [DataRow(RefusedAnswer.AssetOfADeletedDelivery)]
+    [DataRow(RefusedAnswer.UnknownAsset)]
+    [DataRow(RefusedAnswer.WithoutAsset)]
+    [DataRow(RefusedAnswer.UndeclaredStartInput)]
+    [DataRow(RefusedAnswer.StartInputOfAnotherType)]
+    [DataRow(RefusedAnswer.MachineClient)]
+    [DataRow(RefusedAnswer.Anonymous)]
+    public async Task StartRefusesAnAnswerTheStarterMayNotGive(RefusedAnswer refused)
+    {
+        var (ownOrganisation, own, foreign) = SetupStartInputs();
+        var client = context.AddClientIn(ownOrganisation);
+        var upload = await CreateUploadAsync();
+        SetupPipeline();
+
+        var (startedBy, startInputId, answer) = refused switch
+        {
+            RefusedAnswer.AssetOfAnotherOrganisation => (supplier, StartInputId, new StartInputAnswerRequest(foreign.Id)),
+            RefusedAnswer.AssetOfAnotherMandate => (supplier, StartInputId, new StartInputAnswerRequest(AddDeliveredFileOnAnotherMandate(ownOrganisation).Id)),
+            RefusedAnswer.AssetOfADeletedDelivery => (supplier, StartInputId, new StartInputAnswerRequest(DeleteDeliveryOf(own).Id)),
+            RefusedAnswer.UnknownAsset => (supplier, StartInputId, new StartInputAnswerRequest(int.MaxValue)),
+            RefusedAnswer.WithoutAsset => (supplier, StartInputId, new StartInputAnswerRequest(AssetId: null)),
+            RefusedAnswer.UndeclaredStartInput => (supplier, "other_state", new StartInputAnswerRequest(own.Id)),
+            RefusedAnswer.StartInputOfAnotherType => (supplier, DeclareStartInputOfAnotherType(), new StartInputAnswerRequest(own.Id)),
+            RefusedAnswer.MachineClient => (Supplier.ForClient(client.Id), StartInputId, new StartInputAnswerRequest(own.Id)),
+            RefusedAnswer.Anonymous => ((Supplier?)null, StartInputId, new StartInputAnswerRequest(own.Id)),
+            _ => throw new ArgumentOutOfRangeException(nameof(refused), refused, null),
+        };
+
+        var exception = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => StartJobAsync(upload, startedBy, startInputAnswers: new Dictionary<string, StartInputAnswerRequest> { [startInputId] = answer }));
+
+        // An asset of another organisation gets the answer of one that does not exist, so it reveals nothing.
+        var expectedMessage = refused switch
+        {
+            RefusedAnswer.UndeclaredStartInput => $"The pipeline of mandate <{mandate.Id}> declares no start input <other_state>.",
+            RefusedAnswer.StartInputOfAnotherType => $"The start input <{startInputId}> takes no answer at the start.",
+            RefusedAnswer.WithoutAsset => $"The answer to start input <{StartInputId}> names no asset.",
+            _ => $"The asset <{answer.AssetId}> cannot be chosen for start input <{StartInputId}>.",
+        };
+        Assert.AreEqual(expectedMessage, exception.Message);
+        await AssertStartLeftNoJobAsync(upload.Id);
+        Assert.IsFalse(await context.Recordings.AnyAsync(r => r.UploadId == upload.Id), "A refused start must not write a run.");
+    }
+
+    [TestMethod]
     public async Task StartRefusesADeliveryIntentWithoutASupplier()
     {
         var upload = await CreateUploadAsync();
@@ -330,7 +417,7 @@ public class JobLifecycleTest
         var upload = await CreateUploadAsync();
         SetupPipeline();
 
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => lifecycle.StartAsync(upload, mandate, "pipe_gone", supplier, mayDeliver: true, deliveryFields: null));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => lifecycle.StartAsync(upload, mandate, "pipe_gone", supplier, mayDeliver: true, deliveryFields: null, new Dictionary<string, StartInputAnswerRequest>()));
 
         await AssertStartLeftNoJobAsync(upload.Id);
         Assert.IsFalse(await context.Recordings.AnyAsync(r => r.UploadId == upload.Id), "A refused start must not write a run.");
@@ -443,7 +530,7 @@ public class JobLifecycleTest
         var otherQueue = Channel.CreateUnbounded<PreflightRequest>();
         var otherInstance = CreateLifecycle(refMappingEnabled: false, otherStore, otherQueue.Writer);
 
-        await Assert.ThrowsExactlyAsync<JobAlreadyActiveException>(() => otherInstance.StartAsync(upload, mandate, PipelineId, supplier: null, mayDeliver: true, deliveryFields: null));
+        await Assert.ThrowsExactlyAsync<JobAlreadyActiveException>(() => otherInstance.StartAsync(upload, mandate, PipelineId, supplier: null, mayDeliver: true, deliveryFields: null, new Dictionary<string, StartInputAnswerRequest>()));
 
         Assert.IsEmpty(otherStore.GetJobIds(), "A refused start must not leave a job behind.");
         Assert.IsEmpty(otherInstance.HeldJobIds);
@@ -483,7 +570,7 @@ public class JobLifecycleTest
 
         var otherInstance = CreateLifecycle(refMappingEnabled: false, new ProcessingJobStore(), Channel.CreateUnbounded<PreflightRequest>().Writer);
         SetupPipeline();
-        var second = await otherInstance.StartAsync(upload, mandate, PipelineId, supplier: null, mayDeliver: true, deliveryFields: null);
+        var second = await otherInstance.StartAsync(upload, mandate, PipelineId, supplier: null, mayDeliver: true, deliveryFields: null, new Dictionary<string, StartInputAnswerRequest>());
 
         Assert.AreEqual(ProcessingState.Pending, second.State);
         Assert.Contains(second.Id, otherInstance.HeldJobIds);
@@ -1071,8 +1158,80 @@ public class JobLifecycleTest
         Options.Create(new ProcessingOptions { JobTimeout = TimeSpan.FromMinutes(5) }),
         Options.Create(new RefMappingOptions { Enabled = refMappingEnabled }));
 
-    private Task<ProcessingJob> StartJobAsync(UploadInfo upload, Supplier? startedBy = null, bool mayDeliver = true, DeliveryFields? deliveryFields = null)
-        => lifecycle.StartAsync(upload, mandate, PipelineId, startedBy, mayDeliver, deliveryFields);
+    private Task<ProcessingJob> StartJobAsync(UploadInfo upload, Supplier? startedBy = null, bool mayDeliver = true, DeliveryFields? deliveryFields = null, IReadOnlyDictionary<string, StartInputAnswerRequest>? startInputAnswers = null)
+        => lifecycle.StartAsync(upload, mandate, PipelineId, startedBy, mayDeliver, deliveryFields, startInputAnswers ?? new Dictionary<string, StartInputAnswerRequest>());
+
+    /// <summary>
+    /// Declares two start inputs on the pipeline of the mandate, <see cref="StartInputId"/> for XTF files and one that
+    /// no start answers, and shares the mandate between the organisation of the supplier and another one. Adds a
+    /// delivered file of a colleague of the supplier, which the supplier may choose, and one of the other organisation,
+    /// which the supplier may not.
+    /// </summary>
+    private (Organisation Own, Asset OwnAsset, Asset ForeignAsset) SetupStartInputs()
+    {
+        pipelineFactory.SetupGet(f => f.Pipelines).Returns(
+        [
+            new PipelineConfig
+            {
+                Id = PipelineId,
+                DisplayName = PipelineName,
+                Steps = [],
+                StartInputs =
+                [
+                    new StartInputConfig { Id = StartInputId, Type = StartInputType.PreviousDeliveryAssetSelect, DisplayName = TestHelpers.Localized("Früherer Stand"), Config = new PreviousDeliveryAssetSelectConfig { FileExtensions = ["xtf"] } },
+                    new StartInputConfig { Id = "unanswered", Type = StartInputType.PreviousDeliveryAssetSelect, DisplayName = TestHelpers.Localized("Ohne Antwort") },
+                ],
+            },
+        ]);
+
+        var own = new Organisation { Name = "own" };
+        var other = new Organisation { Name = "other" };
+        mandate.Organisations.Add(own);
+        mandate.Organisations.Add(other);
+        own.Users.Add(context.Users.Single(u => u.Id == supplier.UserId));
+        context.SaveChanges();
+
+        return (own, AddDeliveredFile(context.AddUserIn(own), "previous.xtf"), AddDeliveredFile(context.AddUserIn(other), "foreign.xtf"));
+    }
+
+    private Asset AddDeliveredFile(User deliveredBy, string fileName, Mandate? onMandate = null)
+    {
+        var asset = new Asset { OriginalFilename = fileName, SanitizedFilename = fileName, FileHash = [0xab, 0xcd] };
+        context.AddDelivery(onMandate ?? mandate, deliveredBy).Assets.Add(asset);
+        context.SaveChanges();
+        return asset;
+    }
+
+    /// <summary>
+    /// Adds a delivered file of a member of the <paramref name="organisation"/> on another mandate of it.
+    /// </summary>
+    private Asset AddDeliveredFileOnAnotherMandate(Organisation organisation)
+    {
+        var otherMandate = new Mandate { Name = TestHelpers.Localized("other mandate"), PipelineId = PipelineId };
+        otherMandate.Organisations.Add(organisation);
+        context.Mandates.Add(otherMandate);
+        context.SaveChanges();
+        return AddDeliveredFile(context.AddUserIn(organisation), "other_mandate.xtf", otherMandate);
+    }
+
+    private Asset DeleteDeliveryOf(Asset asset)
+    {
+        asset.Delivery.Deleted = true;
+        context.SaveChanges();
+        return asset;
+    }
+
+    /// <summary>
+    /// Declares a start input of a type the start has no rule for, which stands in for a type geopilot adds later.
+    /// </summary>
+    private string DeclareStartInputOfAnotherType()
+    {
+        const string id = "other_type";
+        var startInputs = pipelineFactory.Object.Pipelines.Single().StartInputs
+            ?? throw new InvalidOperationException("The start inputs must be declared first.");
+        startInputs.Add(new StartInputConfig { Id = id, Type = (StartInputType)int.MaxValue, DisplayName = TestHelpers.Localized("Anderer Typ") });
+        return id;
+    }
 
     private async Task<UploadInfo> CreateUploadAsync()
     {

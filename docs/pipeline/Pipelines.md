@@ -268,13 +268,13 @@ pipelines:
   - `fileExtensions`: Die erlaubten Endungen, ohne Punkt. Gross- und Kleinschreibung zählt nicht.
   - `deliveringStep`: Ein Schritt derselben Pipeline, der Dateien in die Lieferung gibt (Action `Delivery`). Zur Wahl stehen nur Dateien, die dieser Schritt in der früheren Lieferung geliefert hat. Es zählt die ID des Schritts, auch wenn die frühere Lieferung mit einer anderen Pipeline lief. Lieferungen ohne [Protokoll](../../GLOSSARY.md#protokoll) fallen damit weg.
 
-Mit Antwort bekommt ein Schritt die Datei als `IPipelineFile`. geopilot holt sie erst, wenn ein Schritt sie liest, und jeder Schritt bekommt seine eigene Kopie. Der Schritt scheitert, wenn die Datei dann nicht mehr da ist, etwa weil die Lieferung gelöscht wurde.
+Bei `previous_delivery_asset_select` bekommt ein Schritt mit Antwort die Datei als `IPipelineFile`. geopilot holt sie erst, wenn ein Schritt sie liest, und jeder Schritt bekommt seine eigene Kopie. Der Schritt scheitert, wenn die Datei dann nicht mehr da ist, etwa weil die Lieferung gelöscht wurde.
 
 Ohne Antwort hat eine Starteingabe keinen Wert und verhält sich wie ein übersprungener Schritt: In einer Liste von Quellen entfällt sie, und ein einzelner Parameter bekommt `null`, wenn er es zulässt. Sonst scheitert der Schritt mit einer Meldung, die die Starteingabe nennt.
 
 Eine Condition sieht eine Starteingabe als `[start_input.id]`, also ihren Wert oder `null`. Ist der Wert eine Datei, sind wie bei Dateien aus Schritten nur `== null` und `!= null` vorgesehen. Die Condition holt die Datei nicht. Kein Schritt darf die ID `start_input` haben, denn Conditions verweisen so auf Starteingaben.
 
-Heute übergibt nur ein Plugin-Test Antworten, siehe [Integrationstests im Plugin-Repository](pluginSystem.md#integrationstests-im-plugin-repository). Eine Verarbeitung läuft ohne Antworten, ihre Schritte bekommen aus einer Starteingabe also nie eine Datei.
+Bei `previous_delivery_asset_select` antwortet die Person, die die Verarbeitung startet. Sie wählt eine Datei aus einer Lieferung zum selben Mandat, die nicht gelöscht ist und zu einer ihrer Organisationen gehört, auch aus einer Lieferung einer Kollegin oder eines Kollegen. geopilot prüft jede Antwort beim Start mit dieser Regel und lehnt den Start sonst mit `400` ab. Ohne Anmeldung und für einen Maschinen-Client ist nichts wählbar, ihre Verarbeitungen laufen ohne Antworten. Die Antworten hält das [Protokoll](../Ausfuehrungsprotokoll.md) beim Start fest. Ein Plugin-Test übergibt sie selbst, siehe [Integrationstests im Plugin-Repository](pluginSystem.md#integrationstests-im-plugin-repository).
 
 ## Schreibhilfe im Editor
 

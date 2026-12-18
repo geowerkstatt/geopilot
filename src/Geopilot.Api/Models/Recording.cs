@@ -193,6 +193,11 @@ public class Recording
     public List<RecordingFile> Files { get; set; } = new();
 
     /// <summary>
+    /// The start inputs of the pipeline, each with the answer the run started with or without one.
+    /// </summary>
+    public List<RecordingStartInput> StartInputs { get; set; } = new();
+
+    /// <summary>
     /// The per-step records of the run.
     /// </summary>
     public List<RecordingStep> Steps { get; set; } = new();

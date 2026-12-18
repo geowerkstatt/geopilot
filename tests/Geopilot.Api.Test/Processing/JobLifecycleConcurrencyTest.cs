@@ -1,4 +1,5 @@
-﻿using Geopilot.Api.Exceptions;
+﻿using Geopilot.Api.Contracts;
+using Geopilot.Api.Exceptions;
 using Geopilot.Api.Models;
 using Geopilot.Api.Services;
 using Geopilot.Pipeline;
@@ -66,12 +67,12 @@ public class JobLifecycleConcurrencyTest
         });
         using var second = new Instance(() => { });
 
-        var firstStart = Task.Run(() => first.Lifecycle.StartAsync(upload, mandate, PipelineId, supplier: null, mayDeliver: false, deliveryFields: null));
+        var firstStart = Task.Run(() => first.Lifecycle.StartAsync(upload, mandate, PipelineId, supplier: null, mayDeliver: false, deliveryFields: null, new Dictionary<string, StartInputAnswerRequest>()));
         Task<ProcessingJob> secondStart;
         try
         {
             Assert.IsTrue(firstBuildsItsPipeline.Wait(TimeSpan.FromSeconds(30)), "The first start never reached its pipeline.");
-            secondStart = Task.Run(() => second.Lifecycle.StartAsync(upload, mandate, PipelineId, supplier: null, mayDeliver: false, deliveryFields: null));
+            secondStart = Task.Run(() => second.Lifecycle.StartAsync(upload, mandate, PipelineId, supplier: null, mayDeliver: false, deliveryFields: null, new Dictionary<string, StartInputAnswerRequest>()));
             await WaitUntilASessionWaitsForALockAsync();
         }
         finally

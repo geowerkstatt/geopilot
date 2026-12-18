@@ -1,4 +1,5 @@
-﻿using Geopilot.Api.Enums;
+﻿using Geopilot.Api.Contracts;
+using Geopilot.Api.Enums;
 using Geopilot.Api.Exceptions;
 using Geopilot.Api.Models;
 using Geopilot.Api.Processing;
@@ -434,7 +435,7 @@ public class PreflightBackgroundServiceTest
     {
         var jobId = Guid.NewGuid();
         var pendingJob = CreatePendingJob(jobId, uploadId, pipeline);
-        jobStoreMock.Setup(x => x.CreateJob(uploadId, true, null)).Returns(pendingJob with { Pipeline = null });
+        jobStoreMock.Setup(x => x.CreateJob(uploadId, true, null, It.IsAny<IReadOnlyDictionary<string, PreviousDeliveryAsset>>())).Returns(pendingJob with { Pipeline = null });
         pipelineFactoryMock.SetupGet(f => f.Pipelines).Returns([new PipelineConfig { Id = "pipe_a", DisplayName = TestHelpers.Localized("pipe_a"), Steps = [] }]);
         pipelineFactoryMock.Setup(f => f.CreatePipeline("pipe_a", jobId)).Returns(pipeline);
         jobStoreMock.Setup(x => x.AttachPipeline(jobId, pipeline, 1)).Returns(pendingJob);
@@ -442,7 +443,7 @@ public class PreflightBackgroundServiceTest
 
         context ??= AssemblyInitialize.DbFixture.GetTestContext();
         var upload = new UploadInfo(uploadId, ImmutableList<UploadedFileInfo>.Empty, DateTime.UtcNow);
-        await lifecycle.StartAsync(upload, new Mandate { Id = 1 }, "pipe_a", supplier: null, mayDeliver: true, deliveryFields: null);
+        await lifecycle.StartAsync(upload, new Mandate { Id = 1 }, "pipe_a", supplier: null, mayDeliver: true, deliveryFields: null, new Dictionary<string, StartInputAnswerRequest>());
         return jobId;
     }
 

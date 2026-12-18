@@ -54,6 +54,7 @@ public class Recorder : IRecorder
         // A job whose pipeline could not be created has none attached and records the pipeline of its mandate.
         var pipelineId = job.Pipeline?.Id ?? mandate.PipelineId
             ?? throw new InvalidOperationException($"Job <{job.Id}> has no pipeline; the recording needs its id.");
+        var pipelineConfig = pipelineFactory.Pipelines.Find(pipeline => pipeline.Id == pipelineId);
 
         var run = new Recording
         {
@@ -66,7 +67,7 @@ public class Recorder : IRecorder
             MachineClientId = supplier?.MachineClientId,
             ClientKind = ClassifyClient(),
             ClientReference = job.DeliveryIntent?.Fields.ClientReference,
-            PipelineDisplayName = job.Pipeline?.DisplayName ?? pipelineFactory.Pipelines.Find(pipeline => pipeline.Id == pipelineId)?.DisplayName,
+            PipelineDisplayName = job.Pipeline?.DisplayName ?? pipelineConfig?.DisplayName,
             SubmissionMandateKey = job.DeliveryIntent?.MandateKey,
             PermissionToDeliver = job.MayDeliver ? PermissionToDeliver.Permitted : PermissionToDeliver.NotPermitted,
             UploadId = upload.Id,
@@ -80,6 +81,23 @@ public class Recorder : IRecorder
                     FileName = file.FileName,
                     StorageKey = file.StorageKey,
                     DeclaredSize = file.ExpectedSize,
+                })
+                .ToList(),
+
+            // Every start input the pipeline declares, with the answer the job started with or without one, so the
+            // choice stays visible also when no step reads it.
+            StartInputs = (pipelineConfig?.StartInputs ?? [])
+                .Select(startInput =>
+                {
+                    var answer = job.StartInputs.GetValueOrDefault(startInput.Id);
+                    return new RecordingStartInput
+                    {
+                        StartInputId = startInput.Id,
+                        DeliveryId = answer?.DeliveryId,
+                        AssetId = answer?.AssetId,
+                        FileName = answer?.FileName,
+                        Sha256 = answer?.Sha256,
+                    };
                 })
                 .ToList(),
 

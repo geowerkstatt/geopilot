@@ -1,5 +1,7 @@
 ﻿using Geopilot.Api.Models;
+using Geopilot.Api.Processing;
 using Geopilot.Api.Services;
+using Geopilot.Pipeline.Config;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -91,6 +93,60 @@ internal static class ContextExtensions
         return deliveries.Where(d => d.Organisations.Any(o =>
             d.Mandate.Organisations.Any(m => m.Id == o.Id)
             && (o.Users.Any(u => u.Id == userId) || o.MachineClients.Any(c => c.Id == clientId))));
+    }
+
+    /// <summary>
+    /// The files of earlier deliveries the <paramref name="supplier"/> may choose for a start input of type
+    /// <c>previous_delivery_asset_select</c> on the mandate, newest delivery first: the files of deliveries to the same
+    /// mandate that are not deleted and that the supplier sees (<see cref="FilterDeliveriesVisibleTo"/>), narrowed by the
+    /// filters of the start input. Only a person chooses: an anonymous caller and a machine client may choose none.
+    /// </summary>
+    /// <param name="context">The database context.</param>
+    /// <param name="mandateId">The mandate of the processing.</param>
+    /// <param name="supplier">Who starts the processing, or <see langword="null"/> for an anonymous start.</param>
+    /// <param name="config">The filters of the start input, or <see langword="null"/> for none.</param>
+    /// <param name="assetId">Only this asset, to check an answer, or <see langword="null"/> for all of them.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    public static async Task<IReadOnlyList<PreviousDeliveryAsset>> LoadSelectablePreviousDeliveryAssetsAsync(this Context context, int mandateId, Supplier? supplier, PreviousDeliveryAssetSelectConfig? config, int? assetId, CancellationToken cancellationToken)
+    {
+        if (supplier?.UserId is null)
+            return [];
+
+        var visibleDeliveryIds = context.Deliveries
+            .Where(d => d.Mandate.Id == mandateId)
+            .FilterDeliveriesVisibleTo(supplier)
+            .Select(d => d.Id);
+
+        var assets = context.Assets
+            .AsNoTracking()
+            .Where(a => !a.Deleted && !a.Delivery.Deleted && visibleDeliveryIds.Contains(a.Delivery.Id));
+
+        if (assetId is int id)
+            assets = assets.Where(a => a.Id == id);
+
+        // The protocol of the earlier delivery names the step that delivered each file, whichever pipeline it ran.
+        if (config?.DeliveringStep is { } deliveringStep)
+        {
+            assets = assets.Where(a => context.RecordingArtifacts.Any(artifact =>
+                artifact.Kind == ArtifactKind.Delivery
+                && artifact.PersistedFileName == a.SanitizedFilename
+                && artifact.Step.StepId == deliveringStep
+                && artifact.Step.Recording.JobId == a.Delivery.JobId));
+        }
+
+        var rows = await assets
+            .OrderByDescending(a => a.Delivery.Date)
+            .ThenByDescending(a => a.Delivery.Id)
+            .ThenBy(a => a.Id)
+            .Select(a => new { DeliveryId = a.Delivery.Id, a.Delivery.Date, a.Delivery.JobId, AssetId = a.Id, a.OriginalFilename, a.SanitizedFilename, a.FileHash })
+            .ToListAsync(cancellationToken);
+
+        // Compared here rather than in the query, because the database cannot tell the extension of a name.
+        var extensions = config?.FileExtensions ?? [];
+        return rows
+            .Where(row => extensions.Count == 0 || extensions.Contains(Path.GetExtension(row.OriginalFilename).TrimStart('.'), StringComparer.OrdinalIgnoreCase))
+            .Select(row => new PreviousDeliveryAsset(row.DeliveryId, row.Date, row.JobId, row.AssetId, row.OriginalFilename, row.SanitizedFilename, Convert.ToHexStringLower(row.FileHash)))
+            .ToList();
     }
 
     /// <summary>

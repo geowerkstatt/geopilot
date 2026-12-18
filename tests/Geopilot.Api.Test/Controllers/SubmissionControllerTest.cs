@@ -93,7 +93,7 @@ public class SubmissionControllerTest
         var result = await controller.Create(NewRequest(), CancellationToken.None);
 
         Assert.IsInstanceOfType<NotFoundObjectResult>(result);
-        processingServiceMock.Verify(p => p.StartJobAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<Supplier>(), It.IsAny<DeliveryFields?>()), Times.Never);
+        processingServiceMock.Verify(p => p.StartJobAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<Supplier>(), It.IsAny<DeliveryFields?>(), It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()), Times.Never);
     }
 
     [TestMethod]
@@ -109,7 +109,7 @@ public class SubmissionControllerTest
         var result = await controller.Create(NewRequest(), CancellationToken.None);
 
         Assert.IsInstanceOfType(result, expected);
-        processingServiceMock.Verify(p => p.StartJobAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<Supplier>(), It.IsAny<DeliveryFields?>()), Times.Never);
+        processingServiceMock.Verify(p => p.StartJobAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<Supplier>(), It.IsAny<DeliveryFields?>(), It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()), Times.Never);
     }
 
     [TestMethod]
@@ -155,7 +155,7 @@ public class SubmissionControllerTest
         var problem = Assert.IsInstanceOfType<ObjectResult>(result).Value as ValidationProblemDetails;
         Assert.IsNotNull(problem, "A violated field rule must be reported per field.");
         Assert.IsTrue(problem.Errors.ContainsKey(nameof(SubmissionRequest.Comment)));
-        processingServiceMock.Verify(p => p.StartJobAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<Supplier>(), It.IsAny<DeliveryFields?>()), Times.Never);
+        processingServiceMock.Verify(p => p.StartJobAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<Supplier>(), It.IsAny<DeliveryFields?>(), It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()), Times.Never);
     }
 
     [TestMethod]
@@ -181,7 +181,7 @@ public class SubmissionControllerTest
         mandateServiceMock.Setup(m => m.GetMandateByKeyAsync(sharedKey, clientSupplier)).ReturnsAsync(shared);
         mandateServiceMock.Setup(m => m.GetDeliverabilityAsync(shared, uploadId)).ReturnsAsync(MandateDeliverability.Deliverable);
         processingServiceMock
-            .Setup(p => p.StartJobAsync(uploadId, shared.Id, clientSupplier, It.IsAny<DeliveryFields?>()))
+            .Setup(p => p.StartJobAsync(uploadId, shared.Id, clientSupplier, It.IsAny<DeliveryFields?>(), It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
             .Returns(() => StartAttemptAsync(Guid.NewGuid(), uploadId));
 
         var withOtherOrganisation = await controller.Create(new SubmissionRequest { MandateKey = sharedKey, UploadId = uploadId, PrecursorDeliveryId = ofOtherOrganisation.Id }, CancellationToken.None);
@@ -204,7 +204,7 @@ public class SubmissionControllerTest
         var jobId = Guid.NewGuid();
         var fields = new DeliveryFields(null, null, null);
         processingServiceMock
-            .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, fields))
+            .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, fields, It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
             .Returns(() => StartAttemptAsync(jobId, uploadId));
 
         var result = await controller.Create(NewRequest(), CancellationToken.None);
@@ -229,7 +229,7 @@ public class SubmissionControllerTest
             DeliveryIntent = new DeliveryIntent(supplier, MandateKey, new DeliveryFields(null, null, null, ClientReference: "AV-2026-0042")),
         };
         processingServiceMock
-            .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, It.IsAny<DeliveryFields?>()))
+            .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, It.IsAny<DeliveryFields?>(), It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
             .ReturnsAsync(job);
 
         var result = await controller.Create(NewRequest("AV-2026-0042"), CancellationToken.None);
@@ -252,7 +252,7 @@ public class SubmissionControllerTest
         // Strict: a reference that reached the job untrimmed would match no setup.
         var jobId = Guid.NewGuid();
         processingServiceMock
-            .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, It.Is<DeliveryFields?>(fields => fields != null && fields.ClientReference == "AV-2026-0042")))
+            .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, It.Is<DeliveryFields?>(fields => fields != null && fields.ClientReference == "AV-2026-0042"), It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
             .Returns(() => StartAttemptAsync(jobId, uploadId, clientReference: "AV-2026-0042"));
 
         var result = await controller.Create(NewRequest("  AV-2026-0042  "), CancellationToken.None);
@@ -268,7 +268,7 @@ public class SubmissionControllerTest
         SetupMandateLookup();
         SetupDeliverability(MandateDeliverability.Deliverable);
         processingServiceMock
-            .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, It.Is<DeliveryFields?>(fields => fields != null && fields.ClientReference == null)))
+            .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, It.Is<DeliveryFields?>(fields => fields != null && fields.ClientReference == null), It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
             .Returns(() => StartAttemptAsync(Guid.NewGuid(), uploadId));
 
         var result = await controller.Create(NewRequest("   "), CancellationToken.None);
@@ -293,7 +293,7 @@ public class SubmissionControllerTest
         var problem = Assert.IsInstanceOfType<ObjectResult>(result).Value as ValidationProblemDetails;
         Assert.IsNotNull(problem, "A reference the protocol cannot keep must be reported like a violated field rule.");
         Assert.IsTrue(problem.Errors.ContainsKey(nameof(SubmissionRequest.ClientReference)));
-        processingServiceMock.Verify(p => p.StartJobAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<Supplier>(), It.IsAny<DeliveryFields?>()), Times.Never);
+        processingServiceMock.Verify(p => p.StartJobAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<Supplier>(), It.IsAny<DeliveryFields?>(), It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()), Times.Never);
     }
 
     [TestMethod]
@@ -303,7 +303,7 @@ public class SubmissionControllerTest
         SetupMandateLookup();
         SetupDeliverability(MandateDeliverability.Deliverable);
         processingServiceMock
-            .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, It.IsAny<DeliveryFields?>()))
+            .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, It.IsAny<DeliveryFields?>(), It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
             .ThrowsAsync(new JobAlreadyActiveException(uploadId));
 
         var result = await controller.Create(NewRequest(), CancellationToken.None);
@@ -349,8 +349,8 @@ public class SubmissionControllerTest
 
         var jobId = Guid.NewGuid();
         processingServiceMock
-            .Setup(p => p.StartJobAsync(It.IsAny<Guid>(), mandate.Id, supplier, It.IsNotNull<DeliveryFields?>()))
-            .Returns((Guid upload, int mandateId, Supplier supplier, DeliveryFields? fields) => StartAttemptAsync(jobId, upload));
+            .Setup(p => p.StartJobAsync(It.IsAny<Guid>(), mandate.Id, supplier, It.IsNotNull<DeliveryFields?>(), It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
+            .Returns((Guid upload, int mandateId, Supplier supplier, DeliveryFields? fields, IReadOnlyDictionary<string, StartInputAnswerRequest> _) => StartAttemptAsync(jobId, upload));
 
         SetMultipartBody(controller, MandateKey, [("data.xtf", "transfer content")]);
 
@@ -487,8 +487,8 @@ public class SubmissionControllerTest
         // The longest reference the protocol keeps; strict, so any other value would match no setup.
         var reference = new string('x', 128);
         processingServiceMock
-            .Setup(p => p.StartJobAsync(It.IsAny<Guid>(), mandate.Id, supplier, It.Is<DeliveryFields?>(fields => fields != null && fields.ClientReference == reference)))
-            .Returns((Guid upload, int mandateId, Supplier supplier, DeliveryFields? fields)
+            .Setup(p => p.StartJobAsync(It.IsAny<Guid>(), mandate.Id, supplier, It.Is<DeliveryFields?>(fields => fields != null && fields.ClientReference == reference), It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
+            .Returns((Guid upload, int mandateId, Supplier supplier, DeliveryFields? fields, IReadOnlyDictionary<string, StartInputAnswerRequest> _)
                 => StartAttemptAsync(Guid.NewGuid(), upload, clientReference: fields?.ClientReference));
         SetMultipartBody(controller, MandateKey, [("data.xtf", "content")], fieldsBeforeTheFiles: [("clientReference", reference)]);
 
@@ -572,7 +572,7 @@ public class SubmissionControllerTest
         // As the start records a pipeline that could not be created: failed with Crashed and the cause, without steps.
         var jobId = Guid.NewGuid();
         processingServiceMock
-            .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, It.IsAny<DeliveryFields?>()))
+            .Setup(p => p.StartJobAsync(uploadId, mandate.Id, supplier, It.IsAny<DeliveryFields?>(), It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
             .Returns(async () =>
             {
                 await AddAttemptAsync(ProcessingState.Failed, runOutcome: RunOutcomeKind.Crashed, failureReason: "The pipeline <pipe_a> could not be created: Access to /srv/geopilot/pipelines is denied.", jobId: jobId, queued: false);
@@ -704,7 +704,7 @@ public class SubmissionControllerTest
         Assert.IsInstanceOfType<BadRequestObjectResult>(
             result,
             "The fields are checked before the first file, so a later one would be dropped without the caller noticing.");
-        processingServiceMock.Verify(p => p.StartJobAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<Supplier>(), It.IsAny<DeliveryFields?>()), Times.Never);
+        processingServiceMock.Verify(p => p.StartJobAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<Supplier>(), It.IsAny<DeliveryFields?>(), It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()), Times.Never);
     }
 
     [TestMethod]
@@ -737,7 +737,7 @@ public class SubmissionControllerTest
         var controller = CreateController(UploadBackend.Direct, uploadStore: store);
         SetupDirectMandate();
         processingServiceMock
-            .Setup(p => p.StartJobAsync(It.IsAny<Guid>(), mandate.Id, supplier, It.IsAny<DeliveryFields?>()))
+            .Setup(p => p.StartJobAsync(It.IsAny<Guid>(), mandate.Id, supplier, It.IsAny<DeliveryFields?>(), It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
             .ThrowsAsync(new InvalidOperationException("The pipeline could not be built."));
         SetMultipartBody(controller, MandateKey, [("data.xtf", "content")]);
 
@@ -753,8 +753,8 @@ public class SubmissionControllerTest
         var controller = CreateController(UploadBackend.Direct, withUrlHelper: true, uploadStore: store);
         SetupDirectMandate();
         processingServiceMock
-            .Setup(p => p.StartJobAsync(It.IsAny<Guid>(), mandate.Id, supplier, It.IsAny<DeliveryFields?>()))
-            .Returns((Guid upload, int mandateId, Supplier supplier, DeliveryFields? fields) => StartAttemptAsync(Guid.NewGuid(), upload));
+            .Setup(p => p.StartJobAsync(It.IsAny<Guid>(), mandate.Id, supplier, It.IsAny<DeliveryFields?>(), It.IsAny<IReadOnlyDictionary<string, StartInputAnswerRequest>>()))
+            .Returns((Guid upload, int mandateId, Supplier supplier, DeliveryFields? fields, IReadOnlyDictionary<string, StartInputAnswerRequest> _) => StartAttemptAsync(Guid.NewGuid(), upload));
 
         // The multipart reader buffers a chunk of the body at once and asks for more only once it has drained it.
         // With a second file larger than a chunk, the first chunk holds the whole first file, so the sweep runs

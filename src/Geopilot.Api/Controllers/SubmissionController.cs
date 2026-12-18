@@ -171,11 +171,11 @@ public class SubmissionController : ControllerBase
 
         // Started on the request thread: the execution protocol classifies the client from the current request,
         // and without it every machine delivery would be recorded as coming from an unknown client. The delivery
-        // fields make the job an attempt whose delivery geopilot creates itself.
+        // fields make the job an attempt whose delivery geopilot creates itself. A machine client answers no start input.
         ProcessingJob job;
         try
         {
-            job = await processingService.StartJobAsync(request.UploadId, mandate.Id, supplier, fields);
+            job = await processingService.StartJobAsync(request.UploadId, mandate.Id, supplier, fields, ImmutableDictionary<string, StartInputAnswerRequest>.Empty);
         }
         catch (JobAlreadyActiveException)
         {
@@ -299,7 +299,7 @@ public class SubmissionController : ControllerBase
             var (mandate, deliveryFields) = target.Value;
             await uploadStore.SetFilesAsync(uploadId, storedFiles.ToImmutableList(), cancellationToken);
 
-            var job = await processingService.StartJobAsync(uploadId, mandate.Id, supplier, deliveryFields);
+            var job = await processingService.StartJobAsync(uploadId, mandate.Id, supplier, deliveryFields, ImmutableDictionary<string, StartInputAnswerRequest>.Empty);
             accepted = true;
 
             logger.LogInformation("Accepted machine delivery <{JobId}> with {FileCount} files for mandate <{MandateId}>.", job.Id, storedFiles.Count, mandate.Id);

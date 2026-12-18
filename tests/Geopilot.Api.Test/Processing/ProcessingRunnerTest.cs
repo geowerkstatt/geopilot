@@ -1,4 +1,5 @@
-﻿using Geopilot.Api.FileAccess;
+﻿using Geopilot.Api.Contracts;
+using Geopilot.Api.FileAccess;
 using Geopilot.Api.Models;
 using Geopilot.Api.Processing;
 using Geopilot.Api.Services;
@@ -1386,7 +1387,7 @@ public class ProcessingRunnerTest
         var lifecycle = CreateLifecycle(store, Options.Create(new ProcessingOptions { JobTimeout = TimeSpan.FromMinutes(5) }), pipelineFactory.Object);
         context ??= AssemblyInitialize.DbFixture.GetTestContext();
         var upload = new UploadInfo(Guid.NewGuid(), ImmutableList<UploadedFileInfo>.Empty, DateTime.UtcNow);
-        var job = await lifecycle.StartAsync(upload, new Mandate { Id = 1 }, "test_pipeline", supplier: null, mayDeliver: true, deliveryFields: null);
+        var job = await lifecycle.StartAsync(upload, new Mandate { Id = 1 }, "test_pipeline", supplier: null, mayDeliver: true, deliveryFields: null, new Dictionary<string, StartInputAnswerRequest>());
         createdJobIds.Add(job.Id);
 
         await lifecycle.PreflightPassedAsync(job.Id, new ScanResult(true), []);

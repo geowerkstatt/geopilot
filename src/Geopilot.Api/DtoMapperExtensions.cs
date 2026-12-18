@@ -289,6 +289,10 @@ internal static class DtoMapperExtensions
                 .OrderBy(file => file.Id)
                 .Select(file => new RecordingFileResponse(file.FileName, file.StorageKey, file.DeclaredSize, file.Sha256))
                 .ToList(),
+            run.StartInputs
+                .OrderBy(startInput => startInput.Id)
+                .Select(startInput => new RecordingStartInputResponse(startInput.StartInputId, startInput.DeliveryId, startInput.AssetId, startInput.FileName, startInput.Sha256))
+                .ToList(),
             run.Steps
                 .OrderBy(step => step.Order)
                 .Select(step => step.ToResponse())
