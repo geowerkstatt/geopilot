@@ -104,7 +104,7 @@ public class ProcessingJobStore : IProcessingJobStore
             });
 
         // A job left in Running without a work item would never run and never end, so a refused write must surface.
-        if (!processingQueue.Writer.TryWrite(new ProcessingWorkItem(updatedJob.Pipeline!, files, updatedJob.MayDeliver)))
+        if (!processingQueue.Writer.TryWrite(new ProcessingWorkItem(updatedJob.Pipeline!, files, updatedJob.MayDeliver, updatedJob.StartInputs)))
             throw new InvalidOperationException($"Job <{jobId}> could not be queued for processing.");
 
         return updatedJob;

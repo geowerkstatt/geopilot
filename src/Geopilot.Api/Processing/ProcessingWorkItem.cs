@@ -11,4 +11,5 @@ namespace Geopilot.Api.Processing;
 /// <param name="Files">The uploaded files the run reads.</param>
 /// <param name="MayDeliver">Whether whoever started the run may deliver to its mandate, see
 /// <see cref="ProcessingJob.MayDeliver"/>. Only then are its delivery files staged.</param>
-public sealed record ProcessingWorkItem(IPipeline Pipeline, IReadOnlyList<IPipelineFile> Files, bool MayDeliver);
+/// <param name="StartInputs">The answers to the start inputs of the pipeline, see <see cref="ProcessingJob.StartInputs"/>.</param>
+public sealed record ProcessingWorkItem(IPipeline Pipeline, IReadOnlyList<IPipelineFile> Files, bool MayDeliver, IReadOnlyDictionary<string, PreviousDeliveryAsset> StartInputs);

@@ -14,6 +14,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using System.Collections.Immutable;
+using System.Text;
 using System.Threading.Channels;
 
 namespace Geopilot.Api.Test.Processing;
@@ -1212,6 +1213,49 @@ public class ProcessingRunnerTest
     }
 
     [TestMethod]
+    public async Task RunReadsTheChosenFilesOfEarlierDeliveriesFromTheAssetStore()
+    {
+        const string content = "previous state";
+        var jobId = NewJob();
+        var chosen = new PreviousDeliveryAsset(7, DateTime.UtcNow, Guid.NewGuid(), 11, "previous.xtf", "previous.xtf", "0a1b");
+        var deleted = chosen with { DeliveryId = 8, DeliveryJobId = Guid.NewGuid(), AssetId = 12 };
+        await using (var file = assetStore.CreateFile(chosen.DeliveryJobId, chosen.StoredFileName))
+            await file.WriteAsync(Encoding.UTF8.GetBytes(content));
+
+        IReadOnlyDictionary<string, StartInputAnswer>? answers = null;
+        var pipeline = BuildStubPipeline(jobId);
+        pipeline
+            .Setup(p => p.Run(It.IsAny<IReadOnlyList<IPipelineFile>>(), It.IsAny<IReadOnlyDictionary<string, StartInputAnswer>>(), It.IsAny<CancellationToken>()))
+            .Callback((IReadOnlyList<IPipelineFile> _, IReadOnlyDictionary<string, StartInputAnswer> given, CancellationToken _) => answers = given)
+            .ReturnsAsync(new PipelineContext { Upload = Array.Empty<IPipelineFile>(), StepResults = new Dictionary<string, StepResult>() });
+        var (runner, store) = CreateRunnerWithStore(pipeline.Object, startInputs: new Dictionary<string, PreviousDeliveryAsset> { ["previous_state"] = chosen, ["older_state"] = deleted });
+        store.Setup(s => s.GetJob(jobId)).Returns(FinishedJob(jobId, Guid.NewGuid(), ProcessingState.Failed));
+
+        try
+        {
+            await runner.StartAsync(CancellationToken.None);
+            await runner.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+            await runner.StopAsync(CancellationToken.None);
+
+            Assert.IsNotNull(answers);
+            var answer = (StartInputFileAnswer)answers["previous_state"];
+            Assert.AreEqual((chosen.FileName, (long?)content.Length, chosen.Sha256), (answer.FileName, answer.Size, answer.Sha256));
+            using (var reader = new StreamReader(await answer.OpenReadAsync(CancellationToken.None)))
+                Assert.AreEqual(content, await reader.ReadToEndAsync());
+
+            // Deleted with its delivery after the start: only the step that reads it fails.
+            var deletedAnswer = (StartInputFileAnswer)answers["older_state"];
+            Assert.IsNull(deletedAnswer.Size);
+            var exception = await Assert.ThrowsExactlyAsync<FileNotFoundException>(() => deletedAnswer.OpenReadAsync(CancellationToken.None));
+            Assert.AreEqual("The file <previous.xtf> of delivery <8>, chosen at the start, no longer exists.", exception.Message);
+        }
+        finally
+        {
+            assetStore.DeleteJob(chosen.DeliveryJobId);
+        }
+    }
+
+    [TestMethod]
     public async Task PipelineDisposeFailureDoesNotAbortTheRunner()
     {
         var jobId = NewJob();
@@ -1303,7 +1347,7 @@ public class ProcessingRunnerTest
         pipeline.SetupGet(p => p.Steps).Returns(new List<IPipelineStep>());
         pipeline.SetupGet(p => p.State).Returns(ProcessingState.Failed);
         pipeline
-            .Setup(p => p.Run(It.IsAny<IReadOnlyList<IPipelineFile>>(), It.IsAny<CancellationToken>()))
+            .Setup(p => p.Run(It.IsAny<IReadOnlyList<IPipelineFile>>(), It.IsAny<IReadOnlyDictionary<string, StartInputAnswer>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PipelineContext
             {
                 Upload = Array.Empty<IPipelineFile>(),
@@ -1414,7 +1458,7 @@ public class ProcessingRunnerTest
     private (ProcessingRunner Runner, Mock<IProcessingJobStore> Store) CreateRunnerAwaitingShutdown(IPipeline pipeline, TimeSpan shutdownDrainTimeout = default)
     {
         var channel = Channel.CreateUnbounded<ProcessingWorkItem>();
-        channel.Writer.TryWrite(new ProcessingWorkItem(pipeline, Array.Empty<IPipelineFile>(), MayDeliver: true));
+        channel.Writer.TryWrite(new ProcessingWorkItem(pipeline, Array.Empty<IPipelineFile>(), MayDeliver: true, new Dictionary<string, PreviousDeliveryAsset>()));
 
         var store = new Mock<IProcessingJobStore>();
         store.SetupGet(s => s.ProcessingQueue).Returns(channel.Reader);
@@ -1426,10 +1470,10 @@ public class ProcessingRunnerTest
     private static ProcessingJob FinishedJob(Guid jobId, Guid uploadId, ProcessingState state)
         => new ProcessingJob(jobId, uploadId, 1, DateTime.UtcNow) { State = state, FinishedAt = DateTime.UtcNow };
 
-    private (ProcessingRunner Runner, Mock<IProcessingJobStore> Store) CreateRunnerWithStore(IPipeline pipeline, TimeSpan? jobTimeout = null, IReadOnlyList<IPipelineFile>? uploads = null, bool mayDeliver = true)
+    private (ProcessingRunner Runner, Mock<IProcessingJobStore> Store) CreateRunnerWithStore(IPipeline pipeline, TimeSpan? jobTimeout = null, IReadOnlyList<IPipelineFile>? uploads = null, bool mayDeliver = true, IReadOnlyDictionary<string, PreviousDeliveryAsset>? startInputs = null)
     {
         var channel = Channel.CreateUnbounded<ProcessingWorkItem>();
-        channel.Writer.TryWrite(new ProcessingWorkItem(pipeline, uploads ?? Array.Empty<IPipelineFile>(), mayDeliver));
+        channel.Writer.TryWrite(new ProcessingWorkItem(pipeline, uploads ?? Array.Empty<IPipelineFile>(), mayDeliver, startInputs ?? new Dictionary<string, PreviousDeliveryAsset>()));
         channel.Writer.Complete();
 
         var store = new Mock<IProcessingJobStore>();
