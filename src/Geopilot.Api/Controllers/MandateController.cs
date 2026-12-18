@@ -2,6 +2,7 @@
 using Geopilot.Api.Contracts;
 using Geopilot.Api.Models;
 using Geopilot.Api.Services;
+using Geopilot.Pipeline.Config;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -159,6 +160,51 @@ public class MandateController : ControllerBase
 
         mandate.SetCoordinateListFromPolygon();
         return Ok(mandate);
+    }
+
+    /// <summary>
+    /// Gets the start inputs of the pipeline of the mandate with the specified <paramref name="id"/>, each with the
+    /// answers the caller may give it: for <c>previous_delivery_asset_select</c> the earlier deliveries with files that
+    /// pass its filters, newest first. A start input of a type whose answers are not listed here is left out. A start
+    /// sends the chosen answers along (<see cref="StartJobRequest.StartInputs"/>).
+    /// </summary>
+    /// <param name="id">The id of the mandate.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    [HttpGet("{id}/startinputs")]
+    [AllowAnonymous]
+    [SwaggerResponse(StatusCodes.Status200OK, "The start inputs of the pipeline of the mandate, empty when it declares none. Without signing in and for a machine client there is nothing to choose.", typeof(IEnumerable<StartInputResponse>), "application/json")]
+    [SwaggerResponse(StatusCodes.Status404NotFound, "The mandate does not exist, or the caller may not start a processing for it.", typeof(ProblemDetails), "application/json")]
+    public async Task<IActionResult> GetStartInputs(int id, CancellationToken cancellationToken)
+    {
+        logger.LogInformation("Getting start inputs of mandate with id <{MandateId}>.", id);
+
+        // A machine client gets the anonymous view, as in the mandate overview. The client is resolved first, so a
+        // registered client never gets the view of a person with the same subject.
+        var supplier = User?.Identity?.IsAuthenticated == true
+            ? await context.GetSupplierOrDefaultAsync(User)
+            : null;
+        var person = supplier?.UserId is null ? null : supplier;
+
+        // The same answer as for a mandate that does not exist, so it reveals no mandate that is not public.
+        var mandate = await mandateService.GetMandateForSupplierAsync(id, person);
+        if (mandate is null)
+            return Problem($"No mandate with id <{id}> found.", statusCode: StatusCodes.Status404NotFound);
+
+        var startInputs = mandate.PipelineId is null ? null : pipelineService.GetById(mandate.PipelineId)?.StartInputs;
+        var result = new List<StartInputResponse>();
+        foreach (var startInput in startInputs ?? [])
+        {
+            // The start refuses an answer to any other type, so offering it would only mislead.
+            if (startInput.Type != StartInputType.PreviousDeliveryAssetSelect)
+                continue;
+
+            // shortcut: every selectable delivery at once, without paging; page once an organisation has very many
+            // deliveries on one mandate.
+            var assets = await context.LoadSelectablePreviousDeliveryAssetsAsync(mandate.Id, person, startInput.Config, assetId: null, cancellationToken);
+            result.Add(startInput.ToResponse(assets));
+        }
+
+        return Ok(result);
     }
 
     /// <summary>

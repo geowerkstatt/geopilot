@@ -1509,6 +1509,38 @@ export const ScanState = {
 export type ScanState = (typeof ScanState)[keyof typeof ScanState];
 
 /**
+ * An earlier delivery whose files a caller may choose for a start input.
+ */
+export type SelectableDeliveryResponse = {
+  /**
+   * The id of the delivery.
+   */
+  id: number;
+  /**
+   * When the delivery was created.
+   */
+  date: string;
+  /**
+   * The files of the delivery the caller may choose.
+   */
+  files: Array<SelectableFileResponse>;
+};
+
+/**
+ * A file of an earlier delivery that a caller may choose for a start input.
+ */
+export type SelectableFileResponse = {
+  /**
+   * The id of the asset, which a start sends as the answer to the start input.
+   */
+  assetId: number;
+  /**
+   * The name of the file.
+   */
+  fileName: string;
+};
+
+/**
  * Who may see the deliveries of a Geopilot.Api.Models.Mandate in the STAC catalog and download their assets.
  */
 export const StacAccess = { AdminsOnly: "adminsOnly", Public: "public" } as const;
@@ -1542,6 +1574,33 @@ export type StartInputAnswerRequest = {
    */
   assetId?: number | null;
 };
+
+/**
+ * A start input of the pipeline of a mandate, with the answers the caller may give it.
+ */
+export type StartInputResponse = {
+  /**
+   * The id of the start input, under which a start answers it.
+   */
+  id: string;
+  type: StartInputType;
+  /**
+   * The name of the start input in the user interface. It tells the supplier what the selection is for.
+   */
+  displayName: {
+    [key: string]: string;
+  };
+  /**
+   * The earlier deliveries the caller may choose a file of, newest first, each with its files that pass the filters of the start input. Empty when there is nothing to choose, also for an anonymous caller and a machine client.
+   */
+  deliveries: Array<SelectableDeliveryResponse>;
+};
+
+export const StartInputType = {
+  PreviousDeliveryAssetSelect: "previousDeliveryAssetSelect",
+} as const;
+
+export type StartInputType = (typeof StartInputType)[keyof typeof StartInputType];
 
 /**
  * Request to start a job.
@@ -2600,6 +2659,38 @@ export type GetApiV1MandateByIdResponses = {
 };
 
 export type GetApiV1MandateByIdResponse = GetApiV1MandateByIdResponses[keyof GetApiV1MandateByIdResponses];
+
+export type GetApiV1MandateByIdStartinputsData = {
+  body?: never;
+  path: {
+    /**
+     * The id of the mandate.
+     */
+    id: number;
+  };
+  query?: never;
+  url: "/api/v1/Mandate/{id}/startinputs";
+};
+
+export type GetApiV1MandateByIdStartinputsErrors = {
+  /**
+   * The mandate does not exist, or the caller may not start a processing for it.
+   */
+  404: ProblemDetails;
+};
+
+export type GetApiV1MandateByIdStartinputsError =
+  GetApiV1MandateByIdStartinputsErrors[keyof GetApiV1MandateByIdStartinputsErrors];
+
+export type GetApiV1MandateByIdStartinputsResponses = {
+  /**
+   * The start inputs of the pipeline of the mandate, empty when it declares none. Without signing in and for a machine client there is nothing to choose.
+   */
+  200: Array<StartInputResponse>;
+};
+
+export type GetApiV1MandateByIdStartinputsResponse =
+  GetApiV1MandateByIdStartinputsResponses[keyof GetApiV1MandateByIdStartinputsResponses];
 
 export type GetApiV1OrganisationData = {
   body?: never;

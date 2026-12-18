@@ -50,6 +50,7 @@ public class StartInputConfig
     /// <summary>
     /// Optional configuration of the type: filters for the files of an earlier delivery that can be selected.
     /// </summary>
+    // shortcut: typed for the one type there is; a type with config keys of its own changes the type of this property.
     [YamlMember(Alias = "config")]
     public PreviousDeliveryAssetSelectConfig? Config { get; set; }
 }
