@@ -380,6 +380,22 @@ public class StartInputTest
     }
 
     [TestMethod]
+    public async Task TheNextReaderFetchesAgainAfterACancelledFetch()
+    {
+        var answer = new StartInputFileAnswer(AnswerFileName, cancellationToken =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return OpenAnswerAsync(cancellationToken);
+        });
+        var file = new StartInputFile(answer, Path.Combine(testDirectory, "fetched"));
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => file.GetLocalPathAsync(new CancellationToken(canceled: true)));
+        var path = await file.GetLocalPathAsync(CancellationToken.None);
+
+        Assert.AreEqual(AnswerContent, await File.ReadAllTextAsync(path));
+    }
+
+    [TestMethod]
     [DataRow(LoadDefinition, DisplayName = "Definition of the load checks")]
     [DataRow(DocumentedDefinition, DisplayName = "Example of the documentation")]
     [DataRow(RunDefinition, DisplayName = "Definition of the run tests")]

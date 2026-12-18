@@ -59,13 +59,17 @@ internal sealed class StartInputFile : IPipelineFile
 
     /// <summary>
     /// Fetches the file on first access and hands every further caller the same copy. A failed fetch is not retried:
-    /// the failure surfaces on every access, so each step that reads the file fails.
+    /// the failure surfaces on every access, so each step that reads the file fails. A cancelled fetch is, because it
+    /// was cancelled by the token of the reader that started it, and the next reader may have time left.
     /// </summary>
     private Task<string> FetchOnceAsync(CancellationToken cancellationToken)
     {
         lock (fetchGate)
         {
-            return fetchTask ??= FetchAsync(cancellationToken);
+            if (fetchTask is null || fetchTask.IsCanceled)
+                fetchTask = FetchAsync(cancellationToken);
+
+            return fetchTask;
         }
     }
 
@@ -73,35 +77,12 @@ internal sealed class StartInputFile : IPipelineFile
     {
         Directory.CreateDirectory(fetchDirectory);
 
-        // A name of its own, because the original name may contain characters the file system rejects.
+        // A name of its own per fetch, because the original name may contain characters the file system rejects, and
+        // because no reader gets the path of a fetch that did not complete.
         var path = Path.Combine(fetchDirectory, Guid.NewGuid().ToString("N"));
-        try
-        {
-            await using var source = await Answer.OpenReadAsync(cancellationToken).ConfigureAwait(false);
-            await using var target = File.Create(path);
-            await source.CopyToAsync(target, cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            // A partial file would look like a complete one to the next reader.
-            TryDeletePartialFile(path);
-            throw;
-        }
-
+        await using var source = await Answer.OpenReadAsync(cancellationToken).ConfigureAwait(false);
+        await using var target = File.Create(path);
+        await source.CopyToAsync(target, cancellationToken).ConfigureAwait(false);
         return path;
-    }
-
-    private static void TryDeletePartialFile(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
     }
 }
