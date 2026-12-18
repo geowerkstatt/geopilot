@@ -1596,9 +1596,7 @@ export type StartInputResponse = {
   deliveries: Array<SelectableDeliveryResponse>;
 };
 
-export const StartInputType = {
-  PreviousDeliveryAssetSelect: "previousDeliveryAssetSelect",
-} as const;
+export const StartInputType = { PreviousDeliveryAssetSelect: "previousDeliveryAssetSelect" } as const;
 
 export type StartInputType = (typeof StartInputType)[keyof typeof StartInputType];
 
