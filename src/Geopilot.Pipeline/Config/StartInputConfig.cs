@@ -18,10 +18,17 @@ public class StartInputConfig
     internal const string Keyword = "start_input";
 
     /// <summary>
+    /// What a start input id may look like: a word, because a condition only reads words in <c>[start_input.id]</c>,
+    /// and at most 128 characters, because it ends up in the database.
+    /// </summary>
+    internal const string IdPattern = "^[a-z0-9][a-z0-9_]{0,127}$";
+
+    /// <summary>
     /// The start input identifier, unique within the pipeline. Steps and conditions reference the start input by it.
     /// </summary>
     [YamlMember(Alias = "id")]
     [Required(AllowEmptyStrings = false, ErrorMessage = "Start Input ID is required.")]
+    [RegularExpression(IdPattern, ErrorMessage = "A start input id consists of lowercase letters, digits and '_', starts with a letter or digit and has at most 128 characters.")]
     public required string Id { get; set; }
 
     /// <summary>

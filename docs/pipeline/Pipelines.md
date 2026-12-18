@@ -261,7 +261,7 @@ pipelines:
               - Download
 ```
 
-- `start_inputs[X].id`: Die ID der Starteingabe, eindeutig in der Pipeline. Schritte und Conditions nennen die Starteingabe mit dieser ID.
+- `start_inputs[X].id`: Die ID der Starteingabe, eindeutig in der Pipeline. Sie besteht aus Kleinbuchstaben, Ziffern und `_`, beginnt mit einem Buchstaben oder einer Ziffer und hat höchstens 128 Zeichen. Schritte und Conditions nennen die Starteingabe mit dieser ID.
 - `start_inputs[X].type`: Der Typ. Er bestimmt, wer antwortet, welche Antworten erlaubt sind und welchen Wert ein Schritt bekommt. geopilot kennt den Typ `previous_delivery_asset_select`: eine Datei einer früheren Lieferung zum selben Mandat.
 - `start_inputs[X].display_name`: Der Anzeigename, in den Sprachen wie bei Schritten.
 - `start_inputs[X].config`: Optional. Die Schlüssel legt der Typ fest, geschrieben werden sie wie in `default_config`. Bei `previous_delivery_asset_select` filtern sie, welche Dateien einer Lieferung zur Wahl stehen. Die Filter gelten zusammen, und ein leerer Filter schränkt nichts ein:
@@ -317,7 +317,7 @@ Zum Programmstart wird validiert, ob die [Pipeline-Definition](../../GLOSSARY.md
 - Ein als Literal geschriebener Input-Wert muss sich in den Typ des Zielparameters konvertieren lassen.
 - Eine Datei-Referenz `${file(pfad)}` muss einen relativen Pfad ohne `..`-Segmente verwenden, so dass sie nicht aus dem Ressourcen-Verzeichnis ausbrechen kann.
 - Der Zielparameter einer Datei-Referenz muss ein `IPipelineFile` (oder eine Liste davon) entgegennehmen, und die referenzierte Datei muss im konfigurierten Ressourcen-Verzeichnis vorhanden sein.
-- Jede [Starteingabe](#starteingaben) einer Pipeline braucht eine eindeutige ID, einen Typ, den geopilot kennt, und einen Anzeigenamen. Ihre `config` darf nur Schlüssel ihres Typs enthalten.
+- Jede [Starteingabe](#starteingaben) einer Pipeline braucht eine eindeutige ID, einen Typ, den geopilot kennt, und einen Anzeigenamen. Die ID besteht aus Kleinbuchstaben, Ziffern und `_`, beginnt mit einem Buchstaben oder einer Ziffer und hat höchstens 128 Zeichen. Ihre `config` darf nur Schlüssel ihres Typs enthalten.
 - Bei einer Starteingabe nennt `fileExtensions` Endungen ohne Punkt, und `deliveringStep` nennt einen Schritt derselben Pipeline, der eine Property mit der Action `Delivery` taggt.
 - Eine Input-Referenz `${start_input(id)}` und ein Parameter `[start_input.id]` in einer Condition müssen eine Starteingabe derselben Pipeline nennen. Kein Schritt darf die ID `start_input` haben.
 - Jede Starteingabe muss ein Schritt mit `${start_input(id)}` als Input lesen. Eine Starteingabe, die nur eine Condition nennt, lehnt geopilot ab, denn niemand läse die Antwort.
