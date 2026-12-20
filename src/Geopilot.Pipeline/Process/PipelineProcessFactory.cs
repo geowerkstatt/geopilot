@@ -539,6 +539,7 @@ public class PipelineProcessFactory : IPipelineProcessFactory, IDisposable
                 parameterInfo.ParameterType == typeof(IIli2GpkgClient) ||
                 parameterInfo.ParameterType == typeof(IIlivalidatorClient) ||
                 parameterInfo.ParameterType == typeof(IXtfDiffClient) ||
+                parameterInfo.ParameterType == typeof(HtmlRenderer) ||
                 PipelineJobBindings.IsBindingType(parameterInfo.ParameterType))
             {
                 return;
@@ -600,6 +601,21 @@ public class PipelineProcessFactory : IPipelineProcessFactory, IDisposable
             else if (parameterInfo.ParameterType == typeof(IXtfDiffClient))
             {
                 return new XtfDiffClient(ilitoolsWrapperChannel, loggerFactory.CreateLogger<XtfDiffClient>());
+            }
+            else if (parameterInfo.ParameterType == typeof(HtmlRenderer))
+            {
+                // PROTOTYPE (HtmlRendering): the template comes with geopilot, so every visualization process gets it.
+                // A relative path starts where geopilot is installed, like the plugin paths.
+                var stepId = this.stepConfig?.Id ?? throw new InvalidOperationException("Step Id must be provided.");
+                var templatePath = string.IsNullOrWhiteSpace(pipelineOptions.HtmlRenderingTemplate) ? null : Path.GetFullPath(pipelineOptions.HtmlRenderingTemplate, AppContext.BaseDirectory);
+                var rendererLogger = PrefixedLogger
+                    .Builder()
+                    .Logger(loggerFactory.CreateLogger<HtmlRenderer>())
+                    .PipelineId(pipelineId ?? string.Empty)
+                    .StepId(stepId)
+                    .JobId(jobId)
+                    .Build();
+                return new HtmlRenderer(templatePath, new PipelineFileManager(pipelineDirectory, stepId), rendererLogger);
             }
             else if (PipelineJobBindings.IsBindingType(parameterInfo.ParameterType))
             {

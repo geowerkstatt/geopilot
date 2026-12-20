@@ -30,4 +30,10 @@ public class PipelineOptions
     /// <see cref="ProcessConfigs"/>, so it never goes into the definition snapshot of a run.
     /// </summary>
     public Dictionary<string, Parameterization> ChannelConfigs { get; set; } = new Dictionary<string, Parameterization>();
+
+    /// <summary>
+    /// PROTOTYPE (HtmlRendering): gets or sets the path of the viewer template the visualization processes write their
+    /// HTML file from, built by <c>npm run build:html-rendering</c>. Null means the visualizations offer no HTML file.
+    /// </summary>
+    public string? HtmlRenderingTemplate { get; set; }
 }

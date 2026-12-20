@@ -24,6 +24,7 @@ internal class XtfErrorVisualizationProcess
     private readonly MapLayer baseMapLayer;
     private readonly IReadOnlyList<TreeField> groupBy;
     private readonly IReadOnlyList<TreeField> filterBy;
+    private readonly HtmlRenderer? htmlRenderer;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="XtfErrorVisualizationProcess"/> class.
@@ -36,8 +37,10 @@ internal class XtfErrorVisualizationProcess
     /// <param name="baseMapAttributionUrl">Optional override for the URL the base map attribution links to.</param>
     /// <param name="baseMapLayerIds">Optional override for the layers requested from the base map service, drawn in this order. Null or empty means the gray swisstopo national map.</param>
     /// <param name="baseMapOpacity">Optional opacity of the base map from 0 to 1. Null means half transparent for the gray default map and opaque for configured layers.</param>
-    public XtfErrorVisualizationProcess(IReadOnlyList<ErrorView>? include = null, string? baseMapWmtsCapabilitiesUrl = null, IReadOnlyList<TreeField>? groupBy = null, IReadOnlyList<TreeField>? filterBy = null, string? baseMapAttribution = null, string? baseMapAttributionUrl = null, IReadOnlyList<string>? baseMapLayerIds = null, double? baseMapOpacity = null)
+    /// <param name="htmlRenderer">PROTOTYPE (HtmlRendering): writes the HTML file; given by the factory, null in tests.</param>
+    public XtfErrorVisualizationProcess(IReadOnlyList<ErrorView>? include = null, string? baseMapWmtsCapabilitiesUrl = null, IReadOnlyList<TreeField>? groupBy = null, IReadOnlyList<TreeField>? filterBy = null, string? baseMapAttribution = null, string? baseMapAttributionUrl = null, IReadOnlyList<string>? baseMapLayerIds = null, double? baseMapOpacity = null, HtmlRenderer? htmlRenderer = null)
     {
+        this.htmlRenderer = htmlRenderer;
         var selected = include is { Count: > 0 } ? include : null;
         includeMap = selected?.Contains(ErrorView.Map) ?? true;
         includeTree = selected?.Contains(ErrorView.Tree) ?? true;
@@ -69,10 +72,11 @@ internal class XtfErrorVisualizationProcess
             FilterBy = includeTree ? filterBy : null,
         };
 
+        var visualization = config.ToVisualization();
         return new XtfErrorVisualizationResult
         {
-            Visualization = config.ToVisualization(),
-
+            Visualization = visualization,
+            HtmlRendering = htmlRenderer is null ? [] : await htmlRenderer.RenderAsync(visualization, xtfLog.OriginalFileNameWithoutExtension, cancellationToken),
             StatusMessage = SuccessfulStatusMessage,
         };
     }

@@ -37,6 +37,7 @@ internal class XtfDiffVisualizationProcess
     };
 
     private readonly MapLayer baseMapLayer;
+    private readonly HtmlRenderer? htmlRenderer;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="XtfDiffVisualizationProcess"/> class.
@@ -46,9 +47,11 @@ internal class XtfDiffVisualizationProcess
     /// <param name="baseMapAttributionUrl">Optional override for the URL the base map attribution links to.</param>
     /// <param name="baseMapLayerIds">Optional override for the layers requested from the base map service, drawn in this order. Null or empty means the gray swisstopo national map.</param>
     /// <param name="baseMapOpacity">Optional opacity of the base map from 0 to 1. Null means half transparent for the gray default map and opaque for configured layers.</param>
-    public XtfDiffVisualizationProcess(string? baseMapWmtsCapabilitiesUrl = null, string? baseMapAttribution = null, string? baseMapAttributionUrl = null, IReadOnlyList<string>? baseMapLayerIds = null, double? baseMapOpacity = null)
+    /// <param name="htmlRenderer">PROTOTYPE (HtmlRendering): writes the HTML file; given by the factory, null in tests.</param>
+    public XtfDiffVisualizationProcess(string? baseMapWmtsCapabilitiesUrl = null, string? baseMapAttribution = null, string? baseMapAttributionUrl = null, IReadOnlyList<string>? baseMapLayerIds = null, double? baseMapOpacity = null, HtmlRenderer? htmlRenderer = null)
     {
         baseMapLayer = BaseMap.CreateLayer(baseMapWmtsCapabilitiesUrl, baseMapLayerIds, baseMapAttribution, baseMapAttributionUrl, baseMapOpacity);
+        this.htmlRenderer = htmlRenderer;
     }
 
     /// <summary>
@@ -67,9 +70,11 @@ internal class XtfDiffVisualizationProcess
             Table = new TableVisualizationConfig { Changes = changes.Select(ForTable).ToList() },
         };
 
+        var visualization = config.ToVisualization();
         return new XtfDiffVisualizationResult
         {
-            Visualization = config.ToVisualization(),
+            Visualization = visualization,
+            HtmlRendering = htmlRenderer is null ? [] : await htmlRenderer.RenderAsync(visualization, diff.OriginalFileNameWithoutExtension, cancellationToken),
             StatusMessage = CreatedStatusMessage,
         };
     }

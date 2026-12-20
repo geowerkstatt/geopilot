@@ -385,6 +385,10 @@ pipelines:
           - property: Visualization
             actions:
               - Visualization
+          # PROTOTYPE (HtmlRendering): die Fehlervisualisierung als eigenständige HTML-Datei zum Herunterladen.
+          - property: HtmlRendering
+            actions:
+              - Download
           - property: StatusMessage
             actions:
               - StatusMessage
@@ -768,6 +772,11 @@ pipelines:
           - property: Visualization
             actions:
               - Visualization
+          # PROTOTYPE (HtmlRendering): die Differenzvisualisierung als eigenständige HTML-Datei, auch in der Lieferung.
+          - property: HtmlRendering
+            actions:
+              - Download
+              - Delivery
           - property: StatusMessage
             actions:
               - StatusMessage
