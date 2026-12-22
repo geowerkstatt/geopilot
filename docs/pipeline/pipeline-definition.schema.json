@@ -95,6 +95,87 @@
               "type": "string"
             }
           },
+          "start_inputs": {
+            "description": "Optional. What the pipeline needs at the start of a processing that comes neither from the upload nor from the definition, such as a file of an earlier delivery. A step reads a start input with ${start_input(id)}.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "description": "Id of the start input, unique within the pipeline. Steps read it with ${start_input(id)}, conditions reference it as [start_input.id].",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "type": {
+                  "description": "Type of the start input. previous_delivery_asset_select: before the start, the supplier selects a file of an earlier delivery to the same mandate, or nothing. Without a selection the start input has no value.",
+                  "enum": [
+                    "previous_delivery_asset_select"
+                  ]
+                },
+                "display_name": {
+                  "description": "Name of the start input in the user interface, one text per language code. It tells the supplier what the selection is for.",
+                  "type": "object",
+                  "properties": {
+                    "de": {
+                      "description": "The text in German.",
+                      "type": "string"
+                    },
+                    "fr": {
+                      "description": "The text in French.",
+                      "type": "string"
+                    },
+                    "it": {
+                      "description": "The text in Italian.",
+                      "type": "string"
+                    },
+                    "en": {
+                      "description": "The text in English.",
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "config": {
+                  "description": "Optional. Filters for the files that can be selected. All filters apply together, and an empty filter restricts nothing.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "fileExtensions": {
+                      "description": "Optional. The allowed file extensions without the leading dot, such as xtf. Case is ignored.",
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "deliveringStep": {
+                      "description": "Optional. Id of a step of this pipeline with the output action Delivery. Only files this step delivered can be selected, even if the earlier delivery ran another pipeline. Deliveries made before geopilot kept recordings drop out.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "id",
+                "type",
+                "display_name"
+              ],
+              "additionalProperties": false
+            }
+          },
           "steps": {
             "description": "The steps of the pipeline, run in the order listed.",
             "type": "array",
@@ -102,7 +183,7 @@
               "type": "object",
               "properties": {
                 "id": {
-                  "description": "Id of the step, unique within the pipeline. Inputs of later steps and conditions of this and later steps reference its outputs by it.",
+                  "description": "Id of the step, unique within the pipeline and not start_input. Inputs of later steps and conditions of this and later steps reference its outputs by it.",
                   "type": "string",
                   "minLength": 1
                 },
@@ -144,7 +225,7 @@
                   ]
                 },
                 "input": {
-                  "description": "Optional. Maps the parameters of the run method of the process to their values: a literal, ${upload()}, ${step_output(stepId.PropertyName)} of an earlier step, ${file(path)} from the resources directory, or a list of these.",
+                  "description": "Optional. Maps the parameters of the run method of the process to their values: a literal, ${upload()}, ${step_output(stepId.PropertyName)} of an earlier step, ${file(path)} from the resources directory, ${start_input(id)} of a start input of the pipeline, or a list of these.",
                   "type": [
                     "object",
                     "null"
@@ -223,7 +304,7 @@
                                 ]
                               },
                               "expression": {
-                                "description": "NCalc expression that evaluates to true or false. It references outputs of steps as [stepId.PropertyName].",
+                                "description": "NCalc expression that evaluates to true or false. It references outputs of steps as [stepId.PropertyName] and start inputs as [start_input.id].",
                                 "type": "string",
                                 "minLength": 1
                               },

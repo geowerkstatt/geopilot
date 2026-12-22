@@ -121,22 +121,31 @@ internal static class PipelineExtensions
     /// <summary>
     /// The ids of the steps that are recorded but ran no process, which is what a skipped step is.
     /// Their outputs contribute no expression parameters at all, so a condition referencing one would
-    /// otherwise fail on an undefined parameter instead of reading the absence as a null value.
+    /// otherwise fail on an undefined parameter instead of reading the absence as a null value. A start
+    /// input without an answer contributes no parameter either and reads as null the same way, so
+    /// <see cref="StartInputConfig.Keyword"/> is always among them.
     /// </summary>
     internal static IReadOnlySet<string> StepsWithoutResult(this PipelineContext pipelineContext)
     {
         return pipelineContext.StepResults
             .Where(entry => entry.Value?.Result is null)
             .Select(entry => entry.Key)
+            .Append(StartInputConfig.Keyword)
             .ToHashSet(StringComparer.Ordinal);
     }
 
+    /// <summary>
+    /// The values a condition can reference: each output of a step that ran as <c>stepId.PropertyName</c>,
+    /// and the file of each start input with an answer as <c>start_input.id</c>. Nothing reads the files.
+    /// </summary>
     internal static Dictionary<string, object?> ToExpressionParameters(
         this PipelineContext pipelineContext,
         string? stepId,
         StepResult? stepResult)
     {
-        var expressionParameters = new Dictionary<string, object?>();
+        var expressionParameters = pipelineContext.StartInputs.ToDictionary(
+            startInput => ToParameterKey(StartInputConfig.Keyword, startInput.Key),
+            startInput => (object?)startInput.Value);
 
         foreach (var stepResultKeyValuePair in pipelineContext.StepResults)
         {

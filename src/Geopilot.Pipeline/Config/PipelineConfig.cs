@@ -10,6 +10,7 @@ namespace Geopilot.Pipeline.Config;
 /// </summary>
 [ValidStepInputReference]
 [ValidExpressionParameterReferences]
+[ValidStartInputs]
 public class PipelineConfig
 {
     /// <summary>
@@ -25,6 +26,14 @@ public class PipelineConfig
     [Required(ErrorMessage = "Pipeline Display Name is required.")]
     [YamlMember(Alias = "display_name")]
     public required LocalizedText DisplayName { get; set; }
+
+    /// <summary>
+    /// What the pipeline needs at the start of a processing that comes neither from the upload nor from the
+    /// definition. Steps read a start input as input with <c>${start_input(id)}</c>.
+    /// </summary>
+    [NoDuplicates(PropertyName = "Id")]
+    [YamlMember(Alias = "start_inputs")]
+    public List<StartInputConfig>? StartInputs { get; set; }
 
     /// <summary>
     /// The steps in the pipeline that will be executed sequentially. Each step defines a process to execute and its data handling configuration.

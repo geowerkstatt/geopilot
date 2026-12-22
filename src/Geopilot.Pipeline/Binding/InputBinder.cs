@@ -94,13 +94,17 @@ internal static class InputBinder
 
     /// <summary>
     /// Explains why a single valued parameter ended up without a value. A parameter that is empty
-    /// because the step it reads from was skipped names that step, so the cause is not mistaken for a
-    /// wrong reference.
+    /// because the step it reads from was skipped names that step, and one that reads a start input
+    /// without an answer names the start input, so the cause is not mistaken for a wrong reference.
     /// </summary>
-    private static string MissingSingleValueMessage(BindingTarget target, ResolvedInput resolved) =>
-        resolved.AbsentReference is InputValue.StepOutputReference stepOutput
-            ? $"Input for parameter '{target.Name}' references '{stepOutput.StepId}.{stepOutput.OutputName}', but step '{stepOutput.StepId}' was skipped and the parameter is not nullable."
-            : $"Input for parameter '{target.Name}' is null, but the parameter is not nullable.";
+    private static string MissingSingleValueMessage(BindingTarget target, ResolvedInput resolved) => resolved.AbsentReference switch
+    {
+        InputValue.StepOutputReference stepOutput =>
+            $"Input for parameter '{target.Name}' references '{stepOutput.StepId}.{stepOutput.OutputName}', but step '{stepOutput.StepId}' was skipped and the parameter is not nullable.",
+        InputValue.StartInputReference startInput =>
+            $"Input for parameter '{target.Name}' references start input '{startInput.Id}', which has no answer, and the parameter is not nullable.",
+        _ => $"Input for parameter '{target.Name}' is null, but the parameter is not nullable.",
+    };
 
     /// <summary>
     /// Reduces an input to the one value a single valued parameter expects. Every source contributes
@@ -287,6 +291,7 @@ internal static class InputBinder
         InputValue.StepOutputReference reference => ResolveReference(reference, resolve),
         InputValue.FileReference reference => ResolveReference(reference, resolve),
         InputValue.UploadReference reference => ResolveReference(reference, resolve),
+        InputValue.StartInputReference reference => ResolveReference(reference, resolve),
         _ => throw new PipelineRunException($"Unsupported input value kind <{input.GetType().Name}>."),
     };
 
@@ -366,8 +371,8 @@ internal enum ReferenceResolution
 
     /// <summary>
     /// The reference points at a step that ran no process and therefore published nothing, which is
-    /// what a skipped step does. There is no value, and that is not an error: the input contributes
-    /// nothing instead of failing the step.
+    /// what a skipped step does, or at a start input without an answer. There is no value, and that is
+    /// not an error: the input contributes nothing instead of failing the step.
     /// </summary>
     Absent,
 
