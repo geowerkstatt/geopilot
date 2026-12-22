@@ -91,6 +91,7 @@
 - The maps of the error and the diff visualization have a bar along their bottom edge with a scale bar, the coordinates under the mouse pointer (LV95, not on touch screens) and the copyright line. They can no longer be rotated, which Alt+Shift+drag did before by accident.
 - The map popup of the error and the diff visualization lists only features of the same kind as the clicked one, so a point no longer brings the areas around it along. The mouse wheel scrolls the popup instead of zooming the map.
 - The map button in the tree of the error visualization scrolls the whole map into view.
+- The tree of the error visualization no longer lists warnings about faulty version chains in the index of an INTERLIS repository, such as `no version without precursor`. They are not about the delivered data and could bury the findings that are. The logs of the validation still contain them.
 - The layer panel of the maps opens beside its button at the bottom right.
 - The delivery overview of the administration and _My deliveries_ list the newest deliveries first.
 - The delivery overview of the administration no longer shows the comment and no longer deletes. Both moved to the page of a delivery, which a click on its row opens.

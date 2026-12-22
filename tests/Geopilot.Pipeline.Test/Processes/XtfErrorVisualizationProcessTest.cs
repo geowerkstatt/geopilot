@@ -110,6 +110,40 @@ public class XtfErrorVisualizationProcessTest
     }
 
     [TestMethod]
+    public async Task RepositoryVersionWarningsStayInTheLog()
+    {
+        const string log = """
+            <?xml version="1.0" encoding="UTF-8"?><TRANSFER xmlns="http://www.interlis.ch/INTERLIS2.3">
+            <DATASECTION>
+            <IliVErrors.ErrorLog BID="b1">
+            <IliVErrors.ErrorLog.Error TID="o1"><Message>dataset ch.example.Catalogue_V1: no version without precursor; dataset ignored</Message><Type>Warning</Type></IliVErrors.ErrorLog.Error>
+            <IliVErrors.ErrorLog.Error TID="o2"><Message>Attribute X requires a value</Message><Type>Error</Type></IliVErrors.ErrorLog.Error>
+            </IliVErrors.ErrorLog>
+            </DATASECTION>
+            </TRANSFER>
+            """;
+        var logPath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.xtf");
+        await File.WriteAllTextAsync(logPath, log, CancellationToken.None);
+
+        try
+        {
+            var process = new XtfErrorVisualizationProcess();
+
+            var processResult = await process.RunAsync(new PipelineFile(logPath, "xtfLog.xtf"), CancellationToken.None);
+
+            var tree = processResult.Visualization?.Data.Tree;
+            Assert.IsNotNull(tree);
+            Assert.HasCount(1, tree.Items);
+            Assert.AreEqual("Attribute X requires a value", tree.Items[0].Message);
+            Assert.AreEqual(log, await File.ReadAllTextAsync(logPath, CancellationToken.None), "The log is offered for download and must keep the warning.");
+        }
+        finally
+        {
+            File.Delete(logPath);
+        }
+    }
+
+    [TestMethod]
     public async Task TreeUsesConfiguredGroupBy()
     {
         var process = new XtfErrorVisualizationProcess(include: [ErrorView.Tree], groupBy: [TreeField.Class]);
