@@ -68,6 +68,37 @@ public class LogErrorToTreeItemMapperTest
     }
 
     [TestMethod]
+    [DataRow("dataset ch.example.Catalogue_V1: no version without precursor; dataset ignored")]
+    [DataRow("dataset ch.example.Catalogue_V1: duplicate version without precursor; version 2026-01-01 ignored")]
+    [DataRow("dataset ch.example.Catalogue_V1: duplicate version with same precursor; version 2026-01-01 ignored")]
+    [DataRow("dataset ch.example.Catalogue_V1: broken version chain; use version 2026-01-01; others ignored")]
+    [DataRow("dataset Example Catalogue V1: no version without precursor; dataset ignored")]
+    [DataRow("model Example_V1: no version without precursor; model ignored")]
+    [DataRow("model Example_V1: duplicate version without precursor; version 2026-01-01 ignored")]
+    [DataRow("model Example_V1: duplicate version with same precursor; version 2026-01-01 ignored")]
+    [DataRow("model Example_V1: broken version chain; use version 2026-01-01; others ignored")]
+    [DataRow("model Example_V1: multiple versions; use version 2026-01-01")]
+    public void MapSkipsRepositoryVersionWarnings(string message)
+    {
+        var items = LogErrorToTreeItemMapper.Map([new IndexedError("e0", new LogError { Message = message, Type = "Warning" })]);
+
+        Assert.IsEmpty(items);
+    }
+
+    [TestMethod]
+    [DataRow("Warning", "repository <https://models.example.com/> ignored; connection refused")]
+    [DataRow("Warning", "Attribute Bemerkung: dataset x: no version without precursor")]
+    [DataRow("Warning", "dataset ch.example.Catalogue_V1: some other finding")]
+    [DataRow("Error", "dataset ch.example.Catalogue_V1: no version without precursor; dataset ignored")]
+    [DataRow("Error", "file ilidata:ch.example.Catalogue_V1 not found")]
+    public void MapKeepsEntriesOtherThanRepositoryVersionWarnings(string type, string message)
+    {
+        var item = MapSingle(new LogError { Message = message, Type = type });
+
+        Assert.AreEqual(message, item.Message);
+    }
+
+    [TestMethod]
     public void MapSetsTidOnlyWhenPresent()
     {
         var withTid = MapSingle(new LogError { Message = "Attribute X requires a value", Type = "Error", Tid = "tid-1" });

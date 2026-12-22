@@ -5,9 +5,10 @@ namespace Geopilot.Pipeline.Processes.XtfErrorVisualization;
 
 /// <summary>
 /// Maps parsed XTF validator log entries to the flat <see cref="TreeItem"/> list of the tree visualization.
-/// Each error or warning becomes one item with explicit fields: the classified error category, the TID of the
-/// failing object, its model, topic and class, the message, and the line and coordinates when present. The
-/// frontend groups, counts and renders these items; this mapper does not build any hierarchy.
+/// Each error or warning, except those <see cref="Map"/> skips, becomes one item with explicit fields: the
+/// classified error category, the TID of the failing object, its model, topic and class, the message, and the line
+/// and coordinates when present. The frontend groups, counts and renders these items; this mapper does not build
+/// any hierarchy.
 /// </summary>
 internal static class LogErrorToTreeItemMapper
 {
@@ -18,9 +19,15 @@ internal static class LogErrorToTreeItemMapper
     // object's class from the message when the entry carries no object tag (e.g. constraint or association errors).
     private static readonly Regex QualifiedNamePattern = new(@"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){2,}", RegexOptions.Compiled);
 
+    // ilivalidator searches repositories with the INTERLIS compiler ili2c, whose class RepositoryAccess warns about every
+    // faulty version chain in their index (ilimodels.xml, ilidata.xml), whether or not the validated data use the entry.
+    private static readonly Regex RepositoryVersionWarningPattern = new(
+        @"^(model|dataset) .+: (no version without precursor|duplicate version without precursor|duplicate version with same precursor|broken version chain|multiple versions; use version)\b",
+        RegexOptions.Compiled);
+
     /// <summary>
-    /// Maps the warnings and errors of the given log entries to flat tree items, skipping informational entries
-    /// and entries without a message.
+    /// Maps the warnings and errors of the given log entries to flat tree items, skipping informational entries,
+    /// entries without a message and warnings about version chains in the index of a model repository.
     /// </summary>
     /// <param name="logEntries">The parsed validator log entries.</param>
     /// <returns>The flat tree items for the frontend tree visualization.</returns>
@@ -35,6 +42,8 @@ internal static class LogErrorToTreeItemMapper
             if (string.IsNullOrEmpty(logEntry.Message))
                 continue;
             if (!Enum.TryParse(logEntry.Type, out LogEntryType severity) || severity == LogEntryType.Info)
+                continue;
+            if (severity == LogEntryType.Warning && RepositoryVersionWarningPattern.IsMatch(logEntry.Message))
                 continue;
 
             var isError = severity == LogEntryType.Error;
