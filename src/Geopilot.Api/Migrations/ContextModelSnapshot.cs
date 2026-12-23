@@ -862,6 +862,21 @@ namespace Geopilot.Api.Migrations
                     b.ToTable("MachineClientUser");
                 });
 
+            modelBuilder.Entity("MandateConsumer", b =>
+                {
+                    b.Property<int>("MachineClientsId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MandatesId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("MachineClientsId", "MandatesId");
+
+                    b.HasIndex("MandatesId");
+
+                    b.ToTable("MandateConsumer");
+                });
+
             modelBuilder.Entity("MandateOrganisation", b =>
                 {
                     b.Property<int>("MandatesId")
@@ -1086,6 +1101,21 @@ namespace Geopilot.Api.Migrations
                     b.HasOne("Geopilot.Api.Models.User", null)
                         .WithMany()
                         .HasForeignKey("UsersId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("MandateConsumer", b =>
+                {
+                    b.HasOne("Geopilot.Api.Models.MachineClient", null)
+                        .WithMany()
+                        .HasForeignKey("MachineClientsId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Geopilot.Api.Models.Mandate", null)
+                        .WithMany()
+                        .HasForeignKey("MandatesId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

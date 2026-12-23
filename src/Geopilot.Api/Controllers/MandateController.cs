@@ -200,6 +200,10 @@ public class MandateController : ControllerBase
                 .Where(o => organisationIds.Contains(o.Id))
                 .ToListAsync();
 
+            var consumerIds = mandate.Consumers.Select(c => c.Id).ToList();
+            mandate.Consumers = new List<MachineClient>();
+            await ApplyConsumersAsync(consumerIds, mandate);
+
             ApplyKey(mandate, storedKey: null);
 
             var entityEntry = await context.AddAsync(mandate).ConfigureAwait(false);
@@ -296,6 +300,8 @@ public class MandateController : ControllerBase
                 existingMandate.Organisations.Add(organisation);
             }
 
+            await ApplyConsumersAsync(mandate.Consumers.Select(c => c.Id).ToList(), existingMandate);
+
             await context.SaveChangesAsync().ConfigureAwait(false);
 
             var result = await context.MandatesWithIncludes
@@ -338,6 +344,30 @@ public class MandateController : ControllerBase
 
         var pipeline = pipelineService.GetById(pipelineId);
         return pipeline != null;
+    }
+
+    /// <summary>
+    /// Sets the consumers of the mandate. Consumers are machine clients, and without machine delivery there are none to
+    /// choose from: the administration does not render the field then, so its payload carries no consumers. As with the
+    /// key, the stored ones are kept and incoming ones ignored rather than rejected.
+    /// </summary>
+    /// <param name="consumerIds">The ids of the machine clients that are to be the consumers.</param>
+    /// <param name="mandate">The mandate to set them on, with the consumers it has so far.</param>
+    private async Task ApplyConsumersAsync(List<int> consumerIds, Mandate mandate)
+    {
+        if (!machineDeliveryOptions.Enabled)
+        {
+            if (consumerIds.Count > 0)
+                logger.LogInformation("Ignored the consumers sent for a mandate because machine delivery is not enabled.");
+
+            return;
+        }
+
+        var consumers = await context.MachineClients
+            .Where(c => consumerIds.Contains(c.Id))
+            .ToListAsync();
+        mandate.Consumers.Clear();
+        mandate.Consumers.AddRange(consumers);
     }
 
     /// <summary>

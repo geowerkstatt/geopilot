@@ -8,6 +8,7 @@ import {
   AvailablePipelinesResponse,
   Coordinate,
   FieldEvaluationType,
+  MachineClient,
   Mandate,
   MetadataField,
   MetadataFieldType,
@@ -105,6 +106,7 @@ const MandateDetail = () => {
           { x: undefined, y: undefined },
         ] as Partial<Coordinate>[] as Coordinate[],
         deliveries: [],
+        consumers: [],
       });
     }
     loadOrganisations();
@@ -116,6 +118,9 @@ const MandateDetail = () => {
     mandate.deliveries = [];
     mandate.organisations = formData["organisations"]?.map(
       (value: FormAutocompleteValue) => ({ id: value.id }) as Organisation,
+    );
+    mandate.consumers = formData["consumers"]?.map(
+      (value: FormAutocompleteValue) => ({ id: value.id }) as MachineClient,
     );
 
     // The server keeps the stored set when the values are left out. Without a set, the empty values make it drop the

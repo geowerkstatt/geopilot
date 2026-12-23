@@ -938,6 +938,10 @@ channels:
     implementation: Geopilot.Pipeline.Channels.Mail.MailChannel
     default_config:
       template: vorlagen/info-mail.html
+  - id: kafka
+    implementation: Geopilot.Pipeline.Channels.Kafka.KafkaChannel
+    default_config:
+      topic: geopilot.deliveries
 reaction_sets:
   - id: ablage
     display_name:
@@ -1028,3 +1032,17 @@ reaction_sets:
               fr: Le fournisseur reçoit l'e-mail d'information
               it: Il fornitore riceve l'e-mail informativa
               en: Deliverer receives the info mail
+  - id: kafka
+    display_name:
+      de: Nachricht an Kafka
+      fr: Message à Kafka
+      it: Messaggio a Kafka
+      en: Message to Kafka
+    transfers:
+      - id: kafka
+        display_name:
+          de: Nachricht ins Topic geopilot.deliveries
+          fr: Message dans le topic geopilot.deliveries
+          it: Messaggio nel topic geopilot.deliveries
+          en: Message to the topic geopilot.deliveries
+        channel_id: kafka

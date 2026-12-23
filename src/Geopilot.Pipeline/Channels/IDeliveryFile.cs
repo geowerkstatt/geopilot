@@ -17,6 +17,12 @@ internal interface IDeliveryFile
     string Sha256 { get; }
 
     /// <summary>
+    /// The path to download the file from, relative to the address of geopilot, such as
+    /// <c>api/v1/delivery/assets/42</c>. A consumer of the mandate may download it once the delivery is completed.
+    /// </summary>
+    string DownloadPath { get; }
+
+    /// <summary>
     /// Opens the content of the file for reading.
     /// </summary>
     Task<Stream> OpenReadAsync(CancellationToken cancellationToken);

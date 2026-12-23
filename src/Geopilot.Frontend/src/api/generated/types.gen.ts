@@ -643,6 +643,11 @@ export type Mandate = {
    */
   organisations: Array<Organisation>;
   /**
+   * Machine clients that download the files of the mandate's deliveries as soon as a delivery's delete window has
+   * closed, without waiting for its transfers. Saved with the mandate, like its organisations.
+   */
+  consumers: Array<MachineClient>;
+  /**
    * Data deliveries fulfilling the mandate.
    */
   deliveries: Array<Delivery>;
@@ -1478,12 +1483,14 @@ export const ScanState = {
 export type ScanState = (typeof ScanState)[keyof typeof ScanState];
 
 /**
- * Who may see the deliveries of a Geopilot.Api.Models.Mandate in the STAC catalog and download their assets.
+ * Who may see the deliveries of a Geopilot.Api.Models.Mandate in the STAC catalog and download their assets through it.
+ * The consumers of the mandate download them without the catalog.
  */
 export const StacAccess = { AdminsOnly: "adminsOnly", Public: "public" } as const;
 
 /**
- * Who may see the deliveries of a Geopilot.Api.Models.Mandate in the STAC catalog and download their assets.
+ * Who may see the deliveries of a Geopilot.Api.Models.Mandate in the STAC catalog and download their assets through it.
+ * The consumers of the mandate download them without the catalog.
  */
 export type StacAccess = (typeof StacAccess)[keyof typeof StacAccess];
 
